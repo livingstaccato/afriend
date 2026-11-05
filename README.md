@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3041-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-3045-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, paste the
 findings into a different model, ask whether they hold up, carry the argument
@@ -617,11 +617,14 @@ max_context_size = 262144
 provider's wire id. Like Antigravity and OpenCode it is policy-blocked until
 `--allow-external-tools=kimi`. A confined kimi friend never gets your
 `~/.kimi-code` (or `KIMI_CODE_HOME`): afriend points `KIMI_CODE_HOME` at a
-per-run home seeded with copies of `config.toml`, `local.toml`, `device_id`
-and `region.json`, so nothing the friend or a repository's `.mcp.json` server
-writes reaches the config your next `kimi` launch reads. Only an OAuth
-`credentials/` directory is linked through, so a token refresh does not sign
-you out. afriend never runs `kimi provider list --json`, because that command
+per-run home seeded with copies of `config.toml`, `local.toml`, `device_id`,
+`region.json` and OAuth `credentials/`, so nothing the friend or a
+repository's `.mcp.json` server writes reaches the config or tokens your next
+`kimi` launch reads. An OAuth token refreshed during a review stays in that
+copy, so a provider that rotates refresh tokens may ask you to `/login` again;
+API-key providers are unaffected. Confinement covers npm global installs; bun,
+yarn and pnpm global layouts, and Node behind an asdf, mise or volta shim, are
+not granted yet. afriend never runs `kimi provider list --json`, because that command
 prints provider API keys in plain text.
 
 The friend can still read the copied `config.toml`, API keys included, as

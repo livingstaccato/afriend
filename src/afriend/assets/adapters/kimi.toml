@@ -147,9 +147,11 @@ remediation = "authenticate kimi (interactive `kimi`, then /login; or a [provide
 # sandbox. Measured: a grant narrowed to the state subdirectories fails the
 # turn with "storage write failed". So dispatch points KIMI_CODE_HOME at a
 # per-run home in the friend's private root, seeded with copies of
-# config.toml, local.toml, device_id and region.json (kimihome.py); only an
-# OAuth credentials/ directory is linked and granted read-write, so a token
-# refresh cannot sign the operator out. Nothing here is granted statically.
+# config.toml, local.toml, device_id, region.json and OAuth credentials/
+# (kimihome.py). Nothing of the operator's home is granted, not even
+# credentials/: a live link let repository-launched code swap the operator's
+# tokens. A token refreshed mid-review stays in the copy, so a rotating OAuth
+# provider may ask for /login again; API-key providers are unaffected.
 [sandbox]
 os_confine = true
 readonly_workdir = true

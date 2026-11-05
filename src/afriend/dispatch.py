@@ -9,6 +9,7 @@ import dataclasses
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import threading
 from urllib.parse import urlsplit
@@ -68,8 +69,10 @@ def argv_size_warning(spec_name: str, adapter: "Adapter", prompt_text: str) -> s
     if spec_name.startswith("fake") or adapter.prompt_mode == "stdin":
         return None
     if sys.platform == "win32":
-        # CreateProcess counts UTF-16 code units: a non-BMP character is two.
-        units = len(prompt_text.encode("utf-16-le")) // 2
+        # CreateProcess counts UTF-16 code units of the serialized command
+        # line: a non-BMP character is two, and quoting escapes every `"`.
+        # The threshold leaves the rest of the cap for launcher and flags.
+        units = len(subprocess.list2cmdline([prompt_text]).encode("utf-16-le")) // 2
         if units <= PROMPT_ARGV_WARN_CHARS_WINDOWS:
             return None
         return (
@@ -511,13 +514,11 @@ def _dispatch(
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
                 private_env = childenv.private_dirs(private_root)
-                runtime_write: tuple[str, ...] = (str(private_root),)
                 kimi_home = None
                 if spec.cli == "kimi":
-                    kimi_home, kimi_grants = kimihome.private_home(
+                    kimi_home = kimihome.private_home(
                         private_root, kimihome.source_home(os.environ)
                     )
-                    runtime_write += kimi_grants
                 policy = sandbox.policy_for(
                     cwd,
                     adapter.binary,
@@ -525,7 +526,7 @@ def _dispatch(
                     adapter.sandbox_write,
                     workdir_writable=not adapter.sandbox_readonly_workdir,
                     runtime_read=inputs,
-                    runtime_write=runtime_write,
+                    runtime_write=(str(private_root),),
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
                 os_confined = True

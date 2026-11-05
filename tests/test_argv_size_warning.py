@@ -121,3 +121,11 @@ def test_windows_counts_utf16_units_not_code_points(monkeypatch):
     adapter = load_adapters(ADAPTER_DIR)["kimi"]
     emoji = "\U0001f600" * (PROMPT_ARGV_WARN_CHARS_WINDOWS // 2 + 1)
     assert argv_size_warning("kimi-ops-0", adapter, emoji) is not None
+
+
+def test_windows_counts_the_quoting_a_command_line_adds(monkeypatch):
+    """Each `"` is escaped to `\\"` on the serialized command line."""
+    monkeypatch.setattr(dispatch, "sys", SimpleNamespace(platform="win32"))
+    adapter = load_adapters(ADAPTER_DIR)["kimi"]
+    quotes = '"' * (PROMPT_ARGV_WARN_CHARS_WINDOWS // 2 + 1)
+    assert argv_size_warning("kimi-ops-0", adapter, quotes) is not None

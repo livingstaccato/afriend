@@ -271,3 +271,19 @@ def test_assess_all_marks_a_batch_launched_kimi_unavailable(monkeypatch, tmp_pat
     assert rows["kimi"].state is readiness.ReadinessState.UNAVAILABLE
     assert "batch launcher" in rows["kimi"].reason
     assert rows["kimi"].where == str(shim)
+
+
+def test_a_relative_path_node_is_anchored_too(monkeypatch, tmp_path):
+    prefix, shim, _node, script = node_layout(tmp_path, sibling_node=False)
+    windows(monkeypatch, prefix, shim)
+    monkeypatch.chdir(tmp_path)
+    real_safe_which = execresolve.safe_which
+    monkeypatch.setattr(
+        execresolve,
+        "safe_which",
+        lambda name: "nodejs/node.exe" if name == "node" else real_safe_which(name),
+    )
+    assert execresolve.launch_prefix("kimi") == [
+        str(tmp_path / "nodejs" / "node.exe"),
+        str(script.resolve()),
+    ]

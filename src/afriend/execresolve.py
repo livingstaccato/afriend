@@ -181,7 +181,7 @@ def _node_npm_launch(found: str) -> list[str] | None:
     # earlier on PATH is never what it would launch; shutil.which does not.
     if node is None or Path(node).suffix.lower() != ".exe":
         return None
-    return [node, str(script)]
+    return [str(Path(node).absolute()), str(script)]
 
 
 def launch_prefix(name: str) -> list[str] | None:

@@ -11,34 +11,43 @@ fails the turn ("storage write failed"), because it also rewrites top-level
 files.
 
 Instead the friend gets `KIMI_CODE_HOME` pointed at a fresh directory inside
-its private root, seeded with copies of the files that select its provider
-and model. Everything it writes is torn down with the round. OAuth tokens are
-the one exception: `credentials/` is linked rather than copied, because a
-refresh that rotated a copied token would sign the operator out. Tokens
-grant no code execution on a later launch.
+its private root, seeded with COPIES of the files that select its provider,
+model and login, and torn down with the round. Nothing of the operator's home
+is granted, not even OAuth `credentials/`: a live read-write link let a
+repository-launched process swap the operator's tokens, and let concurrent
+friends race one rotating refresh token. The cost is that an OAuth token
+refreshed during a review stays in the copy, so a provider that rotates
+refresh tokens may ask the operator to `/login` again. API-key providers are
+unaffected.
 """
 
 import os
 from pathlib import Path
 import shutil
 
-# What selects the provider, model and identity. Not mcp.json or plugins/:
-# the operator's own MCP servers and plugins are external tools a review
-# does not need, and leaving them out narrows what the friend can start.
+# What selects the provider, model, identity and login. Not mcp.json or
+# plugins/: the operator's own MCP servers and plugins are external tools a
+# review does not need, and leaving them out narrows what the friend starts.
 SEED_FILES = ("config.toml", "local.toml", "device_id", "region.json")
+SEED_DIRS = ("credentials",)
 
 
 def source_home(environ: dict[str, str] | os._Environ[str]) -> Path:
-    """The operator's kimi home, as kimi itself resolves it."""
+    """The operator's kimi home, as kimi itself resolves it, made absolute.
+
+    Anchored here because the friend runs from another directory: a relative
+    KIMI_CODE_HOME would otherwise name a different place inside it.
+    """
     configured = environ.get("KIMI_CODE_HOME")
-    return Path(configured).expanduser() if configured else Path.home() / ".kimi-code"
+    home = Path(configured).expanduser() if configured else Path.home() / ".kimi-code"
+    return home.absolute()
 
 
-def private_home(private_root: Path, source: Path) -> tuple[Path, tuple[str, ...]]:
-    """Seed `<private_root>/kimi-code` from `source`.
+def private_home(private_root: Path, source: Path) -> Path:
+    """Seed `<private_root>/kimi-code` with copies from `source`.
 
-    Returns the new home and the real paths the sandbox must grant read-write
-    (the linked `credentials/`, when the operator has one).
+    Symlinks are never followed out of the operator's home: a linked seed is
+    skipped rather than copied from wherever it points.
     """
     home = private_root / "kimi-code"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -47,11 +56,8 @@ def private_home(private_root: Path, source: Path) -> tuple[Path, tuple[str, ...
         if origin.is_file() and not origin.is_symlink():
             shutil.copyfile(origin, home / name)
             (home / name).chmod(0o600)
-    grants: tuple[str, ...] = ()
-    credentials = source / "credentials"
-    if credentials.is_dir() and not credentials.is_symlink():
-        link = home / "credentials"
-        if not link.exists():
-            link.symlink_to(credentials, target_is_directory=True)
-        grants = (str(credentials),)
-    return home, grants
+    for name in SEED_DIRS:
+        origin = source / name
+        if origin.is_dir() and not origin.is_symlink() and not (home / name).exists():
+            shutil.copytree(origin, home / name, symlinks=True)
+    return home
