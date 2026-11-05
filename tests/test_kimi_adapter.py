@@ -118,10 +118,13 @@ def test_kimi_declares_the_confinement_it_measured(registry):
     assert adapter.self_confines is False
     assert adapter.needs_os_confinement is True
     assert adapter.sandbox_readonly_workdir is True
-    assert adapter.sandbox_read == ("~/.kimi-code",)
-    assert adapter.sandbox_write == ("~/.kimi-code",)
-    # A redirected KIMI_CODE_HOME would point a confined friend at a
-    # directory the sandbox never granted.
+    # Nothing of the operator's ~/.kimi-code is granted statically: dispatch
+    # seeds a per-run home instead (kimihome), so config.toml stays read-only
+    # to anything the repository can get launched inside the sandbox.
+    assert adapter.sandbox_read == ()
+    assert adapter.sandbox_write == ()
+    # dispatch sets KIMI_CODE_HOME itself; the operator's value is only the
+    # seed source, never passed through to a directory the sandbox lacks.
     assert "KIMI_CODE_HOME" not in adapter.env_pass
 
 

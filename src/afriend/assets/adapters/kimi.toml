@@ -139,21 +139,22 @@ remediation = "authenticate kimi (interactive `kimi`, then /login; or a [provide
 # §12.2: kimi's allowlist confines WRITES only (the read probe above), so it
 # runs under OS confinement with a read-only working directory.
 #
-# Granted whole, read AND write, like ~/.codex and ~/.gemini: kimi 2.5.0 has
-# no ephemeral-session flag, and a single print-mode turn writes
-# session_index.jsonl, sessions/, file-history/, locks/, logs/, cache/,
-# telemetry/, projects.json and device_id under it, while reading its
-# credentials from config.toml in the same directory. A narrower grant would
-# have to track that list across releases, and a missed path does not fail
-# loudly. The cost is the one adapters.py warns of: config.toml decides what
-# kimi runs on its NEXT launch (hooks, MCP servers), and it is inside this
-# grant. KIMI_CODE_HOME is deliberately not passed below, so a confined
-# friend always resolves exactly the directory granted here.
+# Not the operator's ~/.kimi-code: kimi 2.5.0 has no ephemeral-session flag
+# and a print-mode turn rewrites top-level files there (session_index.jsonl,
+# projects.json), so it needs a writable home -- but config.toml in that
+# home decides what kimi runs on its NEXT, unconfined launch (hooks, MCP
+# servers), and kimi starts a repository's .mcp.json servers inside the
+# sandbox. Measured: a grant narrowed to the state subdirectories fails the
+# turn with "storage write failed". So dispatch points KIMI_CODE_HOME at a
+# per-run home in the friend's private root, seeded with copies of
+# config.toml, local.toml, device_id and region.json (kimihome.py); only an
+# OAuth credentials/ directory is linked and granted read-write, so a token
+# refresh cannot sign the operator out. Nothing here is granted statically.
 [sandbox]
 os_confine = true
 readonly_workdir = true
-read = ["~/.kimi-code"]
-write = ["~/.kimi-code"]
+read = []
+write = []
 
 [env]
 # kimi's documented outbound-request contract: HTTP_PROXY/HTTPS_PROXY/

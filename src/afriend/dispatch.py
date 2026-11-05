@@ -6,6 +6,7 @@ than re-derived (see _dispatch's own docstring below).
 """
 
 import dataclasses
+import os
 from pathlib import Path
 import re
 import sys
@@ -13,7 +14,7 @@ import threading
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from . import childenv, execresolve, http_transport, managedruntime, sandbox
+from . import childenv, execresolve, http_transport, kimihome, managedruntime, sandbox
 from .adapters import Adapter, Capability, FriendSpec, build_argv, place_extra_args
 from .authority import (
     DENY_ALL,
@@ -67,10 +68,12 @@ def argv_size_warning(spec_name: str, adapter: "Adapter", prompt_text: str) -> s
     if spec_name.startswith("fake") or adapter.prompt_mode == "stdin":
         return None
     if sys.platform == "win32":
-        if len(prompt_text) <= PROMPT_ARGV_WARN_CHARS_WINDOWS:
+        # CreateProcess counts UTF-16 code units: a non-BMP character is two.
+        units = len(prompt_text.encode("utf-16-le")) // 2
+        if units <= PROMPT_ARGV_WARN_CHARS_WINDOWS:
             return None
         return (
-            f"{spec_name}: prompt is {len(prompt_text)} characters and "
+            f"{spec_name}: prompt is {units} UTF-16 characters and "
             f"{adapter.name} passes it as a single argv element "
             f"(prompt_mode={adapter.prompt_mode!r}); Windows caps the whole "
             "command line at 32,767 characters, so this friend's dispatch may "
@@ -497,6 +500,10 @@ def _dispatch(
                         for p in adapter_reads
                         if p not in {"~/.pi/agent/auth.json", "~/.pi/agent/models.json"}
                     )
+                elif spec.cli == "kimi":
+                    # kimi's npm script runs `env node`; keep that interpreter
+                    # visible when Node lives outside the system allowlist.
+                    inputs += managedruntime.pi_node_reads(child_env, cwd, executable)
                 # Created before the policy is built: the write grant below
                 # resolves the path, and on macOS an isolation directory is
                 # reached through a symlink -- resolving a path whose leaf
@@ -504,6 +511,13 @@ def _dispatch(
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
                 private_env = childenv.private_dirs(private_root)
+                runtime_write: tuple[str, ...] = (str(private_root),)
+                kimi_home = None
+                if spec.cli == "kimi":
+                    kimi_home, kimi_grants = kimihome.private_home(
+                        private_root, kimihome.source_home(os.environ)
+                    )
+                    runtime_write += kimi_grants
                 policy = sandbox.policy_for(
                     cwd,
                     adapter.binary,
@@ -511,7 +525,7 @@ def _dispatch(
                     adapter.sandbox_write,
                     workdir_writable=not adapter.sandbox_readonly_workdir,
                     runtime_read=inputs,
-                    runtime_write=(str(private_root),),
+                    runtime_write=runtime_write,
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
                 os_confined = True
@@ -543,6 +557,8 @@ def _dispatch(
                 # comment said self-confining CLIs were excluded here, which
                 # stopped being true the moment one of them opted in.
                 child_env.update(private_env)
+                if kimi_home is not None:
+                    child_env["KIMI_CODE_HOME"] = str(kimi_home)
                 # opencode v2.1.4 resolves its config from
                 # $XDG_CONFIG_HOME/opencode/, which private_env just
                 # redirected to an empty scratch dir -- hiding the Verda

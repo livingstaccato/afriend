@@ -114,3 +114,10 @@ def test_windows_warns_at_its_much_smaller_command_line_cap(monkeypatch):
     assert argv_size_warning("kimi-ops-0", adapter, "x" * PROMPT_ARGV_WARN_CHARS_WINDOWS) is None
     note = argv_size_warning("kimi-ops-0", adapter, "x" * (PROMPT_ARGV_WARN_CHARS_WINDOWS + 1))
     assert note is not None and "WinError 206" in note
+
+
+def test_windows_counts_utf16_units_not_code_points(monkeypatch):
+    monkeypatch.setattr(dispatch, "sys", SimpleNamespace(platform="win32"))
+    adapter = load_adapters(ADAPTER_DIR)["kimi"]
+    emoji = "\U0001f600" * (PROMPT_ARGV_WARN_CHARS_WINDOWS // 2 + 1)
+    assert argv_size_warning("kimi-ops-0", adapter, emoji) is not None

@@ -248,3 +248,26 @@ def test_readiness_reports_the_batch_launcher_refusal_before_dispatch(monkeypatc
     refusal = readiness._batch_launcher_refusal(kimi, execresolve.safe_which)
     assert refusal is not None and "batch launcher" in refusal
     assert readiness._batch_launcher_refusal(kimi, lambda _name: str(shim)) is None
+
+
+def test_assess_all_marks_a_batch_launched_kimi_unavailable(monkeypatch, tmp_path):
+    """Through the public readiness entry point doctor and run preflight use."""
+    from afriend import readiness
+    from afriend.adapters import load_adapters
+    from afriend.authority import AuthorityPolicy
+    from afriend.paths import ADAPTER_DIR
+    from afriend.providerconfig import ProviderPolicy
+
+    prefix, shim, _node, _script = node_layout(tmp_path, "@echo custom launcher\r\n")
+    windows(monkeypatch, prefix, shim)
+    monkeypatch.setattr(readiness, "sys", SimpleNamespace(platform="win32"))
+    kimi = load_adapters(ADAPTER_DIR)["kimi"]
+    rows = readiness.assess_all(
+        {"kimi": kimi},
+        ProviderPolicy({}),
+        authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
+        detect_confinement=lambda: None,
+    )
+    assert rows["kimi"].state is readiness.ReadinessState.UNAVAILABLE
+    assert "batch launcher" in rows["kimi"].reason
+    assert rows["kimi"].where == str(shim)

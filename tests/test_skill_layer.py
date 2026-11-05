@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -303,8 +304,17 @@ def test_skill_frontmatter_values_are_strict_yaml_scalars():
             for line in block.splitlines():
                 key, _, value = line.partition(": ")
                 value = value.strip()
-                if value[:1] in {"'", '"'}:
-                    assert value[-1:] == value[:1], f"{root}/{name}: unterminated {key}"
+                if value[:1] == "'":
+                    # Single-quoted: '' is the only escape, so the inside
+                    # with '' removed must hold no lone quote.
+                    inner = value[1:-1]
+                    assert len(value) >= 2 and value[-1] == "'", f"{root}/{name}: bad {key}"
+                    assert "'" not in inner.replace("''", ""), f"{root}/{name}: bad {key}"
+                    continue
+                if value[:1] == '"':
+                    # Double-quoted YAML escapes are a superset of JSON's for
+                    # what a description uses; JSON parsing rejects the rest.
+                    json.loads(value)
                     continue
                 assert ": " not in value and " #" not in value, (
                     f"{root}/{name}/SKILL.md: unquoted {key!r} is not a valid YAML plain scalar"

@@ -7,12 +7,14 @@ CLI 2.5.0 (`@moonshot-ai/kimi-code`) in prompt mode and reads its
 `stream-json` output. A digest-pinned reviewer profile is staged into the
 friend's workspace and passed with `--agent-file`; its `Read`/`Grep`/`Glob`
 allowlist was measured to block writes but not reads, so kimi runs under OS
-confinement with a read-only working directory and `~/.kimi-code` granted for
-its credentials and session state. External tools stay `uncontrolled`
+confinement with a read-only working directory and a per-run `KIMI_CODE_HOME`
+seeded from the operator's `config.toml`, so nothing it writes reaches the
+config kimi's next launch reads. External tools stay `uncontrolled`
 (AGENTS.md and hooks have no per-invocation off switch), so a kimi friend
 needs `--allow-external-tools=kimi`. Auth failures are classified from the
 CLI's own stderr. kimi has no stdin prompt path, so its prompt travels in argv
-and large prompts carry the E2BIG warning; it has no effort flag, and afriend
+and large prompts carry the E2BIG warning (and, on Windows, a warning at the
+32,767-character command line cap); it has no effort flag, and afriend
 deliberately never runs `kimi provider list --json`, which prints API keys.
 Verified live against Verda's OpenAI-compatible endpoint with `kimi-k3` and
 `kimi-k3-1-pro`, in report and crossexam modes.
