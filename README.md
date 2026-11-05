@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3046-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-3050-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, paste the
 findings into a different model, ask whether they hold up, carry the argument
@@ -629,8 +629,12 @@ yarn and pnpm global layouts, and Node behind an asdf, mise or volta shim, are
 not granted yet. afriend never runs `kimi provider list --json`, because that command
 prints provider API keys in plain text.
 
-The friend can still read the copied `config.toml`, API keys included, as
-codex and agy can read their own credentials. And kimi has no stdin prompt
+The friend can still read the copied `config.toml` and `credentials/`, as
+codex and agy can read their own credentials, and so can a repository's
+`.mcp.json` server that kimi starts inside the sandbox: it could use or send
+out those keys while the friend runs. Grant `--allow-external-tools=kimi`
+only for repositories you trust. Copies also do not stop two OAuth-backed
+kimi friends racing one rotating refresh token; an API key avoids that. And kimi has no stdin prompt
 path, so the whole prompt, artifact included, is a process argument: other
 local accounts can read it through `ps` or `/proc/<pid>/cmdline` while the
 friend runs, unless `/proc` is mounted with `hidepid`. Every other shipped

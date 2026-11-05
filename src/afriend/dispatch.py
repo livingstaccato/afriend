@@ -9,7 +9,6 @@ import dataclasses
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -521,9 +520,9 @@ def _dispatch(
                 private_root = childenv.private_root_for(cwd)
                 private_env = childenv.private_dirs(private_root)
                 if spec.cli == "kimi":
-                    kimi_home = kimihome.private_home(
-                        private_root, kimihome.source_home(os.environ)
-                    )
+                    # Only the path here; the copy is made inside the cleanup
+                    # scope below, so no setup failure can strand the keys.
+                    kimi_home = private_root / "kimi-code"
                 policy = sandbox.policy_for(
                     cwd,
                     adapter.binary,
@@ -612,6 +611,8 @@ def _dispatch(
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
     try:
+        if kimi_home is not None:
+            kimihome.private_home(kimi_home.parent, kimihome.source_home(os.environ))
         outcome = run_process(
             argv,
             stdin_text,
@@ -627,7 +628,7 @@ def _dispatch(
         # The seeded home holds copied provider keys and tokens. Removed
         # now, not with the round, so --keep never retains them.
         if kimi_home is not None:
-            shutil.rmtree(kimi_home, ignore_errors=True)
+            kimihome.remove(kimi_home)
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
         if marker is not None:

@@ -318,7 +318,7 @@ kimi refused the turn itself; its reason is the last line of
 | stderr says | Cause | Fix |
 |---|---|---|
 | `provider.auth_error: credential rejected` | the provider refused the key (classified as auth; the run aborts) | fix `api_key` in `~/.kimi-code/config.toml`, or `kimi` → `/login` |
-| ``No model configured. Run `kimi` and use /login`` | no login and no `default_model` (classified as auth) | log in, or add a provider and `default_model` |
+| ``No model configured. Run `kimi` and use /login`` | no login and no `default_model` (classified UNKNOWN: it also covers valid credentials with no default model) | log in, or add a provider and `default_model`, or pass `--friend kimi:LENS:MODEL` |
 | `Model "X" is not configured in config.toml.` | `--friend kimi:LENS:X` named an alias that is not a `[models.X]` key | use an alias from `config.toml`, not the provider's wire id |
 | `ERR_MODULE_NOT_FOUND` | the sandbox could not read kimi's own package | make sure `which kimi` resolves into the npm package (`.../node_modules/@moonshot-ai/kimi-code/...`) or into `~/.kimi-code` |
 

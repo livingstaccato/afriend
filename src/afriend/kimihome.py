@@ -15,16 +15,21 @@ its private root, seeded with COPIES of the files that select its provider,
 model and login, and removed as soon as the friend exits, even under --keep.
 Nothing of the operator's home is granted, not even OAuth `credentials/`: a
 live read-write link let a
-repository-launched process swap the operator's tokens, and let concurrent
-friends race one rotating refresh token. The cost is that an OAuth token
-refreshed during a review stays in the copy, so a provider that rotates
-refresh tokens may ask the operator to `/login` again. API-key providers are
-unaffected.
+repository-launched process swap the operator's tokens.
+
+What copies do NOT solve: an OAuth token refreshed during a review stays in
+the copy, and concurrent OAuth friends can still race one rotating refresh
+token at the provider, so the operator may have to `/login` again. And the
+copied keys are readable by anything running in the friend's sandbox,
+repository-launched MCP servers included, for as long as the friend runs.
+API-key providers avoid the first problem; only trusted repositories avoid
+the second.
 """
 
 import os
 from pathlib import Path
 import shutil
+import sys
 
 # What selects the provider, model, identity and login. Not mcp.json or
 # plugins/: the operator's own MCP servers and plugins are external tools a
@@ -54,6 +59,15 @@ def private_home(private_root: Path, source: Path) -> Path:
     """
     home = private_root / "kimi-code"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        _seed(home, source)
+    except BaseException:
+        remove(home)
+        raise
+    return home
+
+
+def _seed(home: Path, source: Path) -> None:
     for name in SEED_FILES:
         origin = source / name
         if origin.is_file():
@@ -63,4 +77,31 @@ def private_home(private_root: Path, source: Path) -> Path:
         origin = source / name
         if origin.is_dir() and not (home / name).exists():
             shutil.copytree(origin, home / name)
-    return home
+
+
+def remove(home: Path) -> None:
+    """Delete a seeded home, repairing permissions something inside changed.
+
+    rmtree never follows a planted symlink out of the tree. A failure that
+    survives the repair is raised: silently keeping copied keys on disk is
+    the outcome this function exists to prevent.
+    """
+
+    def repair(function: object, path: str, _exc: BaseException) -> None:
+        target = Path(path)
+        target.parent.chmod(0o700)
+        if target.is_symlink():
+            target.unlink()
+            return
+        target.chmod(0o700)
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+
+    if not (home.exists() or home.is_symlink()):
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(home, onexc=repair)
+    else:  # onexc is 3.12+; onerror is deprecated there
+        shutil.rmtree(home, onerror=lambda f, p, info: repair(f, p, info[1]))

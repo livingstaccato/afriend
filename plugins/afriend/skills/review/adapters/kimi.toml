@@ -133,7 +133,10 @@ field = "content"
 # No QUOTA marker: no exhaustion was provoked, and a guessed marker is worse
 # than none. An exhausted kimi friend classifies UNKNOWN.
 [auth]
-stderr_contains = ["provider.auth_error", "No model configured. Run `kimi` and use /login"]
+# "No model configured. Run `kimi` and use /login ... or set default_model"
+# is NOT a marker: it also describes valid credentials with no default
+# model, and an AUTH classification aborts the whole run with login advice.
+stderr_contains = ["provider.auth_error"]
 remediation = "authenticate kimi (interactive `kimi`, then /login; or a [providers.<name>] api_key in ~/.kimi-code/config.toml); a key read through api_key_env must be passed to a confined friend with --pass-env"
 
 # §12.2: kimi's allowlist confines WRITES only (the read probe above), so it

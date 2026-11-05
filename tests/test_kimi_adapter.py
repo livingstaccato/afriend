@@ -225,8 +225,10 @@ def test_a_rejected_credential_classifies_as_auth():
     assert failures.classify(_outcome(STDERR_REJECTED), _kimi()) == failures.AUTH
 
 
-def test_no_configured_login_classifies_as_auth():
-    assert failures.classify(_outcome(STDERR_UNCONFIGURED), _kimi()) == failures.AUTH
+def test_no_configured_model_is_not_auth():
+    """The same text covers valid credentials with no default_model, and
+    AUTH would abort the whole run with login advice."""
+    assert failures.classify(_outcome(STDERR_UNCONFIGURED), _kimi()) == failures.UNKNOWN
 
 
 def test_a_misspelled_model_alias_is_not_auth():

@@ -148,3 +148,95 @@ def test_an_unconfined_friend_keeps_the_operators_chosen_home(monkeypatch, tmp_p
         authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
     )
     assert seen["env"]["KIMI_CODE_HOME"] == str(tmp_path / "profile")
+
+
+def test_a_failed_seed_removes_the_partial_copy(monkeypatch, tmp_path):
+    source = operator_home(tmp_path)
+    (source / "credentials").mkdir()
+
+    def full(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(kimihome.shutil, "copytree", full)
+    with pytest.raises(OSError):
+        kimihome.private_home(tmp_path / "private", source)
+    assert not (tmp_path / "private" / "kimi-code").exists()
+
+
+def test_remove_repairs_permissions_changed_inside_the_home(tmp_path):
+    """A process in the sandbox can chmod its home; the keys still go."""
+    home = kimihome.private_home(tmp_path / "private", operator_home(tmp_path))
+    (home / "sub").mkdir()
+    (home / "sub" / "token").write_text("t")
+    (home / "sub").chmod(0o500)
+    kimihome.remove(home)
+    assert not home.exists()
+
+
+def test_a_setup_failure_after_seeding_never_strands_the_keys(monkeypatch, tmp_path):
+    """The copy is made inside the cleanup scope, so a failure at launch
+    still removes it."""
+    source = operator_home(tmp_path)
+    monkeypatch.setenv("KIMI_CODE_HOME", str(source))
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr(dispatch.execresolve, "safe_which", lambda _name: sys.executable)
+    monkeypatch.setattr(dispatch.execresolve, "launch_prefix", lambda _name: [sys.executable])
+    monkeypatch.setattr(sandbox, "detect", lambda: sandbox.SANDBOX_EXEC)
+    seen = {}
+
+    def explode(argv, *_args, **kwargs):
+        seen["home"] = Path(kwargs["env"]["KIMI_CODE_HOME"])
+        assert (seen["home"] / "config.toml").is_file()
+        raise RuntimeError("launch failed")
+
+    monkeypatch.setattr(dispatch, "run_process", explode)
+    prompt = tmp_path / "review.prompt"
+    prompt.write_text("Review this contract.")
+    spec = FriendSpec("kimi-ops-0", "kimi", "ops", None, None, "doc", 5)
+    with pytest.raises(RuntimeError):
+        dispatch._dispatch(
+            spec,
+            workdir,
+            load_adapters(ADAPTER_DIR),
+            None,
+            prompt,
+            tmp_path / "s.json",
+            authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
+        )
+    assert not seen["home"].exists()
+
+
+def test_a_confined_kimi_can_read_a_node_outside_the_system_allowlist(monkeypatch, tmp_path):
+    """kimi's npm script runs `env node`; an nvm Node must stay visible."""
+    monkeypatch.setenv("KIMI_CODE_HOME", str(operator_home(tmp_path)))
+    nvm = tmp_path / "nvm" / "bin"
+    nvm.mkdir(parents=True)
+    (nvm / "node").write_text("#!/bin/sh\n")
+    (nvm / "node").chmod(0o755)
+    monkeypatch.setenv("PATH", str(nvm))
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr(dispatch.execresolve, "safe_which", lambda _name: sys.executable)
+    monkeypatch.setattr(dispatch.execresolve, "launch_prefix", lambda _name: [sys.executable])
+    monkeypatch.setattr(sandbox, "detect", lambda: sandbox.SANDBOX_EXEC)
+    monkeypatch.setattr(
+        dispatch,
+        "run_process",
+        lambda argv, *_a, **_k: SpawnResult(
+            argv, 0, "", "", 0, False, NormalizeResult({"no_findings": True}, [], True), None, False
+        ),
+    )
+    prompt = tmp_path / "review.prompt"
+    prompt.write_text("Review this contract.")
+    spec = FriendSpec("kimi-ops-0", "kimi", "ops", None, None, "doc", 5)
+    dispatch._dispatch(
+        spec,
+        workdir,
+        load_adapters(ADAPTER_DIR),
+        None,
+        prompt,
+        tmp_path / "s.json",
+        authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
+    )
+    assert str(nvm / "node") in prompt.with_suffix(".sandbox").read_text()
