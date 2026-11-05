@@ -9,6 +9,7 @@ import dataclasses
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -315,6 +316,7 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
+    kimi_home: Path | None = None
     if spec.cli == "fake":
         # A spec with cli == "fake" only ever comes from
         # cliargs._specs_from_flags, which refuses to build one unless
@@ -411,6 +413,10 @@ def _dispatch(
         # authenticates under this allowlist, because their credentials are
         # files under HOME rather than variables.
         child_env = childenv.build(adapter.env_pass, pass_env)
+        if spec.cli == "kimi" and "KIMI_CODE_HOME" in os.environ:
+            # Unconfined, the friend reads the operator's chosen home, anchored;
+            # confinement below replaces it with a seeded private copy.
+            child_env["KIMI_CODE_HOME"] = str(kimihome.source_home(os.environ))
         # A read-only mode of its own stops a friend WRITING and says
         # nothing about what it may READ, so a self-confining CLI can still
         # open ~/.ssh. `sandbox_confine` is how an adapter opts into OS
@@ -514,7 +520,6 @@ def _dispatch(
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
                 private_env = childenv.private_dirs(private_root)
-                kimi_home = None
                 if spec.cli == "kimi":
                     kimi_home = kimihome.private_home(
                         private_root, kimihome.source_home(os.environ)
@@ -606,17 +611,23 @@ def _dispatch(
             check_denied_values(extra_args)
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
-    outcome = run_process(
-        argv,
-        stdin_text,
-        spec.timeout + KILL_GRACE_S,
-        cwd,
-        abort_event=abort_event,
-        envelope=envelope,
-        structured_output=structured_output,
-        contract=contract,
-        env=child_env,
-    )
+    try:
+        outcome = run_process(
+            argv,
+            stdin_text,
+            spec.timeout + KILL_GRACE_S,
+            cwd,
+            abort_event=abort_event,
+            envelope=envelope,
+            structured_output=structured_output,
+            contract=contract,
+            env=child_env,
+        )
+    finally:
+        # The seeded home holds copied provider keys and tokens. Removed
+        # now, not with the round, so --keep never retains them.
+        if kimi_home is not None:
+            shutil.rmtree(kimi_home, ignore_errors=True)
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
         if marker is not None:

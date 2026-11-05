@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3045-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-3046-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, paste the
 findings into a different model, ask whether they hold up, carry the argument
@@ -620,7 +620,9 @@ provider's wire id. Like Antigravity and OpenCode it is policy-blocked until
 per-run home seeded with copies of `config.toml`, `local.toml`, `device_id`,
 `region.json` and OAuth `credentials/`, so nothing the friend or a
 repository's `.mcp.json` server writes reaches the config or tokens your next
-`kimi` launch reads. An OAuth token refreshed during a review stays in that
+`kimi` launch reads. That copy is deleted as soon as the friend exits, even
+with `--keep`. An unconfined friend (Windows, `--allow-unsandboxed-friend`)
+uses your `KIMI_CODE_HOME` directly. An OAuth token refreshed during a review stays in that
 copy, so a provider that rotates refresh tokens may ask you to `/login` again;
 API-key providers are unaffected. Confinement covers npm global installs; bun,
 yarn and pnpm global layouts, and Node behind an asdf, mise or volta shim, are

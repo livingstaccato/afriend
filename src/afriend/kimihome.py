@@ -12,8 +12,9 @@ files.
 
 Instead the friend gets `KIMI_CODE_HOME` pointed at a fresh directory inside
 its private root, seeded with COPIES of the files that select its provider,
-model and login, and torn down with the round. Nothing of the operator's home
-is granted, not even OAuth `credentials/`: a live read-write link let a
+model and login, and removed as soon as the friend exits, even under --keep.
+Nothing of the operator's home is granted, not even OAuth `credentials/`: a
+live read-write link let a
 repository-launched process swap the operator's tokens, and let concurrent
 friends race one rotating refresh token. The cost is that an OAuth token
 refreshed during a review stays in the copy, so a provider that rotates
@@ -46,18 +47,20 @@ def source_home(environ: dict[str, str] | os._Environ[str]) -> Path:
 def private_home(private_root: Path, source: Path) -> Path:
     """Seed `<private_root>/kimi-code` with copies from `source`.
 
-    Symlinks are never followed out of the operator's home: a linked seed is
-    skipped rather than copied from wherever it points.
+    A symlinked seed (a dotfiles-managed config.toml) is copied from its
+    target: the operator owns this home, not the repository under review, and
+    skipping it turned a working install into a misleading auth failure.
+    Directory symlinks are materialized too, so the copy links nowhere.
     """
     home = private_root / "kimi-code"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     for name in SEED_FILES:
         origin = source / name
-        if origin.is_file() and not origin.is_symlink():
+        if origin.is_file():
             shutil.copyfile(origin, home / name)
             (home / name).chmod(0o600)
     for name in SEED_DIRS:
         origin = source / name
-        if origin.is_dir() and not origin.is_symlink() and not (home / name).exists():
-            shutil.copytree(origin, home / name, symlinks=True)
+        if origin.is_dir() and not (home / name).exists():
+            shutil.copytree(origin, home / name)
     return home
