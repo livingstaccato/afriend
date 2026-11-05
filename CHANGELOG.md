@@ -17,11 +17,12 @@ deliberately never runs `kimi provider list --json`, which prints API keys.
 Verified live against Verda's OpenAI-compatible endpoint with `kimi-k3` and
 `kimi-k3-1-pro`, in report and crossexam modes.
 
-**npm-installed CLIs whose `bin/` links into the package now run confined.**
+**npm global installs whose `bin/` links into the package now run confined.**
 The sandbox grants the npm package root an executable script resolves inside
 (the innermost `node_modules/[@scope/]<package>` with a `package.json`), so a
 CLI's own dependencies are readable without widening the grant past that one
-package.
+package. Layouts that hoist dependencies beside the package (bun or yarn
+global, pnpm's store, a local `npm i`) are not covered yet.
 
 ## 0.13.0
 

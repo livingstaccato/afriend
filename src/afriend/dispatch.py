@@ -8,6 +8,7 @@ than re-derived (see _dispatch's own docstring below).
 import dataclasses
 from pathlib import Path
 import re
+import sys
 import threading
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -48,6 +49,9 @@ KILL_GRACE_S = 60
 # figure is verified against. Comfortably under that limit so the downgrade
 # is visible before a real dispatch would fail, not only after.
 PROMPT_ARGV_WARN_BYTES = 100_000
+# Windows caps the whole CreateProcess command line at 32,767 characters, so
+# an argv prompt fails there far sooner than on Linux.
+PROMPT_ARGV_WARN_CHARS_WINDOWS = 30_000
 STDERR_TAIL_CHARS = 200
 
 
@@ -62,6 +66,16 @@ def argv_size_warning(spec_name: str, adapter: "Adapter", prompt_text: str) -> s
     """
     if spec_name.startswith("fake") or adapter.prompt_mode == "stdin":
         return None
+    if sys.platform == "win32":
+        if len(prompt_text) <= PROMPT_ARGV_WARN_CHARS_WINDOWS:
+            return None
+        return (
+            f"{spec_name}: prompt is {len(prompt_text)} characters and "
+            f"{adapter.name} passes it as a single argv element "
+            f"(prompt_mode={adapter.prompt_mode!r}); Windows caps the whole "
+            "command line at 32,767 characters, so this friend's dispatch may "
+            "fail with 'The filename or extension is too long' (WinError 206)."
+        )
     prompt_bytes = len(prompt_text.encode("utf-8"))
     if prompt_bytes <= PROMPT_ARGV_WARN_BYTES:
         return None

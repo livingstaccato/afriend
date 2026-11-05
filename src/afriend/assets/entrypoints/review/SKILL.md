@@ -310,7 +310,9 @@ your obligation as the host, not something the CLI enforces. `afriend run
 caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
-Non-Codex hosts remain excluded by default. `--include-self` and
+Non-Codex hosts remain excluded by default. A host with no environment
+marker afriend detects (Kimi Code, Antigravity) passes `--host-provider NAME`
+on every `afriend run`, or its own CLI counts as independent. `--include-self` and
 `--exclude-self` are mutually exclusive per-run overrides. An explicit
 `--friend` roster remains a deliberate selection and may name the host or a
 disabled provider, but host-role marking and independent-authority rules still

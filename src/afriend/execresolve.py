@@ -157,7 +157,7 @@ def _node_npm_launch(found: str) -> list[str] | None:
     package_root = shim.parent / "node_modules" / package
     try:
         manifest = json.loads((package_root / "package.json").read_text(encoding="utf-8"))
-        bins = manifest.get("bin")
+        bins = manifest.get("bin") if isinstance(manifest, dict) else None
         relative = bins.get(command) if isinstance(bins, dict) else None
         if not isinstance(relative, str) or not relative:
             return None
@@ -177,7 +177,9 @@ def _node_npm_launch(found: str) -> list[str] | None:
         return None
     sibling = shim.parent / "node.exe"
     node = str(sibling.resolve()) if sibling.is_file() else safe_which("node")
-    if node is None:
+    # The shim strips .JS from PATHEXT before running `node`, so a node.js
+    # earlier on PATH is never what it would launch; shutil.which does not.
+    if node is None or Path(node).suffix.lower() != ".exe":
         return None
     return [node, str(script)]
 
@@ -192,6 +194,9 @@ def launch_prefix(name: str) -> list[str] | None:
     found = safe_which(name)
     if found is None:
         return None
+    # A relative PATH entry yields a relative match, and Popen resolves that
+    # against the friend's cwd -- the repository under review. Anchor it now.
+    found = str(Path(found).absolute())
     if sys.platform == "win32":
         launch = _node_npm_launch(found)
         if launch is not None:
@@ -217,9 +222,10 @@ def friend_launcher(name: str, binary: str, *, prompt_in_argv: bool) -> list[str
 
         raise UsageError(
             f"{name} resolves to the batch launcher {launcher[0]}, and its prompt travels "
-            "in argv; cmd.exe would re-parse the artifact under review. Install "
-            f"{binary} from npm (afriend launches its Node script directly) or put a "
-            "native executable first on PATH."
+            "in argv; cmd.exe would re-parse the artifact under review. afriend launches "
+            "an unmodified npm shim's Node script directly, which needs the shim's "
+            "package.json bin entry and node.exe beside the shim or on PATH; otherwise "
+            "put a native executable first on PATH."
         )
     return launcher
 

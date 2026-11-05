@@ -1,7 +1,7 @@
 {
   "name": "afriend",
   "version": "0.13.0",
-  "description": "Cross-examine artifacts with agent CLIs; Kimi Code host self-review is advisory.",
+  "description": "Cross-examine artifacts with agent CLIs; run inside Kimi Code with --host-provider kimi.",
   "author": {
     "name": "Tim",
     "url": "https://github.com/livingstaccato"

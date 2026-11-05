@@ -13,14 +13,26 @@ last provider that needed it.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from afriend import dispatch
 from afriend.adapters import load_adapters
-from afriend.dispatch import PROMPT_ARGV_WARN_BYTES, argv_size_warning
+from afriend.dispatch import (
+    PROMPT_ARGV_WARN_BYTES,
+    PROMPT_ARGV_WARN_CHARS_WINDOWS,
+    argv_size_warning,
+)
 from afriend.paths import ADAPTER_DIR
 
 OVERSIZED = "x" * (PROMPT_ARGV_WARN_BYTES + 1)
+
+
+@pytest.fixture(autouse=True)
+def _posix_limits(monkeypatch):
+    """The byte threshold is the POSIX rule; Windows has its own below."""
+    monkeypatch.setattr(dispatch, "sys", SimpleNamespace(platform="linux"))
 
 
 def _adapter(tmp_path: Path, name: str, mode: str, extra: str = "") -> object:
@@ -91,3 +103,14 @@ def test_a_fake_friend_is_never_warned_about(tmp_path):
     adapter = _adapter(tmp_path, "argv-cli", "trailing-arg")
 
     assert argv_size_warning("fake-ops-0", adapter, OVERSIZED) is None
+
+
+def test_windows_warns_at_its_much_smaller_command_line_cap(monkeypatch):
+    """CreateProcess caps the whole command line at 32,767 characters, so a
+    prompt far under the Linux threshold already fails there."""
+    monkeypatch.setattr(dispatch, "sys", SimpleNamespace(platform="win32"))
+    adapter = load_adapters(ADAPTER_DIR)["kimi"]
+
+    assert argv_size_warning("kimi-ops-0", adapter, "x" * PROMPT_ARGV_WARN_CHARS_WINDOWS) is None
+    note = argv_size_warning("kimi-ops-0", adapter, "x" * (PROMPT_ARGV_WARN_CHARS_WINDOWS + 1))
+    assert note is not None and "WinError 206" in note

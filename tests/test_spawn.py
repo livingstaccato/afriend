@@ -51,6 +51,14 @@ def test_successful_run_is_marked_succeeded():
     assert result.orphans_suspected is False
 
 
+def test_a_nul_byte_in_argv_fails_one_friend_instead_of_raising():
+    """kimi's prompt rides in argv; an artifact with U+0000 makes Popen raise
+    ValueError, which must end that friend, not escape the dispatch."""
+    result = spawn.run_process([sys.executable, FAKE, "good\x00"], None, 30, Path.cwd())
+    assert result.result.succeeded is False
+    assert "null" in (result.failure_reason or "")
+
+
 def test_nonzero_exit_is_a_failure():
     result = spawn.run_process([sys.executable, FAKE, "crash"], None, 30, Path.cwd())
     assert result.exit_code == 1

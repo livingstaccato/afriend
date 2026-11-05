@@ -254,6 +254,10 @@ def run_process(
         return _early_failure(argv, time.monotonic() - started, missing)
     except PermissionError:
         return _early_failure(argv, time.monotonic() - started, f"binary not executable: {argv[0]}")
+    except ValueError as exc:
+        # An argv element with a NUL byte: an argv-prompt friend handed an
+        # artifact containing U+0000. One friend's bad input, not a crash.
+        return _early_failure(argv, time.monotonic() - started, f"failed to start {argv[0]}: {exc}")
     except OSError as exc:
         if cwd is not None and not Path(cwd).is_dir():
             # Windows reports a missing working directory as a generic OSError

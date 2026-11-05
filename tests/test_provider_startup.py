@@ -317,3 +317,19 @@ def test_startup_stages_workspace_assets_before_any_launch(monkeypatch, tmp_path
     monkeypatch.setattr(MODULE, "check_launch", fake_launch)
     assert MODULE.main(["--provider", "kimi", "--out", str(tmp_path)]) == 1
     assert seen == [True]
+
+
+def test_startup_can_be_rerun_into_the_same_out_directory(monkeypatch, tmp_path):
+    # Staging refuses an existing target; reproducing a CI failure locally
+    # reruns with the same --out, which must not fail before any launch.
+    seen = []
+
+    def fake_launch(command, cwd, env, **kwargs):
+        seen.append((cwd / ".afriend-kimi/afriend-reviewer.md").is_file())
+        raise MODULE.StartupFailure("stop", {"argv": command})
+
+    monkeypatch.setattr(MODULE.execresolve, "safe_which", lambda name: sys.executable)
+    monkeypatch.setattr(MODULE, "check_launch", fake_launch)
+    for _ in range(2):
+        assert MODULE.main(["--provider", "kimi", "--out", str(tmp_path)]) == 1
+    assert seen == [True, True]

@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3024-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-3033-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, paste the
 findings into a different model, ask whether they hold up, carry the argument
@@ -619,6 +619,18 @@ provider's wire id. Like Antigravity and OpenCode it is policy-blocked until
 read-write (kimi 2.5.0 has no ephemeral-session flag), and afriend never
 runs `kimi provider list --json`, because that command prints provider API
 keys in plain text.
+
+Two consequences of that grant, the same ones codex and agy carry for their
+own homes: the friend's Read tool can open `~/.kimi-code/config.toml`, API
+keys included, and an MCP server the repository declares (kimi starts
+`.mcp.json` servers even with their tools hidden) runs inside the sandbox
+with write access to that config, hooks included. Grant
+`--allow-external-tools=kimi` only for repositories you trust. afriend does not pass
+`KIMI_CODE_HOME` to the friend; keep kimi's config in `~/.kimi-code`.
+
+Kimi Code sets no environment marker afriend can detect, so when afriend runs
+inside Kimi Code, pass `--host-provider kimi`; otherwise a kimi friend is the
+host reviewing its own session and is wrongly counted as independent.
 
 ### Exit codes
 

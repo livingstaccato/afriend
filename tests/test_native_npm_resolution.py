@@ -203,3 +203,48 @@ def test_an_argv_prompt_adapter_behind_a_batch_launcher_is_refused(monkeypatch, 
     kimi = adapters.load_adapters(ADAPTER_DIR)["kimi"]
     with pytest.raises(UsageError, match=r"cmd\.exe would re-parse"):
         adapters.build_argv(kimi, spec, prompt, schema, ExternalToolPolicy.ALLOW)
+
+
+@pytest.mark.parametrize("manifest", ["[]", "null", '"kimi"'])
+def test_a_package_json_that_is_not_an_object_keeps_the_shim(monkeypatch, tmp_path, manifest):
+    prefix, shim, _node, _script = node_layout(tmp_path)
+    (prefix / "node_modules" / "@moonshot-ai" / "kimi-code" / "package.json").write_text(manifest)
+    windows(monkeypatch, prefix, shim)
+    assert execresolve.launch_prefix("kimi") == [str(shim)]
+
+
+def test_a_path_node_js_is_not_taken_for_node(monkeypatch, tmp_path):
+    """The shim strips .JS from PATHEXT before running `node`; so must we."""
+    prefix, shim, _node, _script = node_layout(tmp_path, sibling_node=False)
+    windows(monkeypatch, prefix, shim)
+    real_safe_which = execresolve.safe_which
+    monkeypatch.setattr(
+        execresolve,
+        "safe_which",
+        lambda name: str(tmp_path / "node.js") if name == "node" else real_safe_which(name),
+    )
+    assert execresolve.launch_prefix("kimi") == [str(shim)]
+
+
+def test_a_relative_path_match_is_anchored_before_launch(monkeypatch, tmp_path):
+    """Popen resolves a relative argv[0] against the friend's cwd, which is
+    the repository under review."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(execresolve, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(execresolve.shutil, "which", lambda _name: "bin/kimi")
+    assert execresolve.launch_prefix("kimi") == [str(tmp_path / "bin" / "kimi")]
+
+
+def test_readiness_reports_the_batch_launcher_refusal_before_dispatch(monkeypatch, tmp_path):
+    """Raised mid-round it aborts every peer friend; doctor must say so first."""
+    from afriend import readiness
+    from afriend.adapters import load_adapters
+    from afriend.paths import ADAPTER_DIR
+
+    prefix, shim, _node, _script = node_layout(tmp_path, "@echo custom launcher\r\n")
+    windows(monkeypatch, prefix, shim)
+    monkeypatch.setattr(readiness, "sys", SimpleNamespace(platform="win32"))
+    kimi = load_adapters(ADAPTER_DIR)["kimi"]
+    refusal = readiness._batch_launcher_refusal(kimi, execresolve.safe_which)
+    assert refusal is not None and "batch launcher" in refusal
+    assert readiness._batch_launcher_refusal(kimi, lambda _name: str(shim)) is None

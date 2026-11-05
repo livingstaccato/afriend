@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import sys
 from typing import Any
 
@@ -166,7 +167,10 @@ def main(argv: list[str] | None = None) -> int:
         report["executable"] = launcher[0]
         report["launcher"] = launcher
         work = args.out.resolve() / "work"
-        work.mkdir(exist_ok=True)
+        # Fresh each run: staging refuses an existing target, so a rerun with
+        # the same --out would otherwise fail before any launch.
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
         # A run stages the adapter's digest-pinned assets into the friend's
         # workspace before launch; kimi reads its --agent-file even for --help.
         stage_workspace_assets(adapter.workspace_assets, work)
