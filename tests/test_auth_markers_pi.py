@@ -43,7 +43,7 @@ STDERR_GENERIC = "No API key found for the selected model.\n"
 STDERR_NAMED = "No API key found for verda.\n"
 SESSION_HEADER = (
     '{"type":"session","version":3,"id":"01a17e00-0000-7000-8000-000000000320",'
-    '"timestamp":"2026-10-27T16:50:07.877Z","cwd":"/home/tim/code/github/livingstaccato/afriend"}\n'
+    '"timestamp":"2026-10-27T16:50:07.877Z","cwd":"/home/user/code/github/livingstaccato/afriend"}\n'
 )
 
 

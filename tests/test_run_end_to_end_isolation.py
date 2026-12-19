@@ -591,7 +591,7 @@ def test_explicit_repo_scope_stays_unbound_when_a_loop_restores_an_old_artifact(
     )
 
 
-def test_dispatch_never_rederives_capability_from_requested_scope():
+def test_dispatch_never_rederives_capability_from_requested_scope(tmp_path):
     """Requirement: "Use the capability build_argv returns; never
     re-derive it." An adapter with NO readonly_argv at all never gets a
     readonly flag emitted by build_argv -- capability.readonly is False --
@@ -629,7 +629,10 @@ def test_dispatch_never_rederives_capability_from_requested_scope():
     spec = adapters.FriendSpec(
         name="norepro-x", cli="norepro", lens="x", model=None, effort=None, scope="repo", timeout=5
     )
-    prompt_file = REPO / "tests" / "fake_friend.py"  # any existing text file
+    # Kept out of the checkout: a confined dispatch writes its sandbox
+    # profile next to the prompt (prompt_file.with_suffix(".sandbox")).
+    prompt_file = tmp_path / "prompt.md"
+    prompt_file.write_text("any existing text file\n")
     schema_file = prompt_file  # build_argv never reads its contents
     _, capability, outcome, _policy = cli._dispatch(
         spec, REPO, registry, None, prompt_file, schema_file

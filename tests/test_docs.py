@@ -238,12 +238,11 @@ def test_shipped_docs_never_invoke_a_bare_af_command():
     """The console script is `afriend`. `af` was the pre-packaging name and
     does not exist on anyone's PATH.
 
-    The spec and the plan under docs/superpowers/ are signed-off historical
-    documents and still say `af` throughout -- that is deliberate (see the
-    spec's own divergences section, which records departures rather than
-    rewriting the body). Only the docs a *user* follows are checked here, so
-    a copied usage line from the spec cannot quietly ship a command that
-    fails with "command not found".
+    The design spec, docs/design-spec.md, is a signed-off historical document
+    and still says `af` throughout -- that is deliberate (its divergences
+    section records departures rather than rewriting the body). Only the docs
+    a *user* follows are checked here, so a copied usage line from the spec
+    cannot quietly ship a command that fails with "command not found".
     """
     import re
 

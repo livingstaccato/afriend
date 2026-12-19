@@ -63,8 +63,8 @@ claim resolution; it requires neither disposition nor evidence.
   `afriends`, a typo reservation. `make version-sync` keeps their versions
   in step with `VERSION`, and the release workflow publishes them after
   `afriend`.
-- `docs/` — prose docs and architecture diagrams. Excluded from `ruff format`
-  so embedded code fences in historical specs/plans are left alone.
+- `docs/` — prose docs, architecture diagrams, and `design-spec.md`, the
+  approved design whose sections the `§N` markers in `src/` and `tests/` cite.
 
 ## Working on it
 

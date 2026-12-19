@@ -72,11 +72,9 @@ class CritiqueOutcome:
     # exit code implies. See `--require-friends` in cliargs.py.
     succeeded_friends: int = 0
     successful_friend_ids: list[str] = field(default_factory=list)
-    # Retained as an exact-merge diagnostic. Loop dryness is intentionally
-    # based on produced_new_themes instead, so wording variants do not reset
-    # convergence while exact ledger identities remain unchanged.
-    produced_only_aliases: bool = True
     # Theme novelty is advisory and independent of exact ledger identity.
+    # Loop dryness is based on produced_new_themes, so wording variants do
+    # not reset convergence while exact ledger identities remain unchanged.
     produced_new_themes: bool = False
     produced_new_independent_themes: bool = False
     theme_proposals: list[ThemeProposal] = field(default_factory=list)
@@ -235,10 +233,6 @@ def _merge_and_persist_claims(
         )
     outcome.theme_proposals.extend(proposals)
     kept, aliases, _updated_existing = exact_merge(all_claims, incoming, round_no=round_no)
-    if kept:
-        # Preserve the exact-merge diagnostic for callers that inspect
-        # it; loop novelty is the separate theme classification above.
-        outcome.produced_only_aliases = False
     # Every incoming claim is written to the ledger, not just the ones
     # exact_merge kept: an Alias record's `duplicate` id must resolve to
     # a real `claim` record, or claims.jsonl has a dangling reference --

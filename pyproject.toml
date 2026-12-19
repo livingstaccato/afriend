@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 authors = [
-    { name = "Tim" },
+    { name = "Tim Perkins" },
 ]
 keywords = [
     "claude",
@@ -24,6 +24,7 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -69,20 +70,13 @@ afriend = [
 line-length = 100
 indent-width = 4
 target-version = "py311"
-# docs/ holds prose specs and plans, some with embedded Python code fences
-# used as illustrative snippets, not real source. Newer ruff formats
-# fenced code inside Markdown by default; excluding docs/ keeps `ruff
-# format` from rewriting a historical design/plan doc's embedded examples
-# as a side effect of formatting the actual codebase.
-extend-exclude = ["docs/"]
 
 [tool.ruff.lint]
 # C90 (mccabe complexity) deliberately omitted: several functions here are
 # complex by design and heavily commented explaining why (cmd_run's
 # signal-handling/isolation/dispatch orchestration, run_process's
-# spawn/timeout/reap state machine) -- see the "Scope" decision in
-# docs/superpowers/plans/ for the packaging pass that chose not to adopt a
-# complexity gate here. Revisit if/when those functions are deliberately
+# spawn/timeout/reap state machine); the packaging pass chose not to adopt
+# a complexity gate here. Revisit if/when those functions are deliberately
 # restructured, not as a side effect of a lint config.
 select = ["E", "F", "W", "I", "UP", "ANN", "B", "SIM", "PTH", "RUF"]
 ignore = ["ANN401", "E501"]
@@ -167,7 +161,6 @@ norecursedirs = [".git", "build", "dist", "*.egg-info", ".venv"]
 dev = [
     "mypy>=1.20.0",
     "pytest>=9.0.3",
-    "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.15.9",
 ]
