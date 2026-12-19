@@ -761,3 +761,35 @@ def test_stderr_summary_strips_ansi_and_terminal_controls_before_persistence(tmp
     assert "\x1b" not in summary and "\x9b" not in summary
     assert "\b" not in summary and "\x00" not in summary
     assert store.friend_err_path(1, "friend-ops-0").read_text() == raw
+
+
+@pytest.mark.slow
+def test_replacement_expanded_capture_persists_and_recovers(tmp_path):
+    """The pump decodes with errors="replace", so a friend's 11 MiB of raw
+    invalid bytes -- legitimately under the 32 MiB raw-byte ceiling --
+    persists as ~33 MiB of U+FFFD. Neither persisting that capture nor
+    authenticating it again on resume may trip a cap stated in raw bytes."""
+    store = RunStore(tmp_path, "run-expanded-capture")
+    spec = _spec()
+    store.write_sensitive(store.friend_prompt_path(1, spec.name), "prompt")
+    flood = "\ufffd" * (11 * 1024 * 1024)
+    outcome = SpawnResult(
+        argv=["fake"],
+        exit_code=0,
+        stdout=flood,
+        stderr=flood,
+        duration_s=0.1,
+        timed_out=False,
+        result=NormalizeResult(None, ["unusable"], False),
+        failure_reason="unusable output",
+        orphans_suspected=False,
+    )
+
+    row = persist_result(
+        store, 1, spec, Capability(False, True, "none"), outcome, "exec", ExternalToolPolicy.DENY
+    )
+
+    assert row["status"].startswith("failed")
+    raw_path = store.friend_paths(1, spec.name)[0]
+    assert raw_path.stat().st_size > 32 * 1024 * 1024
+    assert rounds_mod.recover_result_audit(store, 1, spec)["status"] == row["status"]

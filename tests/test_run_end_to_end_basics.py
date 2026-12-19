@@ -642,3 +642,31 @@ def test_one_friend_still_runs_a_report_and_says_what_it_is(tmp_path):
     assert result.returncode == 0, result.stderr
     meta = json.loads((sorted((tmp_path / "runs").iterdir())[0] / "run.json").read_text())
     assert any("only one friend" in d for d in meta["downgrades"]), meta["downgrades"]
+
+
+@pytest.mark.slow
+def test_invalid_utf8_flood_fails_one_friend_not_the_round(tmp_path):
+    """A friend's stdout is capped at 32 MiB of RAW bytes, but decoded with
+    errors="replace": every invalid byte becomes U+FFFD, three bytes once
+    re-encoded. ~11 MiB of 0xff therefore persists as a ~33 MiB capture.
+    Re-reading that capture under the raw-byte cap raised EFBIG out of
+    persist_result and aborted the whole round -- the good friend's answer
+    went unreported and no run.json was written."""
+    artifact = tmp_path / "spec.md"
+    artifact.write_text("# spec\n")
+    result = run_af(
+        tmp_path,
+        artifact,
+        "--friend",
+        "fake:good",
+        "--friend",
+        "fake:invalid_utf8_flood",
+    )
+    assert "Traceback" not in result.stderr, result.stderr
+    run_dir = sorted((tmp_path / "runs").iterdir())[0]
+    assert (run_dir / "run.json").is_file(), result.stderr
+    friends = json.loads((run_dir / "run.json").read_text())["friends"]
+    by_name = {row["name"]: row["status"] for row in friends}
+    assert set(by_name) == {"fake-good-0", "fake-invalid_utf8_flood-1"}, friends
+    assert by_name["fake-good-0"] == "ok", friends
+    assert by_name["fake-invalid_utf8_flood-1"].startswith("failed"), friends

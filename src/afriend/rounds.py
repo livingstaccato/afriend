@@ -40,7 +40,7 @@ from .errors import AfError, UsageError
 from .failures import AUTH, QUOTA, RepeatTracker, auth_abort_message, classify, quota_downgrade
 from .progress import Progress, disabled
 from .runstore import RunStore
-from .spawn import SpawnResult
+from .spawn import MAX_CAPTURE_BYTES, SpawnResult
 from .workspaceassets import (
     WorkspaceAssetAudit,
     WorkspaceAssetStagingError,
@@ -654,7 +654,12 @@ def persist_result(
     anywhere.
     """
     raw_path, _json_path, meta_path = store.friend_paths(round_no, spec.name)
-    store.write_sensitive(raw_path, outcome.stdout)
+    # Digests come from the bytes written, never from a read-back: a read
+    # capped below a capture's encoded size raised out of here and aborted
+    # the whole round over one friend's output -- see MAX_CAPTURE_BYTES.
+    captures: dict[str, str | None] = {
+        "raw": store.write_sensitive_digest(raw_path, outcome.stdout)
+    }
     policy_value = external_tool_policy.value if external_tool_policy is not None else "unknown"
     meta_text = (
         f"argv={outcome.argv}\nexit={outcome.exit_code}\n"
@@ -677,9 +682,9 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
-    store.write_sensitive(meta_path, meta_text)
+    captures["meta"] = store.write_sensitive_digest(meta_path, meta_text)
     err_path = store.friend_err_path(round_no, spec.name)
-    store.write_sensitive(err_path, outcome.stderr)
+    captures["err"] = store.write_sensitive_digest(err_path, outcome.stderr)
 
     diagnostics = _stderr_tail(outcome.stderr) if outcome.stderr.strip() else ""
     diagnostics_path = f"round-{round_no}/{spec.name}.err"
@@ -735,19 +740,13 @@ def persist_result(
     }
     if capability.workspace_assets:
         row["workspace_assets"] = [asset.as_dict() for asset in capability.workspace_assets]
-    captures: dict[str, str | None] = {}
-    capture_paths = {
-        "prompt": store.friend_prompt_path(round_no, spec.name),
-        "raw": raw_path,
-        "meta": meta_path,
-        "err": err_path,
-    }
-    for label, path in capture_paths.items():
-        if store.owned_regular_exists(path):
-            payload = store.read_owned_bytes(path, max_bytes=32 * 1024 * 1024)
-            captures[label] = "sha256:" + hashlib.sha256(payload).hexdigest()
-        else:
-            captures[label] = None
+    # The prompt is the one capture this function did not write; it is the
+    # runner's own text, but it is bounded by the same capture ceiling.
+    prompt_path = store.friend_prompt_path(round_no, spec.name)
+    captures["prompt"] = None
+    if store.owned_regular_exists(prompt_path):
+        payload = store.read_owned_bytes(prompt_path, max_bytes=MAX_CAPTURE_BYTES)
+        captures["prompt"] = "sha256:" + hashlib.sha256(payload).hexdigest()
     store.write_sensitive_atomic(
         store.friend_audit_path(round_no, spec.name),
         json.dumps(
@@ -845,7 +844,7 @@ def recover_result_audit(store: RunStore, round_no: int, spec: FriendSpec) -> di
             continue
         if type(expected) is not str or not expected.startswith("sha256:"):
             raise UsageError("persisted friend audit has an invalid digest")
-        actual = store.read_owned_bytes(capture_path, max_bytes=32 * 1024 * 1024)
+        actual = store.read_owned_bytes(capture_path, max_bytes=MAX_CAPTURE_BYTES)
         if "sha256:" + hashlib.sha256(actual).hexdigest() != expected:
             raise UsageError(f"persisted friend audit {label} capture was modified")
     return rows[0]

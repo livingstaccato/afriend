@@ -79,6 +79,14 @@ MODES = {
         )
     ),
     "empty": lambda: print(json.dumps({"findings": []})),
+    # ~11 MiB of bytes that are never valid UTF-8. Under the 32 MiB raw-byte
+    # ceiling, but the pump decodes with errors="replace", so each byte
+    # becomes U+FFFD -- three bytes once re-encoded -- and the persisted
+    # capture is ~33 MiB, larger than the raw-byte ceiling itself.
+    "invalid_utf8_flood": lambda: (
+        sys.stdout.buffer.write(b"\xff" * (11 * 1024 * 1024)),
+        sys.stdout.buffer.flush(),
+    ),
     "no_findings": lambda: print(json.dumps({"no_findings": True})),
     "offtopic": lambda: print("It looks like you just typed `--mode`."),
     "prose_wrapped": lambda: print(
