@@ -129,15 +129,13 @@ def test_a_reported_zero_is_zero_not_unknown():
 @pytest.mark.parametrize(
     ("cli", "fixture"),
     [
-        ("codex", "codex_usage_limit.ndjson"),
-        ("opencode", "opencode_text_findings.ndjson"),
         # The older opencode fixture keeps tokens at the event's top level;
-        # every real capture puts them under part.tokens. It matches nothing,
-        # and that reads as "not reported", never as zero.
+        # every real capture puts them under part.tokens. Its step_finish
+        # carries no counts, and that reads as "not reported", never as zero.
         ("opencode", "opencode_step_finish_only.ndjson"),
     ],
 )
-def test_output_without_a_usage_event_is_unreported_not_zero(cli, fixture):
+def test_an_event_without_counts_is_unreported_not_zero(cli, fixture):
     found, reason = _extract(cli, fixture)
     assert found is None
     assert reason == usage.NOT_REPORTED
@@ -164,8 +162,12 @@ def test_no_spec_at_all_is_unavailable():
 
 def test_unparseable_and_hostile_output_never_raises():
     spec = REGISTRY["codex"].usage
-    for raw in ("", "not json", "[1,2]", '{"type":"turn.completed","usage":[]}', "{" * 5000):
-        assert usage.extract(raw, spec) == (None, usage.NOT_REPORTED)
+    for raw in ("", "not json", "[1,2]", "{" * 5000):
+        assert usage.extract(raw, spec) == (None, usage.missing_event_reason("turn.completed"))
+    assert usage.extract('{"type":"turn.completed","usage":[]}', spec) == (
+        None,
+        usage.NOT_REPORTED,
+    )
     bad = '{"type":"turn.completed","usage":{"input_tokens":true,"output_tokens":-4}}'
     assert usage.extract(bad, spec) == (None, usage.NOT_REPORTED)
 
@@ -307,3 +309,35 @@ def test_a_pre_existing_run_row_still_loads_and_reports():
     """A row written by #6 (four fields, no reasoning or turns) is valid."""
     assert usage.row_usage_error(_row("old", usage=_tokens(5, 1, 2))) is None
     assert usage.summarize([_row("old", usage=_tokens(5, 1, 2))])["total_tokens"] == 7
+
+
+@pytest.mark.parametrize(
+    ("cli", "fixture", "event"),
+    [
+        # opencode 2.1.4 exited 0 after its `text` event, before any
+        # `step_finish`, in 75 of 88 captured runs (see the adapter's [usage]
+        # note). The reason must say that, not "no usage reported".
+        ("opencode", "opencode_exits_before_step_finish.ndjson", "step_finish"),
+        ("opencode", "opencode_text_findings.ndjson", "step_finish"),
+        ("codex", "codex_usage_limit.ndjson", "turn.completed"),
+    ],
+)
+def test_a_missing_final_usage_event_is_named_not_called_unreported(cli, fixture, event):
+    found, reason = _extract(cli, fixture)
+    assert found is None
+    assert reason == usage.missing_event_reason(event)
+    assert f"no '{event}' event in this output" in reason
+    assert reason != usage.NOT_REPORTED
+    # ...and it is a different statement from "this CLI reports no usage".
+    assert reason != REGISTRY["kimi"].usage.unavailable
+
+
+def test_a_cli_that_reports_no_usage_still_says_so_not_that_an_event_is_missing():
+    found, reason = _extract("kimi", "kimi_success_findings.ndjson")
+    assert found is None
+    assert "no '" not in reason and "reports no token usage" in reason
+
+
+def test_a_specless_whole_object_cli_keeps_the_generic_reason():
+    """claude has no match event, so there is no event to name."""
+    assert usage.extract('{"result": "x"}', REGISTRY["claude"].usage) == (None, usage.NOT_REPORTED)

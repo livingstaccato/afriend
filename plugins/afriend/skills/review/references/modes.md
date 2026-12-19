@@ -520,9 +520,10 @@ captured output of theirs carries token counts. In each friend row of
   are absent otherwise, never zero. They explain where the other numbers went;
   `token_usage` sums them the same way, as lower bounds.
 - `usage` is `null` when nothing was reported, and `usage_unavailable` then
-  says why: the adapter has no known usage source, or the output carried no
-  usage event (a timeout before the CLI's final event, for example). A
-  reported zero stays `0`.
+  says why: the adapter has no known usage source ("reports no token usage"),
+  the output had no usage event ("no 'step_finish' event in this output": a
+  timeout, an early failure, or a CLI that exited before its final event), or
+  an event carried no counts. A reported zero stays `0`.
 
 A finished run's `run.json` also carries `token_usage`: the same four sums
 over every friend row, `by_friend` per-friend sums across rounds, `reported`

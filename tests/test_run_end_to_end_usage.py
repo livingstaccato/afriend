@@ -13,6 +13,8 @@ import sys
 from e2e_helpers import AF, _env, run_af
 import pytest
 
+from afriend import usage
+
 pytestmark = pytest.mark.git
 
 FAKE_TOTAL = {
@@ -55,7 +57,7 @@ def test_usage_is_recorded_per_friend_in_meta_run_json_and_report(tmp_path):
     assert rows["fake-usage-0"]["usage"] == FAKE_TOTAL
     assert "usage_unavailable" not in rows["fake-usage-0"]
     assert rows["fake-good-1"]["usage"] is None
-    assert rows["fake-good-1"]["usage_unavailable"] == "no token usage reported in this output"
+    assert rows["fake-good-1"]["usage_unavailable"] == usage.missing_event_reason("fake.usage")
 
     totals = meta["token_usage"]
     assert totals["total_tokens"] == 1750
@@ -71,13 +73,13 @@ def test_usage_is_recorded_per_friend_in_meta_run_json_and_report(tmp_path):
     assert f"usage={json.dumps(FAKE_TOTAL, sort_keys=True)}\n" in friend_meta
     unreported_meta = (run_dir / "round-1" / "fake-good-1.meta").read_text()
     assert "usage=null\n" in unreported_meta
-    assert "usage_unavailable=no token usage reported in this output\n" in unreported_meta
+    assert f"usage_unavailable={usage.missing_event_reason('fake.usage')}\n" in unreported_meta
 
     report = (run_dir / "report.md").read_text()
     assert "## Token usage" in report
     assert "| reasoning (of output) | turns |" in report
     assert "| fake-usage-0 | 1 | 1,500 | 500 | 250 | 80 | 2 | 1,750 |" in report
-    assert "fake-good-1 | 1 | unavailable: no token usage reported in this output" in report
+    assert "fake-good-1 | 1 | unavailable: no 'fake.usage' event in this output" in report
     assert "at least 1,750 tokens" in report
 
 

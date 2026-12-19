@@ -49,6 +49,21 @@ NOT_REPORTED = "no token usage reported in this output"
 NO_SOURCE = "afriend declares no token usage source for this CLI"
 NOT_RECORDED = "not recorded (run predates token usage recording)"
 MAX_REASON_CHARS = 300
+
+
+def missing_event_reason(event: str) -> str:
+    """Why usage is unknown when the event that carries it never appeared.
+
+    Distinct from `NOT_REPORTED` (an event with no counts in it) and from an
+    adapter's `unavailable` (a CLI that reports none at all): this one means
+    the CLI reports usage but this run never printed it -- killed or timed
+    out first, failed early, or exited ahead of its final event. opencode
+    2.1.4 did the last in 75 of 88 captured runs, exiting 0 right after its
+    answer.
+    """
+    return f"no '{event}' event in this output: the CLI exited or was cut off before printing its usage"
+
+
 # The largest integer JSON consumers read exactly (outcomes.MAX_JSON_SAFE_INTEGER).
 _MAX_TOKENS = 2**53 - 1
 _KEYS = frozenset(
@@ -222,9 +237,11 @@ def extract(raw: str, spec: UsageSpec | None) -> tuple[dict[str, int | None] | N
     sums: dict[str, int | None] = dict.fromkeys(
         ("input", "output", "cache_read", "reasoning", "turns")
     )
+    matched = False
     for event in _events(raw, spec):
         if spec.match_field and _dotted_get(event, spec.match_field) != spec.match:
             continue
+        matched = True
         for name, paths in (
             ("input", spec.input),
             ("output", spec.output),
@@ -236,7 +253,7 @@ def extract(raw: str, spec: UsageSpec | None) -> tuple[dict[str, int | None] | N
         if spec.count_turns:
             sums["turns"] = _add(sums["turns"], 1)
     if sums["input"] is None or sums["output"] is None:
-        return None, NOT_REPORTED
+        return None, NOT_REPORTED if matched or not spec.match else missing_event_reason(spec.match)
     found: dict[str, int | None] = {
         "input_tokens": sums["input"],
         "cache_read_tokens": sums["cache_read"],

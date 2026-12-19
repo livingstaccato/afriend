@@ -166,9 +166,16 @@ remediation = "set the provider credential opencode names in its error (e.g. GOO
 # summed. Captured in tests/fixtures/opencode_step_finish_usage.ndjson
 # (trimmed from a real two-step run). `input` excludes the cache and
 # `output` excludes `reasoning` (the older opencode_step_finish_only fixture's
-# own total is input + output + reasoning). A stream cut off before its
-# step_finish records usage as unreported, never as zero -- issue #8 saw
-# exactly that.
+# own total is input + output + reasoning). A stream with no step_finish records
+# usage as unreported, never as zero, and says "no 'step_finish' event in this
+# output" rather than that the CLI reports none.
+#
+# Measured on the author's run store (#8): opencode 2.1.4 exited 0 right after
+# its `text` event, with no step_finish, in 75 of the 77 non-empty runs captured
+# before 2026-12-10, while all 10 runs after the upgrade to 2.5.1 print
+# one, 4 ms after the text. afriend did not cut the stream: opencode declares no
+# early-stop terminal_event, so the runner waits for the process to exit and
+# drains its pipe (stopped_after_answer is False on every row).
 [usage]
 match_field = "type"
 match = "step_finish"

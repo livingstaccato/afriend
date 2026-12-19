@@ -32,6 +32,15 @@ one turn per `turn_end`, claude `usage.output_tokens_details.thinking_tokens` an
 usage record, absent rather than zero when not reported, so runs written before
 them still load everywhere. report.md's Token usage table gains the two columns.
 
+**A missing usage event is now named (#8).** When a CLI that reports usage never
+printed the event carrying it, the friend row's `usage_unavailable` says "no
+'step_finish' event in this output" (or `turn.completed`, `turn_end`), not the
+generic "no token usage reported". This is the common case for opencode: in the
+author's store 75 of 88 opencode runs had no `step_finish`. All 75 predate
+opencode 2.5.1; the CLI exited 0 right after its answer, and afriend, which has
+no early stop for opencode, did not cut the stream. The 10 runs on 2.5.1 all
+have it.
+
 **A judge's verdicts in the wrong container are re-read instead of discarded
 (#8).** In a store of 408 runs, the main judging contract failure was "no
 'verdicts' array", mostly pi and kimi on Verda. The judge prompt now ends by
