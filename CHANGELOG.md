@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**Findings can be posted to a pull or merge request.** New read-only `afriend
+export <run-id-or-path>` prints a finished run (any mode) as
+`afriend.review-export/1` JSON: one entry per final claim with the friends who
+raised it, its state, the parsed `path`/`line`, a `placement` hint, and a
+`body_markdown` that is the same for every friend; plus a `summary_markdown` for
+the whole review. Text the friends wrote is escaped so it cannot mention users,
+link issues, inject HTML or images, and each part fits a GitHub comment. New runs
+record the `base_commit` and `base_dirty` the snapshot was taken on, so a host can
+check that a finding's lines still match the PR/MR head. afriend itself stays
+unaware of GitHub and GitLab: the review skills teach the host agent that posting
+is an offer, made once and only in a PR/MR context (the user's own open PR/MR for
+the reviewed branch included), naming the PR/MR and how many comments go where,
+and acted on only after an explicit yes. See
+`references/code-review-export.md`.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own

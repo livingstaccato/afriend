@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3540-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-3541-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -127,6 +127,7 @@ afriend runs list
 afriend runs prune --older-than 30             # preview only
 afriend runs prune --older-than 30 --confirm   # explicit deletion
 afriend plan <run-id-or-path>                  # writes PLAN.md for a finished run
+afriend export <run-id-or-path>                # JSON + Markdown for posting a finished run on a PR or MR
 ```
 
 > **Note:** `--friend` **replaces** automatic discovery. A `report` with one friend

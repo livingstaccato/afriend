@@ -16,6 +16,11 @@ for readiness. Use `afriend init --guided` for a no-write setup preview and
 `afriend profiles` for safe named profiles. All four modes -- `report`,
 `crossexam`, `gate`, `loop` -- ship; see
 `src/afriend/assets/entrypoints/review/references/modes.md`.
+`afriend export <run-id-or-path>` prints a finished run as
+`afriend.review-export/1` JSON with ready-to-post Markdown; it only reads the
+run and knows no hosting service. Posting it to a pull or merge request is an
+option the host offers, never a default: see
+`src/afriend/assets/entrypoints/review/references/code-review-export.md`.
 `afriend resume <run-id>` routes to `afriend run --resume <run-id>`, not to
 claim resolution; it requires neither disposition nor evidence.
 

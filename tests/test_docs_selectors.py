@@ -38,7 +38,12 @@ def test_no_shipped_file_still_advertises_the_removed_slash_selector():
     are not selectors and do not trip it.
     """
 
-    selector = re.compile(r"(?<![\w.-])/afriend(?![\w/-])")
+    # `/afriend:review` (and `:status`, `:configure`, `:resolve`) is the Claude
+    # Code spelling of a skill that exists, the counterpart of Codex's
+    # `$afriend:review`; only the router's bare `/afriend` is dead.
+    selector = re.compile(
+        r"(?<![\w.-])/afriend(?![\w/-])(?!:(?:review|status|configure|resolve)(?![\w-]))"
+    )
     # CHANGELOG.md is deliberately absent: it records what was true at each
     # release, including the selector this one removes, and rewriting
     # history to satisfy a lint is the opposite of what a changelog is for.

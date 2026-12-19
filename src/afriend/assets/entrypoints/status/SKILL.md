@@ -35,6 +35,17 @@ falls back to `run.json` and `claims.jsonl` for what can still be
 summarized when a run has no events; it never invents a run identity or
 reads a report as lifecycle evidence.
 
+When the user is looking at a finished run in the context of a pull or merge
+request (they referenced one, or the reviewed branch has an open one that your
+own tools, such as `gh pr view` or `glab mr view`, find), you may offer to post
+its findings there: ask once, name the PR/MR and how many comments go where,
+and post only on an explicit yes for that PR/MR and that run. `afriend export
+<run-id-or-path>` prints the findings and the Markdown to post; it only reads
+the run, and the posting itself is your own tooling's work, not this skill's.
+Outside a PR/MR context, never raise it. The rules, the schema and the
+base-commit check before placing line comments are in the review skill's
+`references/code-review-export.md`.
+
 This skill is read-only: it never dispatches friends and never changes
 configuration. Codex remains an advisory host orchestrator. A past run's
 authority record is descriptive only: external tools are denied for a new
