@@ -208,6 +208,7 @@ def test_a_setup_failure_after_seeding_never_strands_the_keys(monkeypatch, tmp_p
     assert not seen["home"].exists()
 
 
+@pytest.mark.posix_only(reason="nvm POSIX node layout and Seatbelt profile are POSIX-only")
 def test_a_confined_kimi_can_read_a_node_outside_the_system_allowlist(monkeypatch, tmp_path):
     """kimi's npm script runs `env node`; an nvm Node must stay visible."""
     monkeypatch.setenv("KIMI_CODE_HOME", str(operator_home(tmp_path)))

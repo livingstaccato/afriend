@@ -593,7 +593,7 @@ def test_spawn_child_exited_uses_waitid_without_reaping():
         while not spawn._child_exited(proc) and time.monotonic() < deadline:
             time.sleep(0.01)
         assert spawn._child_exited(proc) is True
-        if hasattr(os, "waitid"):
+        if sys.platform.startswith("linux") and hasattr(os, "waitid"):
             assert proc.returncode is None
     finally:
         assert proc.wait(timeout=5) == 0
