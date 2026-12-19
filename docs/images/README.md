@@ -18,6 +18,11 @@ original is deliberately not committed — a full-resolution PNG of this
 illustration runs to several megabytes and the banner is only ever rendered at
 README width.
 
+The banner and `afriend-logo-512.png` are stored as 256-colour palette PNGs
+(Pillow `quantize(256, method=FASTOCTREE)` with Floyd–Steinberg dithering),
+which cuts them to about a fifth of their truecolour size with no visible
+difference at display size. Re-quantize after regenerating either one.
+
 **Every image reference in `README.md` uses an absolute
 `https://raw.githubusercontent.com/...` URL, never a relative path.** A
 relative path resolves only when the README is rendered inside the repository
