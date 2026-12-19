@@ -42,7 +42,6 @@ def test_no_shipped_file_still_advertises_the_removed_slash_selector():
     # CHANGELOG.md is deliberately absent: it records what was true at each
     # release, including the selector this one removes, and rewriting
     # history to satisfy a lint is the opposite of what a changelog is for.
-    # Same reasoning as the spec/plan exclusion in the bare-`af` test below.
     shipped = [
         REPO / "README.md",
         REPO / "AGENTS.md",
@@ -54,8 +53,6 @@ def test_no_shipped_file_still_advertises_the_removed_slash_selector():
     ]
     offenders = []
     for path in shipped:
-        if "superpowers" in path.parts:
-            continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if selector.search(line):
                 offenders.append(f"{path.relative_to(REPO)}:{number}: {line.strip()[:90]}")

@@ -43,6 +43,9 @@ explicitly. These checks exercise native
 startup, canonical help and provider-specific invalid-value diagnostics without
 model credentials. They do not establish authenticated review behavior.
 
-The [live TestPyPI verification](superpowers/reports/2026-10-29-live-testpypi.md)
-records successful OIDC publication, remote-byte checks, isolated installation
-and completed-upload retry for the named source commit.
+A live TestPyPI verification on 2026-10-29
+(GitHub Actions run 40801742187,
+source commit `5234defbd35972094504b9191371f8acc9a9ffe6`, version `0.13.0`)
+recorded successful OIDC publication, remote-byte checks, isolated installation
+and completed-upload retry. Production PyPI uses separate identities and was not
+exercised by that run.
