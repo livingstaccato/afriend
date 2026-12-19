@@ -170,22 +170,37 @@ refused (use `accepted-risk` when verification is intentionally unavailable).
 | `codex` | exec | `bwrap` / `sandbox-exec` | denied by default | native | Ephemeral per-run `CODEX_HOME` wiped on exit; outer OS policy provides read-only workdir. |
 | `omp` | exec | `bwrap` / `sandbox-exec` | denied by default | native | oh-my-pi CLI; native `--output-schema`, `--tools read,grep,glob`, `models --json`, ephemeral `PI_CODING_AGENT_DIR`, auto-detected via `OMPCODE`. |
 | `pi` | exec | `bwrap` / `sandbox-exec` | denied by default | unverified | Write allowlist (`--tools read,grep,find,ls`); OS sandbox guards reads (`auth.json`/`models.json`, excludes `settings.json`). |
-| `agy` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | native | Google Antigravity; staged `afriend-reviewer` harness; requires `--allow-external-tools=agy`. |
-| `opencode` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | none | No built-in read-only mode or effort flag; requires `--allow-external-tools=opencode`. |
-| `kimi` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | none | Moonshot Kimi Code; staged reviewer + ephemeral `KIMI_CODE_HOME`; requires `--allow-external-tools=kimi`. |
+| `agy` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | native | Google Antigravity; staged `afriend-reviewer` harness; needs an external-tools grant (`--allow-external-tools=agy` or a standing grant); auto-detected via `ANTIGRAVITY_CONVERSATION_ID`. |
+| `opencode` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | none | No built-in read-only mode or effort flag; runs on a private seeded `OPENCODE_CONFIG_DIR` with project config disabled. |
+| `kimi` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | none | Moonshot Kimi Code; staged reviewer + ephemeral `KIMI_CODE_HOME` with hooks stripped and the workspace untrusted. |
 | `ollama` | HTTP | doc-scope worker | denied | none | Local HTTP endpoint; requires an explicit model (`--friend ollama:LENS:MODEL` or `providers set-model`). |
 
 <details>
-<summary>Per-provider setup &amp; security notes (Antigravity, Kimi Code, oh-my-pi)</summary>
+<summary>Per-provider setup &amp; security notes (Antigravity, OpenCode, Kimi Code, oh-my-pi)</summary>
 
 **Antigravity (`agy`):** Antigravity's controlled reviewer is staged into the
 run's isolated workspace; it does not edit global Antigravity configuration.
 The staged agent and `--sandbox` are defense in depth, but sandbox does not
 mean external tools were denied. Antigravity remains
-`external_tools=uncontrolled` because its CLI cannot prove every plugin/MCP
-integration disabled invocation-locally. That is an accepted best-effort
-limitation: Antigravity is policy-blocked by default, while
-`--allow-external-tools=agy` records it as `explicitly-allowed`.
+`external_tools=uncontrolled`: measured on agy 1.6.1, a print-mode run starts
+the MCP servers in the user's `~/.gemini` configuration *and* in the reviewed
+repository's `.agents/` / `.agent/` directories, its agent always offers
+built-in web, browser, image and messaging tools, and no flag or `--settings`
+key turns those off. agy is policy-blocked until you grant it, per run with
+`--allow-external-tools=agy` or standing with
+`afriend providers allow-external-tools agy`; either is recorded as
+`explicitly-allowed` with its source. An agy agent's shell is auto-detected as
+the host (`ANTIGRAVITY_CONVERSATION_ID`).
+
+**OpenCode (`opencode`):** afriend launches OpenCode on a private
+configuration directory (`OPENCODE_CONFIG_DIR`) seeded with only the
+provider, model and auth keys of your own config, with
+`OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_CLAUDE_CODE=1`, and
+without `OPENCODE_CONFIG` / `OPENCODE_CONFIG_CONTENT`. Measured on OpenCode
+2.5.1 with canary MCP servers and plugins: none from user or repository
+configuration started. That makes its external tools `denied` without a
+grant. A system-wide managed config in `/etc/opencode` is outside afriend's
+reach and still loads.
 
 **Kimi Code (`kimi`):** Install `@moonshot-ai/kimi-code` (Node 22.19+) and
 log in with `kimi` → `/login`, or configure an OpenAI-compatible provider in
@@ -193,10 +208,13 @@ log in with `kimi` → `/login`, or configure an OpenAI-compatible provider in
 key from that file). Under OS confinement, `afriend` seeds a per-run
 `KIMI_CODE_HOME` copy (`config.toml`, `local.toml`, `device_id`, `region.json`,
 `credentials/`) and deletes the entire private root on exit even with `--keep`.
-Grant `--allow-external-tools=kimi` only for repositories you trust (a repo's
-`.mcp.json` server can read the copied credentials during the run). Kimi takes
-prompts in argv (very large prompts warn about `E2BIG`) and sets no host
-environment marker — pass `--host-provider kimi` when running `afriend` from
+The copy drops `[[hooks]]` from `config.toml`, and the friend runs with
+`KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's `.mcp.json` or
+`.kimi-code/mcp.json` servers are skipped (measured on Kimi Code 2.5.0). MCP
+servers in your own `mcp.json` are not copied. That makes its external tools
+`denied` without a grant. Kimi takes
+prompts in argv (very large prompts warn about `E2BIG`) and exports no host
+environment marker to the commands it runs — pass `--host-provider kimi` when running `afriend` from
 inside Kimi Code. Never paste `kimi provider list --json` (it prints API keys).
 
 **oh-my-pi (`omp`):** Under OS confinement, `afriend` seeds a per-run
@@ -224,7 +242,7 @@ runs in its **own** process group (or Windows Job Object):
 | **Resolve** | Discover ready CLIs on `PATH`, enforce qualification & authority policy, round-robin lenses |
 | **Prompt** | Build a per-friend prompt: contract header + lens prose + boundary-framed artifact |
 | **Isolate** | Each friend's effective scope selects its isolation directory: repo scope gets a private `git worktree` from one shared snapshot (including untracked files, without touching your working tree), while doc scope gets an artifact-only directory. Adapter read-only controls and, where required, OS confinement (`sandbox-exec` / `bwrap`) are then applied separately — or the friend is refused. Codex uses the outer OS policy as its read-only control because macOS cannot nest its command sandbox inside that policy |
-| **Deny authority** | External tools are denied by default. Any adapter that cannot neutralize provider-managed tools, plugins, apps, MCP servers, or built-in browser/computer/web-search tools is `policy-blocked` unless `--allow-external-tools=PROVIDER` opts it in for that run |
+| **Deny authority** | External tools are denied by default. Any adapter that cannot neutralize provider-managed tools, plugins, apps, MCP servers, or built-in browser/computer/web-search tools is `policy-blocked` unless `--allow-external-tools=PROVIDER` opts it in for that run, or a standing grant in the user's own configuration does. OpenCode and Kimi Code are denied by launching them on a private seeded configuration |
 | **Stage harnesses** | Digest-pinned workspace assets (Antigravity's `--agent afriend-reviewer` with `--disable-slash-commands` and `--sandbox`; Kimi's reviewer profile) are copied into each isolated workspace; confined Codex, Kimi, and `omp` get ephemeral per-run homes wiped on exit |
 | **Dispatch** | Parallel, one thread per friend, each in its own process group / Job Object with `--timeout + 60s` kill grace |
 | **Normalize** | Unwrap the CLI's JSON/NDJSON envelope, strip ANSI, recover JSON, validate against the claim schema |
@@ -399,8 +417,7 @@ verified as the backend model that answered. When no model is selected, no
 provider's CLI default.
 
 ```bash
-afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol \
-  --allow-external-tools=opencode
+afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol
 ```
 
 Without an explicit OpenCode model, the startup record says
@@ -416,8 +433,18 @@ for one run. Disabled providers are not probed. External-tool authority is
 separate: pass repeatable `--allow-external-tools=PROVIDER` or explicit global
 `--allow-external-tools=*` (unknown, duplicate, or mixed `*` plus provider grants, and valueless grants,
 are invalid). `--unsafe-extra-args` requires global `*` plus
-`--i-accept-unsandboxed`. Grants do not change provider defaults and must be
-repeated as the same normalized set on `--resume`.
+`--i-accept-unsandboxed`. Run-flag grants do not change provider defaults and
+must be repeated as the same normalized set on `--resume`.
+
+A grant can also be standing, from your own configuration only:
+`afriend providers allow-external-tools NAME` (undo with
+`deny-external-tools NAME`), or `allow_external_tools = ["NAME"]` in a review
+profile you select (`afriend profiles create trusted --allow-external-tools
+agy --base quick`), so a trusted profile grants while the default does not. Nothing in the
+reviewed repository can grant one, `*` is a run flag only, and the host agent
+never grants external tools on your behalf. `afriend doctor` and `afriend
+providers list` show each provider's effective grant and where it came from;
+run.json (`external_tool_grant_sources`) and report.md record it per run.
 
 </details>
 

@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+**OpenCode and Kimi Code no longer need an external-tools grant.** Both used
+to be `external_tools = "uncontrolled"`, so every run naming them needed
+`--allow-external-tools`: the artifact under review is untrusted text and could
+steer the friend into the user's MCP servers with the user's credentials. A new
+adapter value, `isolated-config`, marks a provider afriend denies by launching
+it on a private configuration, confined or not. OpenCode runs on a private
+`OPENCODE_CONFIG_DIR` seeded with only the provider, model and auth keys of the
+user's config (`{file:}` references inlined), with
+`OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_CLAUDE_CODE=1`, and
+without `OPENCODE_CONFIG` / `OPENCODE_CONFIG_CONTENT`. Kimi Code's private
+`KIMI_CODE_HOME` copy now drops `[[hooks]]`, and the friend runs with
+`KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's `.mcp.json` and
+`.kimi-code/mcp.json` servers are skipped. Both were measured with canary MCP
+servers, plugins and hooks in user and repository configuration (OpenCode
+2.5.1, Kimi Code 2.5.0): none started. Antigravity stays `uncontrolled`: agy
+1.6.1 starts MCP servers from `~/.gemini` and from the reviewed repository's
+`.agents/` / `.agent/`, and no flag or `--settings` key turns them or its
+built-in web, browser and messaging tools off.
+
+**Standing external-tool grants.** `afriend providers allow-external-tools
+NAME` / `deny-external-tools NAME` record a per-provider grant in the user's
+provider configuration, and a custom review profile takes
+`allow_external_tools = ["NAME"]` (`afriend profiles create|update
+--allow-external-tools NAME`, `--no-external-tools`), so a "trusted" profile can
+grant what the default does not. Neither is read from the reviewed repository,
+`*` stays a run flag, and `--allow-external-tools` still applies per run; grants
+are unioned and each records its source. `afriend doctor` and `afriend providers
+list` show the effective grant and its source; run.json adds
+`external_tool_grant_sources` and report.md names the source beside each
+allowed provider. A resumed run checks its run-flag grants as before. The
+review skill says the host never grants external tools on the user's behalf.
+
+**`afriend doctor` exits with the code a plain `afriend run` would.** It
+counted every ready provider as usable, so a roster file naming only
+unavailable providers, beside some other ready provider, got exit 0 from
+doctor and exit 3 from run. Doctor now resolves the roster run would use --
+roster file, default profile, provider defaults, host exclusion and host-only
+fallback, standing grants -- and exits with run's code: `0`, `3`, or `2` for a
+usage or authority refusal. A `run:` line (`run_check` in `--json`) names the
+friends or the refusal; the per-provider table is unchanged.
+
+**An Antigravity agent is detected as the host.** agy's agent exports
+`ANTIGRAVITY_CONVERSATION_ID` and `ANTIGRAVITY_TRAJECTORY_ID` into the commands
+it runs, so `afriend run` from an agy agent excludes agy without
+`--host-provider`. Kimi Code exports no variable of its own and still needs
+`--host-provider kimi`.
+
 **Every host harness is treated the same, and a host-only machine still gets
 a review.** Codex used to be the one host included in its own roster by
 default (as an advisory friend); every other host was left out. Now one rule

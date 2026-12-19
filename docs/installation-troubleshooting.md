@@ -61,6 +61,44 @@ The marketplace listing should show a durable directory ending in
 `/afriend/plugins`. The command-line version and the plugin version may be
 updated independently.
 
+## A provider is `policy-blocked`
+
+`afriend doctor` shows `state=policy-blocked` and `external_tools=uncontrolled`
+for a provider whose own MCP servers, plugins or built-in tools afriend cannot
+switch off. The reviewed artifact is untrusted text that could steer such a
+friend into those tools, with your credentials, and the OS sandbox limits file
+reads rather than what a tool does over the network. Today that is `agy`
+only: measured on agy 1.6.1, it starts the MCP servers in `~/.gemini` and in
+the reviewed repository's `.agents/` / `.agent/` directories, and no flag or
+`--settings` key turns them off.
+
+OpenCode and Kimi Code are no longer in that list. afriend launches each on a
+private configuration seeded from yours: OpenCode on its own
+`OPENCODE_CONFIG_DIR` (provider, model and auth only) with repository and
+Claude Code configuration disabled, Kimi Code on its private `KIMI_CODE_HOME`
+with `[[hooks]]` stripped and `KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's
+`.mcp.json` servers are skipped. A system-wide OpenCode config in
+`/etc/opencode` still loads.
+
+To run an uncontrolled provider, grant it yourself:
+
+```bash
+afriend run spec.md --allow-external-tools=agy     # this run only
+afriend providers allow-external-tools agy         # every run, until you
+afriend providers deny-external-tools agy          #   withdraw it
+afriend profiles create trusted --base balanced --allow-external-tools agy
+```
+
+A grant only ever comes from your own configuration or command line, never
+from the reviewed repository, and the host agent never grants it on your
+behalf. `afriend doctor` and `afriend providers list` show the effective grant
+and its source.
+
+`afriend doctor` exits with the code a plain `afriend run` would: its `run:`
+line names the friends that run would dispatch, or the refusal (exit `2` for a
+roster naming an ungranted uncontrolled provider, `3` when no usable friend
+remains).
+
 ## Windows notes
 
 CI's five **Windows startup** jobs install the real Claude, Codex, Kimi Code,
@@ -90,8 +128,8 @@ their diagnostics; the startup jobs have no skip or continue-on-error path.
   `ready` while explaining that OS confinement is unavailable and a run
   without the flag will refuse it. This is the same fallback a Linux host
   without `bwrap` installed uses. External-tool denial is a separate check:
-  `agy`, for example, remains `policy-blocked` without an explicit
-  `--allow-external-tools=agy` grant. `claude` confines its own writes and
+  `agy`, for example, remains `policy-blocked` without an
+  `--allow-external-tools=agy` or standing grant. `claude` confines its own writes and
   needs no sandbox exception.
 - **npm `.cmd` shims are resolved through PATH.** `afriend` uses its CWD-safe
   resolver before spawning. Recognized Claude and OpenCode npm shims that target
