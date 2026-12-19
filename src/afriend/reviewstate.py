@@ -105,26 +105,6 @@ class ReviewState:
 
         return latest_per_judge(self.verdicts_for(claim_id))
 
-    def claim_state(
-        self,
-        claim: Claim,
-        roster: Iterable[str],
-        round_no: int,
-        max_rounds: int,
-        *,
-        required_missing: bool = False,
-    ) -> str:
-        from .verdicts import state_for
-
-        return state_for(
-            claim,
-            self.verdicts_for(claim.id),
-            roster,
-            round_no,
-            max_rounds,
-            required_missing=required_missing,
-        )
-
     def blocking(self, states: dict[str, str]) -> list[Claim]:
         from .resolutions import blocking_claims
 
