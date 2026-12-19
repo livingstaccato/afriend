@@ -30,9 +30,24 @@ def _job_timeout_minutes(job: str) -> int | None:
 
 def test_every_ci_job_has_a_timeout():
     jobs = _jobs()
-    assert {"quality", "windows"} <= set(jobs)
+    assert {"quality", "macos", "windows"} <= set(jobs)
     missing = sorted(name for name, job in jobs.items() if _job_timeout_minutes(job) is None)
     assert missing == []
+
+
+def test_ci_workflow_pins_actions_and_limits_top_level_permissions():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "permissions:\n  contents: read\n" in text
+    references = re.findall(r"^\s*-?\s*uses:\s+[^@\s]+@([^\s#]+)", text, re.MULTILINE)
+    assert references
+    assert all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in references), references
+
+
+def test_ci_macos_job_runs_pytest_on_python_313():
+    macos = _jobs()["macos"]
+    assert "runs-on: macos-latest" in macos
+    assert 'python-version: "3.13"' in macos
+    assert re.search(r"^\s+run: uv run pytest -n 4$", macos, re.MULTILINE)
 
 
 def test_a_hung_test_dumps_every_thread_before_the_job_is_killed():

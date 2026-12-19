@@ -9,14 +9,16 @@
 # accident from the source tree cannot pass for one that shipped.
 set -euo pipefail
 
-EXPECTED_VERSION="$(cat VERSION)"
+repo=$(cd "$(dirname "$0")/.." && pwd)
+EXPECTED_VERSION="$(tr -d '[:space:]' < "$repo/VERSION")"
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
-# Always build from the current checkout. Reusing dist/*.whl can silently test
-# a stale release after VERSION changes.
-uv build --wheel --out-dir "$scratch/dist"
+# Always build from a clean checkout without stale setuptools build/lib state.
+# Reusing dist/*.whl can silently test a stale release after VERSION changes.
+rm -rf "$repo/build"
+uv build --wheel --out-dir "$scratch/dist" "$repo"
 
 venv="$scratch/venv"
 uv venv "$venv"
@@ -36,8 +38,17 @@ fi
 # no agent CLI is installed, which is correct and is exactly what a CI
 # runner reports. What proves the package data shipped is that it can name
 # every adapter -- those names exist only in the packaged .toml files.
+adapters=()
+for adapter_file in "$repo"/src/afriend/assets/adapters/*.toml; do
+  adapters+=("$(basename "$adapter_file" .toml)")
+done
+if [ "${#adapters[@]}" -eq 0 ]; then
+  echo "error: no adapter manifests found under $repo/src/afriend/assets/adapters" >&2
+  exit 1
+fi
+
 doctor_out="$(cd /tmp && "$venv/bin/afriend" doctor || true)"
-for adapter in agy claude codex kimi ollama opencode pi; do
+for adapter in "${adapters[@]}"; do
   if ! grep -q "^$adapter " <<<"$doctor_out"; then
     echo "error: 'afriend doctor' did not report adapter '$adapter' from outside the checkout" >&2
     echo "$doctor_out" >&2

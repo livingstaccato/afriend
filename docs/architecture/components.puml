@@ -40,14 +40,18 @@ title afriend — module architecture
 
 package "Entry" {
   rectangle "cli.py\n<size:11>thin entry + re-exports</size>" as CLI
-  rectangle "cliargs.py\n<size:11>parser, friend specs</size>" as ARGS
+  rectangle "cliargs.py\n<size:11>10 subcommands: run · resolve · init · doctor · status</size>\n<size:11>plan · runs · providers · profiles · context</size>" as ARGS
   rectangle "commands/run.py + environment.py\n<size:11>run orchestration + scope warning</size>" as RUN
-  rectangle "commands/doctor.py\n<size:11>readiness diagnostics</size>" as DOC
+  rectangle "commands/resume.py + runmeta.py + checkpoint.py\n<size:11>halt state, resume validation, checkpoint restore</size>" as RESUME
+  rectangle "commands/doctor.py + status.py + plan.py + runs.py\n<size:11>diagnostics, run status, dry-run plan, pruning</size>" as DOC
+  rectangle "commands/init.py + providers.py + profiles.py + context.py\n<size:11>setup, provider policy, profiles, review context</size>" as ADMIN
 }
 
 package "Roster & contract" {
   rectangle "commands/friends.py + roster.py\n<size:11>selection, model provenance, host roles, lenses</size>" as ROSTER
   rectangle "providerconfig.py\n<size:11>persistent enable/model policy</size>" as PCONFIG
+  rectangle "reviewcontext.py\n<size:11>session context discovery + composition</size>" as RCTX
+  rectangle "qualification.py\n<size:11>independence + evidence admission</size>" as QUAL
   rectangle "readiness.py\n<size:11>effective provider admission</size>" as READY
   rectangle "authority.py\n<size:11>provider-scoped tool grants</size>" as AUTH
   rectangle "adapters.py\n<size:11>argv + capability</size>" as ADAPT
@@ -69,29 +73,40 @@ package "Execute" {
 package "Interpret & record" {
   rectangle "normalize.py\n<size:11>envelope, JSON recovery</size>" as NORM
   rectangle "claimschema.py\n<size:11>payload validation</size>" as SCHEMA
-  rectangle "merge.py\n<size:11>exact-merge, aliases</size>" as MERGE
+  rectangle "merge.py + orchestrator.py\n<size:11>exact-merge, orchestrator synthesis, aliases</size>" as MERGE
   rectangle "rounds.py + commands/crossexam.py\n<size:11>parallel critique + judging</size>" as ROUNDS
+  rectangle "verdicts.py + resolutions.py\n<size:11>verdict schema + claim dispositions</size>" as VERDICT
+  rectangle "events.py\n<size:11>structured NDJSON event stream</size>" as EVENTS
   rectangle "ledger.py\n<size:11>append-only records</size>" as LEDGER
   rectangle "report.py\n<size:11>ranked report.md</size>" as REPORT
   rectangle "runstore.py\n<size:11>run dir layout</size>" as STORE
 }
 
 database "assets/\nadapters · harnesses · lenses\nentrypoints/ (four skills)" as ASSETS #F6E7C8
-cloud "exec friend CLIs\nclaude · codex · Antigravity (agy) · opencode · pi" as FRIENDS #D9E8D5
+cloud "exec friend CLIs\nclaude · codex · kimi · Antigravity (agy) · opencode · pi" as FRIENDS #D9E8D5
 cloud "Ollama HTTP endpoint" as HTTP #D9E8D5
 
 CLI --> ARGS
 CLI --> RUN
+CLI --> RESUME
 CLI --> DOC
+CLI --> ADMIN
 
 RUN --> ROSTER : resolve model provenance
+RUN --> RESUME
+RUN --> RCTX
+RUN --> QUAL
 RUN --> AUTH
 RUN --> PROMPT
 RUN --> ISO
 RUN --> ROUNDS
 RUN --> MERGE
+RUN --> EVENTS
 RUN --> STORE : persist model provenance
 RUN --> PROGRESS : startup provenance
+
+ADMIN --> PCONFIG
+ADMIN --> RCTX
 
 ARGS --> AUTH
 ARGS --> ROSTER : CLI arguments
@@ -123,7 +138,10 @@ HTTPX --> HTTP
 HTTPX --> NORM
 NORM --> SCHEMA
 
+ROUNDS --> VERDICT
+MERGE --> VERDICT
 MERGE --> LEDGER
+VERDICT --> LEDGER
 STORE --> LEDGER
 STORE --> REPORT : report model provenance
 REPORT --> LEDGER
