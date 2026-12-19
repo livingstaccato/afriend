@@ -91,3 +91,19 @@ def _isolate_git_config(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+@pytest.fixture(autouse=True)
+def _restore_git_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo whatever a test leaves in `execresolve`'s cached git lookup.
+
+    `git_executable()` resolves git once per process. A test that fakes
+    `safe_which` to return None for anything but an adapter binary, and
+    happens to be the first in its xdist worker to need git, caches "git not
+    found" -- and every later git-using test in that worker fails with a
+    FileNotFoundError naming nothing it did. Restoring the cached value after
+    each test keeps that answer the test's own.
+    """
+    from afriend import execresolve
+
+    monkeypatch.setattr(execresolve, "_git_cache", execresolve._git_cache)
