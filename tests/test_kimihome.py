@@ -240,7 +240,7 @@ def test_a_confined_kimi_can_read_a_node_outside_the_system_allowlist(monkeypatc
         tmp_path / "s.json",
         authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
     )
-    assert str(nvm / "node") in prompt.with_suffix(".sandbox").read_text()
+    assert sandbox._sbpl_string(nvm / "node") in prompt.with_suffix(".sandbox").read_text()
 
 
 def test_a_stale_home_is_replaced_not_reused(tmp_path):

@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import errno
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -680,17 +681,15 @@ def test_runstore_lock_preserves_holder_pid_on_contention(tmp_path):
     holder = RunStore(tmp_path, "run-lock-pid")
     holder.lock()
     try:
-        pid_text = (holder.run_dir / ".lock").read_text(encoding="utf-8")
-        assert pid_text.strip().isdigit()
-
         contender = RunStore(tmp_path, "run-lock-pid", resume=True)
         with pytest.raises(RunLocked):
             contender.lock()
-
-        # Contending lock attempt must NEVER truncate the holder's PID.
-        assert (holder.run_dir / ".lock").read_text(encoding="utf-8") == pid_text
     finally:
         holder.release_lock()
+    # Read after releasing so Windows mandatory byte-range locking on byte 0
+    # permits opening `.lock`; contending lock must never have truncated it.
+    pid_text = (holder.run_dir / ".lock").read_text(encoding="utf-8")
+    assert pid_text.strip() == str(os.getpid())
 
 
 def test_resolve_locks_ledger_and_refuses_symlinks_and_escapes(tmp_path):

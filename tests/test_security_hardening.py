@@ -289,7 +289,8 @@ def test_windows_safe_which_ignores_cwd_dummy_and_strips_quotes(tmp_path, monkey
         return None
 
     monkeypatch.setattr(execresolve.shutil, "which", fake_which)
-    assert execresolve.safe_which("git") == str(real_git)
+    resolved = execresolve.safe_which("git")
+    assert resolved is not None and Path(resolved).samefile(real_git)
 
 
 def test_taskkill_executable_raises_instead_of_bare_fallback(monkeypatch):
