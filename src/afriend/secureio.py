@@ -411,6 +411,10 @@ def secure_open_read(path: Path, *, root: Path) -> int:
         parent_dir, name = _win_parent(root, path)
         final = parent_dir / name
         _win_reject_reparse(final)
+        # Windows os.open() raises EACCES (PermissionError) on directories
+        # rather than EISDIR; check lstat first so callers see consistent EISDIR.
+        if stat.S_ISDIR(final.lstat().st_mode):
+            raise OSError(errno.EISDIR, "Is a directory", str(path))
         # O_BINARY, or Windows' CRT text-mode read silently strips every \r
         # before this module's caller ever sees the bytes -- fatal for
         # anything hashed (secure_read_bytes/artifact_copy) or byte-length

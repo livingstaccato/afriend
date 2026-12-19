@@ -17,6 +17,7 @@ POSIX's `execvp` never searches the current directory for a bare name, so
 this exposure exists only because Windows is now a supported platform.
 """
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -116,21 +117,36 @@ def safe_which(name: str) -> str | None:
         if not entry or not Path(entry).is_absolute():
             continue
         cleaned_entries.append(entry)
-        try:
+        path_entries.add(os.path.normcase(entry))
+        with contextlib.suppress(OSError):
             path_entries.add(os.path.normcase(str(Path(entry).resolve())))
-        except OSError:
-            path_entries.add(os.path.normcase(entry))
-    for entry in cleaned_entries:
-        candidate = shutil.which(str(Path(entry) / name))
-        if candidate is None or not Path(candidate).is_absolute():
-            continue
+    found = shutil.which(name)
+    if found is not None and Path(found).is_absolute():
+        literal_dir = os.path.normcase(str(Path(found).parent))
         try:
-            resolved_dir = os.path.normcase(str(Path(candidate).resolve().parent))
+            resolved_dir = os.path.normcase(str(Path(found).resolve().parent))
         except OSError:
-            continue
-        literal_dir = os.path.normcase(str(Path(candidate).parent))
+            resolved_dir = literal_dir
         if resolved_dir in path_entries or literal_dir in path_entries:
-            return _native_npm_executable(candidate)
+            return _native_npm_executable(found)
+    # If Windows' implicit CWD search shadowed a real PATH executable (or a
+    # quoted PATH entry was skipped), scan cleaned absolute PATH directories
+    # directly with PATHEXT so a hostile repo binary in CWD neither wins nor
+    # hides real tools on PATH. Using direct PATHEXT probing avoids Python
+    # 3.11's shutil.which quirk where directory-qualified names skip PATHEXT.
+    pathext_raw = os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
+    pathext = [ext.rstrip(".") for ext in pathext_raw.split(";") if ext]
+    norm_name = name.upper()
+    filenames: list[str] = [name] if any(norm_name.endswith(ext.upper()) for ext in pathext) else []
+    for ext in pathext:
+        for variant in dict.fromkeys((ext, ext.lower())):
+            filenames.append(name + variant)
+    for entry in cleaned_entries:
+        entry_dir = Path(entry)
+        for filename in filenames:
+            candidate = entry_dir / filename
+            if candidate.is_file() and os.access(candidate, os.F_OK | os.X_OK):
+                return _native_npm_executable(str(candidate))
     return None
 
 

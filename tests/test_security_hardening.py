@@ -270,6 +270,12 @@ def test_windows_safe_which_ignores_cwd_dummy_and_strips_quotes(tmp_path, monkey
     trusted.mkdir()
     real_git = trusted / "git.exe"
     real_git.write_bytes(b"real")
+    real_git.chmod(0o755)
+    # Also ensure an extensionless POSIX script beside git.exe is never chosen
+    # over a PATHEXT executable on Windows (Python 3.11 WinError 193 regression).
+    extensionless = trusted / "git"
+    extensionless.write_text("#!/bin/sh\n", encoding="utf-8")
+    extensionless.chmod(0o755)
 
     monkeypatch.chdir(cwd_dir)
     monkeypatch.setattr(execresolve, "sys", SimpleNamespace(platform="win32"))

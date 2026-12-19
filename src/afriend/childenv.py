@@ -158,7 +158,9 @@ def _scrub_search_path(value: str) -> str:
     kept: list[str] = []
     for raw in value.split(os.pathsep):
         entry = raw.strip('"') if sys.platform == "win32" else raw
-        if entry and Path(entry).is_absolute():
+        if entry and (
+            Path(entry).is_absolute() or (sys.platform == "win32" and entry.startswith(("/", "\\")))
+        ):
             kept.append(raw)
     return os.pathsep.join(kept)
 
