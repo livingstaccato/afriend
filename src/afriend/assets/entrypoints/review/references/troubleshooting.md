@@ -348,7 +348,9 @@ loopback services on any other port.
   report.md's friends section.
 
 If a friend's model endpoint uses another port (a self-hosted server on 8080,
-a proxy the friend does not see through its environment), allow it:
+a proxy the friend does not see through its environment), allow it (a failed
+friend whose error names the port says so in its status; see
+[A friend fails because a port was blocked](#a-friend-fails-because-a-port-was-blocked)):
 
 ```bash
 afriend providers set-ports pi 8080        # persistent, for one provider
@@ -369,6 +371,53 @@ access to reach its model and its own credentials to authenticate, so both
 are inside the sandbox. Any host on an allowed port is reachable — the model
 provider included — so a successfully injected friend can still exfiltrate
 the artifact and its own credentials.
+
+## A friend fails because a port was blocked
+
+When an OS-confined friend fails and its own error names a TCP connect refused
+by permission (`connect EACCES 10.0.0.5:8080` from Node,
+`tcp connect error: Permission denied (os error 13)` from a Rust client, and
+the `EPERM` / `Operation not permitted` spellings on macOS) on a port outside
+its allowlist, afriend records the port on the friend (`blocked_ports` in
+run.json) and adds to its status in report.md and `afriend status`:
+
+```text
+network: a connection to port 8080 was blocked by the egress policy; allow it with --allow-port 8080 (this run) or afriend providers set-ports pi 8080 (kept)
+```
+
+When the port is 80 the line adds that allowing it re-admits the cloud
+metadata service (169.254.169.254).
+
+This is advice, never an action. Nothing widens a friend's network on its own:
+the allowlist still comes only from your user configuration and the run's
+flags. For a host agent recovering the run:
+
+1. Name the port and the provider and ask the user. Do not add the port or
+   rerun with it unasked.
+2. Offer both scopes: `--allow-port N` for one run, or the printed
+   `afriend providers set-ports <provider> ...` to keep it. `set-ports`
+   replaces that provider's extra ports, so the printed command already lists
+   the ones configured when the friend ran, merged with the blocked port
+   (for example `set-ports pi 8080,11434` when 11434 was set).
+3. Say where the port came from: the friend's own error output, which the
+   artifact under review can influence. A port the user does not recognise
+   as the provider's endpoint or proxy is a reason to decline.
+4. Warn before allowing 80: it re-admits cloud metadata.
+5. On a yes, start a new run with the same roster and the added flag. A
+   changed flag set is a new run; `--resume` requires the original
+   `--allow-port` flags exactly.
+
+The detector is deliberately conservative: it reports only digits taken from
+an address beside a permission-denied connect in a format a real client
+prints, never a hostname, and never a port that was already allowed. Many
+clients print no port at all, and then there is no hint even though the
+policy was the cause: Python's bare `socket` and httpx
+(`PermissionError: [Errno 13] Permission denied`), curl without `-v`, codex
+(`Connection failed: error sending request`), and opencode
+(`Transport: EACCES: Was there a typo in the url or port?`). An `EACCES` with
+no port next to it, on a confined friend, is still most likely the egress
+policy: compare the friend's configured endpoint with `allowed_ports` in
+run.json.
 
 ## opencode has no separate effort control through afriend
 

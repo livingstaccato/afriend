@@ -115,6 +115,24 @@ longer claims cloud credentials were removed: key *files* were, metadata
 credentials were not until now, and any host on an allowed port -- the model
 provider included -- is still reachable.
 
+**A friend that failed on a blocked port now says which port and how to allow
+it.** When an OS-confined friend fails and its own error names a TCP connect
+refused by permission on a port outside its allowlist (Node's `connect EACCES
+host:8080`, reqwest's `tcp connect error: Permission denied (os error 13)`
+with its URL, urllib3/requests, aiohttp, `curl -v`, and the macOS `EPERM`
+spellings), the friend's run.json row gains `blocked_ports`, and its status in
+report.md and `afriend status` adds `network: a connection to port 8080 was
+blocked by the egress policy; allow it with --allow-port 8080 (this run) or
+afriend providers set-ports <provider> 8080 (kept)`, with a cloud-metadata
+warning for port 80. Because `set-ports` replaces a provider's list, the kept
+command also names the ports that provider already had configured (recorded
+as `provider_ports`), so following it drops nothing. Only the digits come from the friend's output; a port
+that was already allowed is never suggested. Nothing is allowed automatically:
+the review skill now tells the host agent to ask the user, name the port and
+provider, and start a new run on a yes. Clients that print no port (Python's
+bare `socket`, httpx, codex, opencode, quiet curl) give no hint. Runs without
+the field load as before.
+
 **Kimi Code joins the friend roster.** The new `kimi` adapter drives Kimi Code
 CLI 2.5.0 (`@moonshot-ai/kimi-code`) in prompt mode and reads its
 `stream-json` output. A digest-pinned reviewer profile is staged into the

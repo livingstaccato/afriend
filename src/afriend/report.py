@@ -31,7 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
-from . import netpolicy
+from . import egresshint, netpolicy
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -556,7 +556,7 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
             f"{_escape_cell(write_protected)} | "
             f"{_escape_cell(declared_scope)} | "
             f"{_escape_cell(os_confined)} | "
-            f"{_escape_cell(friend['status'])} |"
+            f"{_escape_cell(_status_with_hint(friend))} |"
         )
     if not run_meta["friends"]:
         lines.append("| _(no friends were spawned)_ |  |  |  |  |  |  |  |  |  |  |")
@@ -595,6 +595,12 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
     lines.extend(_network_lines(run_meta["friends"]))
     lines.append("")
     return lines
+
+
+def _status_with_hint(friend: dict[str, Any]) -> str:
+    """The friend's status, plus how to allow a port its error says was blocked."""
+    hint = egresshint.row_hint(friend)
+    return f"{friend['status']}; {hint}" if hint else str(friend["status"])
 
 
 def _network_lines(friends: list[dict[str, Any]]) -> list[str]:

@@ -10,6 +10,7 @@ definition of the persisted metadata contract.
 from collections.abc import Mapping
 from typing import Any
 
+from . import egresshint
 from .adapters import MODEL_SOURCES
 from .cliargs import MERGE_CHOICES, RUN_MODES
 from .dispatch import STDERR_TAIL_CHARS, _stderr_tail, failure_summary
@@ -475,6 +476,9 @@ def normalize_friend_rows(
             for span in spans
         ):
             raise _friend_error(index, "allowed_port_ranges must be a list of [low, high]")
+        blocked_error = egresshint.check_recorded(row)
+        if blocked_error is not None:
+            raise _friend_error(index, blocked_error)
         for field in _OPTIONAL_FRIEND_STRING_LISTS:
             item = row.get(field, [])
             if type(item) is not list or any(type(entry) is not str for entry in item):

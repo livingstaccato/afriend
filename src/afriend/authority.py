@@ -134,6 +134,15 @@ class AuthorityPolicy:
     def summary(self) -> str:
         return self.audit_summary
 
+    def provider_ports(self, provider: str) -> tuple[int, ...]:
+        """Only the provider's own `providers set-ports` list -- what that
+        command replaces -- without run flags or the all-provider default."""
+        ports: set[int] = set()
+        for name, configured in self.user_net_ports:
+            if name == provider:
+                ports.update(configured)
+        return tuple(sorted(ports))
+
     def net_ports_for(self, provider: str) -> tuple[int, ...]:
         """Configured extra ports for one provider: run flags, global, its own."""
         ports = set(self.run_net_ports)
