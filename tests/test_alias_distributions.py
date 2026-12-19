@@ -18,6 +18,8 @@ def test_alias_distributions_are_exact_metadata_only_aliases() -> None:
         assert data["tool"]["setuptools"]["packages"] == []
         assert "scripts" not in data["project"]
         assert not any(path.suffix == ".py" for path in project.rglob("*.py"))
+        assert data["project"]["license-files"] == ["LICENSE"]
+        assert (project / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
 
 
 @pytest.mark.external

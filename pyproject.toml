@@ -24,6 +24,7 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -160,7 +161,6 @@ norecursedirs = [".git", "build", "dist", "*.egg-info", ".venv"]
 dev = [
     "mypy>=1.20.0",
     "pytest>=9.0.3",
-    "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.15.9",
 ]

@@ -23,3 +23,7 @@ scratchpad/
 
 # Eval run artifacts: timestamped scores, HTML reports and traces.
 plugins/afriend/evals/results/
+
+# Sandbox profiles a confined dispatch writes beside its prompt file;
+# a test that points the prompt at tests/ must not leave one behind.
+/tests/*.sandbox

@@ -39,6 +39,7 @@ from __future__ import annotations
 from email.parser import BytesParser
 from pathlib import Path
 import sys
+import tarfile
 import zipfile
 
 dist = Path(sys.argv[1])
@@ -53,6 +54,15 @@ for normalized_name in ("adversarial_friends", "afriends"):
             raise SystemExit(1)
         metadata_name = f"{normalized_name}-{version}.dist-info/METADATA"
         metadata = BytesParser().parsebytes(archive.read(metadata_name))
+        license_name = f"{normalized_name}-{version}.dist-info/licenses/LICENSE"
+        if license_name not in names:
+            print(f"error: {wheel.name} does not ship {license_name}", file=sys.stderr)
+            raise SystemExit(1)
+    sdist = dist / f"{normalized_name}-{version}.tar.gz"
+    with tarfile.open(sdist) as archive:
+        if f"{normalized_name}-{version}/LICENSE" not in archive.getnames():
+            print(f"error: {sdist.name} does not ship LICENSE", file=sys.stderr)
+            raise SystemExit(1)
     if metadata.get_all("Requires-Dist") != [f"afriend=={version}"]:
         print(
             f"error: {wheel.name} must require exactly afriend=={version}; "

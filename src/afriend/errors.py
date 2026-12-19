@@ -16,16 +16,3 @@ class UsageError(AfError):
 
 class NoFriendsError(AfError):
     exit_code = 3
-
-
-class CeilingError(AfError):
-    exit_code = 11
-
-
-class QuorumError(AfError):
-    """Not raised -- `decide_exit` reads `.exit_code` from it the same way
-    it reads `CeilingError.exit_code`, as a single place naming the number.
-    `--require-friends` is enforced after a round already ran, past the
-    point where raising would leave a half-written run directory."""
-
-    exit_code = 12
