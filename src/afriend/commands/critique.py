@@ -40,6 +40,7 @@ from ..rounds import (
 from ..runstore import RunStore
 from ..spawn import SpawnResult
 from ..themes import ThemeProposal, classify_novel
+from ..usage import spec_for
 
 
 @dataclass
@@ -320,6 +321,7 @@ def _record_round_results(
                 result,
                 transport,
                 provider_policy,
+                usage_spec=spec_for(spec.cli, registry),
             )
         )
         if result.failure_reason is not None:

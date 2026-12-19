@@ -39,3 +39,9 @@ external_tool_sources = ["POST /api/generate request body"]
 [auth]
 exit_codes = [401, 403]
 remediation = "the endpoint requires authentication; ollama itself holds no credentials, so the token belongs to whatever proxy fronts it"
+
+# Token usage (#6): ollama's /api/generate reply is documented to carry
+# prompt_eval_count and eval_count, but no captured reply in this repository
+# shows them, so nothing is read until one does.
+[usage]
+unavailable = "ollama usage shape is unverified: no captured ollama reply carries token counts"

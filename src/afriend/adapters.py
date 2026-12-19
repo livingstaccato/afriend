@@ -21,6 +21,7 @@ from .adapterschema import (
 from .authority import AuthorityDecision, ExternalToolPolicy, enforce
 from .envelopes import Envelope, parse_envelope
 from .errors import UsageError
+from .usage import UsageSpec, parse_usage
 from .workspaceassets import WorkspaceAsset, WorkspaceAssetAudit, parse_workspace_assets
 
 ModelSource = Literal[
@@ -164,6 +165,10 @@ class Adapter:
     # normalize() falls back to scanning stdout directly rather than
     # guessing one.
     envelope: Envelope | None = None
+    # Where this CLI's own output reports token usage, or why it cannot
+    # (see usage.py). None only for an Adapter built in code; every shipped
+    # TOML declares one or the other.
+    usage: UsageSpec | None = None
     # §12.2: paths this CLI genuinely needs to read when it runs under OS
     # confinement -- its configuration and credential locations. Declared
     # per-adapter rather than guessed, because a sandbox missing a
@@ -611,6 +616,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         doc_argv=tuple(doc_argv),
         structured_output=structured_output,
         envelope=parse_envelope(data.get("envelope")),
+        usage=parse_usage(data.get("usage"), source=path),
         external_tools=external_tools,
         deny_external_tools_argv=tuple(deny_argv),
         external_tool_sources=tuple(tool_sources),

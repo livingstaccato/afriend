@@ -501,6 +501,33 @@ cost reporting nobody has captured, and a flag that silently never fires is
 worse than none — you would set it and believe you were protected. Use
 `--max-calls`, which is derived from your roster and actually enforced.
 
+### Token usage
+
+Every friend run records the tokens its CLI reported, read from that CLI's own
+output through the adapter's `[usage]` table. claude, codex, pi, opencode and
+agy report usage; kimi, omp and ollama are marked unavailable, because no
+captured output of theirs carries token counts. In each friend row of
+`run.json`, and as `usage=` lines in its `.meta`:
+
+- `usage`: `{input_tokens, cache_read_tokens, output_tokens, total_tokens}`.
+  `input_tokens` counts every prompt token, cached or not; `cache_read_tokens`
+  is the cached part of it, not an addition to it; `output_tokens` includes
+  reasoning; `total_tokens` is input plus output. A CLI that reports per step
+  or per turn is summed. A field the CLI did not report is `null`.
+- `usage` is `null` when nothing was reported, and `usage_unavailable` then
+  says why: the adapter has no known usage source, or the output carried no
+  usage event (a timeout before the CLI's final event, for example). A
+  reported zero stays `0`.
+
+A finished run's `run.json` also carries `token_usage`: the same four sums
+over every friend row, `by_friend` per-friend sums across rounds, `reported`
+and `unreported` row counts (skipped friends are neither), and `complete`,
+which is false whenever a row went unreported. report.md's **Token usage**
+section lists every friend run and gives the total as "at least" whenever it
+is incomplete. Runs written before these fields existed still load in
+`status`, `runs list`, `runs prune`, `--resume` and `plan`; their rows read as
+"not recorded".
+
 Resuming is narrower than it looks. `--resume` takes an orchestrator halt and
 nothing else — a run that ended any other way starts over.
 

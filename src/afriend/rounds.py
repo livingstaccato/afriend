@@ -24,7 +24,7 @@ import tempfile
 import threading
 from typing import Any
 
-from . import gitproc, isolation, worktreeledger
+from . import gitproc, isolation, usage, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -42,6 +42,7 @@ from .failures import AUTH, QUOTA, RepeatTracker, auth_abort_message, classify, 
 from .progress import Progress, disabled
 from .runstore import RunStore
 from .spawn import MAX_CAPTURE_BYTES, SpawnResult
+from .usage import UsageSpec
 from .workspaceassets import (
     WorkspaceAssetAudit,
     WorkspaceAssetStagingError,
@@ -681,6 +682,7 @@ def persist_result(
     outcome: SpawnResult,
     transport: str,
     external_tool_policy: ExternalToolPolicy | None,
+    usage_spec: UsageSpec | None = None,
 ) -> dict[str, Any]:
     """Write one friend's raw output, stderr and metadata; return its row.
 
@@ -723,6 +725,8 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
+    token_usage = usage.row_fields(outcome.stdout, usage_spec)
+    meta_text += usage.meta_lines(token_usage)
     captures["meta"] = store.write_sensitive_digest(meta_path, meta_text)
     err_path = store.friend_err_path(round_no, spec.name)
     captures["err"] = store.write_sensitive_digest(err_path, outcome.stderr)
@@ -787,6 +791,7 @@ def persist_result(
         "status": status,
         "diagnostics": diagnostics,
         "diagnostics_path": diagnostics_path,
+        **token_usage,
     }
     if capability.workspace_assets:
         row["workspace_assets"] = [asset.as_dict() for asset in capability.workspace_assets]

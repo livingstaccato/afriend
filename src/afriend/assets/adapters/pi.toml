@@ -211,3 +211,16 @@ write = []
 # only with the variable passed) add --pass-env explicitly, per run, naming
 # exactly their provider's variable.
 pass = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "PI_CODING_AGENT_DIR"]
+
+# Token usage (#6): one `turn_end` per model call, summed. message_start,
+# message_update and message_end repeat or stream the same numbers and are
+# not counted. Captured in tests/fixtures/pi_turn_end_usage.ndjson (trimmed
+# from a real 8-turn run): pi's `input` excludes cacheRead -- its own
+# totalTokens is input + output + cacheRead on every turn -- and reasoning
+# is inside `output`.
+[usage]
+match_field = "type"
+match = "turn_end"
+input = ["message.usage.input", "message.usage.cacheRead", "message.usage.cacheWrite"]
+cache_read = ["message.usage.cacheRead"]
+output = ["message.usage.output"]

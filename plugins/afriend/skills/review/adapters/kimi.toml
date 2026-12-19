@@ -179,3 +179,8 @@ pass = [
   "KIMI_DISABLE_TELEMETRY",
   "KIMI_CODE_NO_AUTO_UPDATE",
 ]
+
+# Token usage (#6): none. Neither the captured fixtures nor real kimi 2.5.0
+# runs carry a token count anywhere in `--print` stream-json output.
+[usage]
+unavailable = "kimi's stream-json output reports no token usage"

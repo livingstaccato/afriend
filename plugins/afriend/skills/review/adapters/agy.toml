@@ -183,3 +183,15 @@ field = "result.error"
 [auth]
 stderr_contains = ["authentication required. Run 'agy' to log in"]
 remediation = "run `agy` interactively to log in, then re-run"
+
+# Token usage (#6): `result.usage` on the terminal `result` event, captured
+# in tests/fixtures/agy_success_response_ok.ndjson and
+# agy_error_captured.ndjson. cache_read_tokens can exceed input_tokens, so it
+# is not part of it; agy's own total_tokens is input + output and leaves the
+# cache out. thinking_tokens is already inside output_tokens.
+[usage]
+match_field = "event"
+match = "result"
+input = ["result.usage.input_tokens", "result.usage.cache_read_tokens"]
+cache_read = ["result.usage.cache_read_tokens"]
+output = ["result.usage.output_tokens"]

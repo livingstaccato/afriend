@@ -573,6 +573,23 @@ def main() -> int:
         print(json.dumps({"no_findings": True}))
         return 0
 
+    if mode == "usage":
+        # A finding, then one usage event per "step", in the shape
+        # usage.FAKE_USAGE declares. Two steps so the runner has to SUM
+        # them, the way it must for opencode's step_finish and pi's turn_end.
+        MODES["good"]()
+        for step in (
+            {"input_tokens": 1000, "cache_read_tokens": 400, "output_tokens": 150},
+            {"input_tokens": 500, "cache_read_tokens": 100, "output_tokens": 100},
+        ):
+            print(json.dumps({"type": "fake.usage", "usage": step}))
+        return 0
+    if mode == "usage_zero":
+        MODES["good"]()
+        zero = {"input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 0}
+        print(json.dumps({"type": "fake.usage", "usage": zero}))
+        return 0
+
     MODES.get(mode, MODES["good"])()
     return 0
 

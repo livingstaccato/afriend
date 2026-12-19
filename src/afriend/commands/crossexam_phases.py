@@ -40,6 +40,7 @@ from ..rounds import (
     recover_result_audit,
 )
 from ..runstore import RunStore
+from ..usage import spec_for
 from ..verdictschema import VERDICT_CONTRACT
 from .judging import (
     _never_reported,
@@ -536,6 +537,7 @@ def _apply_round_results(
             result,
             transport,
             provider_policy,
+            usage_spec=spec_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)
         if result.failure_reason is not None:

@@ -161,3 +161,17 @@ pass = [
 [auth]
 markers = [{ path = "error.name", equals = "ProviderAuthError" }]
 remediation = "set the provider credential opencode names in its error (e.g. GOOGLE_GENERATIVE_AI_API_KEY) and pass it with --pass-env, or run `opencode auth login`"
+
+# Token usage (#6): `part.tokens` on every `step_finish`, one per step,
+# summed. Captured in tests/fixtures/opencode_step_finish_usage.ndjson
+# (trimmed from a real two-step run). `input` excludes the cache and
+# `output` excludes `reasoning` (the older opencode_step_finish_only fixture's
+# own total is input + output + reasoning). A stream cut off before its
+# step_finish records usage as unreported, never as zero -- issue #8 saw
+# exactly that.
+[usage]
+match_field = "type"
+match = "step_finish"
+input = ["part.tokens.input", "part.tokens.cache.read", "part.tokens.cache.write"]
+cache_read = ["part.tokens.cache.read"]
+output = ["part.tokens.output", "part.tokens.reasoning"]

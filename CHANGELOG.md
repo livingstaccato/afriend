@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Every friend run records the tokens it used (#6).** A new `[usage]` table in
+each adapter says where that CLI's own output reports token counts, and the
+runner sums every matching event: claude's result object, codex's
+`turn.completed`, pi's `turn_end`, opencode's `step_finish` `part.tokens` and
+agy's `result.usage`, each read off a captured fixture. kimi, omp and ollama
+declare usage unavailable, with the reason, because no captured output of
+theirs carries counts. Each friend row in run.json and its `.meta` gets
+`usage` (`input_tokens`, `cache_read_tokens` as a subset of input,
+`output_tokens`, `total_tokens`) or `null` with `usage_unavailable`; a reported
+zero stays zero. A finished run's `token_usage` holds overall and per-friend
+sums and says whether they are complete, and report.md gains a Token usage
+section. The fields are optional, so runs written before them still load.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own

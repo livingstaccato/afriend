@@ -186,3 +186,14 @@ readonly_workdir = true
 read = ["~/.agents/skills"]
 access_failure_stderr = ["codex_skills_extension::loader::host: failed to scan skill path"]
 write = []
+
+# Token usage (#6): one `turn.completed` event per turn, captured in
+# tests/fixtures/codex_stdout_captured.jsonl and
+# codex_progress_then_findings.ndjson. OpenAI semantics: cached_input_tokens
+# is already inside input_tokens, and reasoning inside output_tokens.
+[usage]
+match_field = "type"
+match = "turn.completed"
+input = ["usage.input_tokens"]
+cache_read = ["usage.cached_input_tokens"]
+output = ["usage.output_tokens"]
