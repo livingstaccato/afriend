@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3607-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-3913-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -165,16 +165,25 @@ refused (use `accepted-risk` when verification is intentionally unavailable).
 
 ## Supported friends
 
-| Friend | Transport | OS sandbox | External tools | Effort | Notes |
-|---|---|---|---|---|---|
-| `claude` | exec | self-confines writes | denied by default | native | Read-unconfined (macOS Keychain); `--tools Read,Grep,Glob` enforces writes. |
-| `codex` | exec | `bwrap` / `sandbox-exec` | denied by default | native | Ephemeral per-run `CODEX_HOME` wiped on exit; outer OS policy provides read-only workdir. |
-| `omp` | exec | `bwrap` / `sandbox-exec` | denied by default | native | oh-my-pi CLI; native `--output-schema`, `--tools read,grep,glob`, `models --json`, ephemeral `PI_CODING_AGENT_DIR`, auto-detected via `OMPCODE`. |
-| `pi` | exec | `bwrap` / `sandbox-exec` | denied by default | unverified | Write allowlist (`--tools read,grep,find,ls`); OS sandbox guards reads (`auth.json`/`models.json`, excludes `settings.json`). |
-| `agy` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | native | Google Antigravity; staged `afriend-reviewer` harness; needs an external-tools grant (`--allow-external-tools=agy` or a standing grant); auto-detected via `ANTIGRAVITY_CONVERSATION_ID`. |
-| `opencode` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | none | No built-in read-only mode or effort flag; runs on a private seeded `OPENCODE_CONFIG_DIR` with project config disabled. |
-| `kimi` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | none | Moonshot Kimi Code; staged reviewer + ephemeral `KIMI_CODE_HOME` with hooks stripped and the workspace untrusted. |
-| `ollama` | HTTP | doc-scope worker | denied | none | Local HTTP endpoint; requires an explicit model (`--friend ollama:LENS:MODEL` or `providers set-model`). |
+| Friend | Transport | OS sandbox | External tools | Output schema | Effort | Token usage | Notes |
+|---|---|---|---|---|---|---|---|
+| `claude` | exec | self-confines writes | denied by default | enforced | native | reported | Read-unconfined (macOS Keychain); `--tools Read,Grep,Glob` enforces writes. |
+| `codex` | exec | `bwrap` / `sandbox-exec` | denied by default | enforced | native | reported | Ephemeral per-run `CODEX_HOME` wiped on exit; outer OS policy provides read-only workdir. |
+| `omp` | exec | `bwrap` / `sandbox-exec` | denied by default | enforced | native | reported | oh-my-pi CLI; native `--output-schema`, `--tools read,grep,glob`, `models --json`, ephemeral `PI_CODING_AGENT_DIR`, auto-detected via `OMPCODE`. |
+| `pi` | exec | `bwrap` / `sandbox-exec` | denied by default | prompt-only | reported | reported | Write allowlist (`--tools read,grep,find,ls`); OS sandbox guards reads (`auth.json`/`models.json`, excludes `settings.json`). Effort is checked against the level pi says it ran at. |
+| `agy` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | enforced | native | reported | Google Antigravity; staged `afriend-reviewer` harness; needs an external-tools grant (`--allow-external-tools=agy` or a standing grant); auto-detected via `ANTIGRAVITY_CONVERSATION_ID`. |
+| `opencode` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | prompt-only | native, explicit only | reported | No built-in read-only mode; runs on a private seeded `OPENCODE_CONFIG_DIR` with project config disabled; effort is the model variant (`--model provider/model --effort high` sends `provider/model#high`). |
+| `kimi` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | prompt-only | none | reported | Moonshot Kimi Code; staged reviewer + ephemeral `KIMI_CODE_HOME` with hooks stripped and the workspace untrusted; usage read from its session log. |
+| `ollama` | HTTP | doc-scope worker | denied | enforced | native, explicit only | reported | Local HTTP endpoint; schema sent as `format`, effort as `think`; requires an explicit model (`--friend ollama:LENS:MODEL` or `providers set-model`). |
+
+**Output schema** `enforced` means the CLI or endpoint constrains the answer to
+afriend's JSON schema; `prompt-only` means the schema is only in the prompt, so
+the answer can be misshaped. **Effort** `native` goes to the CLI's own control,
+which refuses an unknown value; `reported` is checked after the run against the
+level the CLI says it ran at; "explicit only" means `--preset` leaves it alone
+because the levels depend on the model. `afriend doctor` shows all three, and
+each run's `report.md` has an **Output guarantees** table saying what every
+friend actually had.
 
 <details>
 <summary>Per-provider setup &amp; security notes (Antigravity, OpenCode, Kimi Code, oh-my-pi)</summary>

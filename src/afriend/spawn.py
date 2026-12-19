@@ -201,6 +201,9 @@ class SpawnResult:
     # The provider's own configured ports at dispatch, so the hint's
     # `providers set-ports` (which replaces the list) can keep them.
     provider_ports: tuple[int, ...] = ()
+    # Token-usage events the CLI wrote somewhere other than stdout -- kimi's
+    # session log (see sessionusage) -- collected before its home is removed.
+    usage_log: str = ""
 
 
 def _early_failure(

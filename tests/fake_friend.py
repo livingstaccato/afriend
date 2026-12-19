@@ -222,7 +222,8 @@ def _claims_in_prompt() -> list:
     start = tail.find("[")
     if start < 0:
         return []
-    return json.loads(tail[start:].strip())
+    # The slice is followed by the response-format reminder, so read one value.
+    return json.JSONDecoder().raw_decode(tail[start:])[0]
 
 
 def _identity() -> str:
@@ -288,7 +289,7 @@ def _theme_finding(mode: str) -> None:
     )
 
 
-def _judge(verdict: str, assessment: str = "confirmed", **extra) -> None:
+def _judge(verdict: str, assessment: str = "confirmed", bare: bool = False, **extra) -> None:
     out = []
     for claim in _claims_in_prompt():
         entry = {
@@ -302,7 +303,7 @@ def _judge(verdict: str, assessment: str = "confirmed", **extra) -> None:
         }
         entry.update(extra)
         out.append(entry)
-    print(json.dumps({"verdicts": out}))
+    print(json.dumps(out if bare else {"verdicts": out}))
 
 
 # What each judging mode returns once it is handed someone else's claims.
@@ -312,6 +313,10 @@ _JUDGEMENTS = {
     "judge_theme_variant": lambda: _judge("upheld"),
     "judge_theme_new_late": lambda: _judge("upheld"),
     "judge_uphold": lambda: _judge("upheld"),
+    # The right verdict objects in the wrong container: a bare list, as a
+    # real judge once returned. Salvage must accept it and say so.
+    # (No shared prefix with judge_uphold.)
+    "judge_bare_list": lambda: _judge("upheld", bare=True),
     "judge_refute": lambda: _judge(
         "refuted", "disputed", counter_evidence="src/auth.py:38 already guards this"
     ),
@@ -605,6 +610,33 @@ def main() -> int:
         # makes this mode race the runner's own (correct) group sweep.
         _await_pidfile(pidfile)
         print(json.dumps({"no_findings": True}))
+        return 0
+
+    if mode == "usage":
+        # A finding, then one usage event per "step", in the shape
+        # usage.FAKE_USAGE declares. Two steps so the runner has to SUM
+        # them, the way it must for opencode's step_finish and pi's turn_end.
+        MODES["good"]()
+        for step in (
+            {
+                "input_tokens": 1000,
+                "cache_read_tokens": 400,
+                "output_tokens": 150,
+                "reasoning_tokens": 60,
+            },
+            {
+                "input_tokens": 500,
+                "cache_read_tokens": 100,
+                "output_tokens": 100,
+                "reasoning_tokens": 20,
+            },
+        ):
+            print(json.dumps({"type": "fake.usage", "usage": step}))
+        return 0
+    if mode == "usage_zero":
+        MODES["good"]()
+        zero = {"input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 0}
+        print(json.dumps({"type": "fake.usage", "usage": zero}))
         return 0
 
     MODES.get(mode, MODES["good"])()

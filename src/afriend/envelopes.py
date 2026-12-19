@@ -128,6 +128,12 @@ class Envelope:
     # parsing a complete object, which an event stream cannot do because a
     # later line may still carry the answer.
     terminal_event: str = ""
+    # ndjson only: where the stream says why its last turn ended (pi's
+    # `message.stopReason` on an assistant `message_end`). Read only to
+    # explain a stream that held no answer event at all -- "the last turn
+    # stopped on 'length'" is the diagnosis; "payload has no 'verdicts'
+    # array", which the raw scan of the CLI's own wrapper produced, was not.
+    stop_rules: tuple[EnvelopeRule, ...] = ()
 
 
 def _rule_equals(rule: Mapping[str, object]) -> str:
@@ -231,12 +237,14 @@ def parse_envelope(data: object) -> "Envelope | None":
             )
         rules = _parse_rules(data.get("rules", []), field_name="rules")
         error_rules = _parse_rules(data.get("error_rules", []), field_name="error_rules")
+        stop_rules = _parse_rules(data.get("stop_rules", []), field_name="stop_rules")
         return Envelope(
             kind="ndjson",
             match_field=match_field,
             rules=rules,
             error_rules=error_rules,
             terminal_event=terminal_event,
+            stop_rules=stop_rules,
         )
     return None
 
@@ -382,6 +390,16 @@ def _ndjson_error(raw: str, envelope: Envelope) -> str | None:
     found: str | None = None
     for value in _scan_ndjson(raw, envelope, envelope.error_rules):
         found = value.strip()
+    return found
+
+
+def stop_reason(raw: str, envelope: Envelope) -> str | None:
+    """Why the stream's last turn ended, when the envelope says where."""
+    if envelope.kind != "ndjson" or not envelope.stop_rules:
+        return None
+    found: str | None = None
+    for value in _scan_ndjson(raw, envelope, envelope.stop_rules):
+        found = value.strip()[:80]
     return found
 
 

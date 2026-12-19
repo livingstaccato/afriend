@@ -46,7 +46,8 @@ from .adapters import Adapter, Capability, FriendSpec
 from .authority import AuthorityDecision
 from .claimschema import CLAIM_CONTRACT
 from .contracts import PayloadContract
-from .normalize import NormalizeResult, normalize
+from .normalize import NormalizeResult, no_answer_reason, normalize
+from .outputcontrols import http_effort_value
 from .spawn import MAX_OUTPUT_BYTES, SpawnResult
 
 # How often the abort flag is consulted while a request is in flight.
@@ -189,7 +190,9 @@ def capability_for(adapter: Adapter, authority: AuthorityDecision) -> Capability
     not from a capability.
     """
     return Capability(
-        schema=False,
+        # Enforced by the endpoint when the request carries the schema: ollama
+        # constrains decoding to `format` (measured: a schema-bound reply).
+        schema=bool(adapter.controls.request_schema_field),
         readonly=False,
         effort=adapter.effort_kind,
         external_tools=authority.status,
@@ -289,6 +292,39 @@ def _run_worker(
     return result
 
 
+def _request_body(
+    adapter: Adapter,
+    spec: FriendSpec,
+    model: str,
+    prompt: str,
+    schema_file: Path | None,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "model": model,
+        "prompt": prompt,
+        # A streamed reply arrives as one JSON object per token, which
+        # would have to be reassembled before anything could parse it.
+        "stream": False,
+    }
+    controls = adapter.controls
+    if controls.request_schema_field and schema_file is not None:
+        # The same schema file an exec friend's schema flag is handed, as an
+        # object: ollama's `format` takes the JSON schema itself.
+        body[controls.request_schema_field] = json.loads(schema_file.read_text(encoding="utf-8"))
+    # setup's validate_effort already refused a level the adapter lacks.
+    if spec.effort in adapter.effort and controls.request_effort_field:
+        body[controls.request_effort_field] = http_effort_value(adapter.effort, spec.effort)
+    return body
+
+
+def parsed_done_reason(body: str) -> object:
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    return parsed.get("done_reason") if isinstance(parsed, dict) else None
+
+
 def run_request(
     adapter: Adapter,
     spec: FriendSpec,
@@ -297,6 +333,7 @@ def run_request(
     contract: PayloadContract = CLAIM_CONTRACT,
     max_response_bytes: int = MAX_OUTPUT_BYTES,
     abort_event: threading.Event | None = None,
+    schema_file: Path | None = None,
 ) -> SpawnResult:
     """POST the prompt to the adapter's endpoint and normalize the reply.
 
@@ -335,15 +372,7 @@ def run_request(
         )
 
     prompt = prompt_file.read_text(encoding="utf-8")
-    payload = json.dumps(
-        {
-            "model": model,
-            "prompt": prompt,
-            # A streamed reply arrives as one JSON object per token, which
-            # would have to be reassembled before anything could parse it.
-            "stream": False,
-        }
-    ).encode("utf-8")
+    payload = json.dumps(_request_body(adapter, spec, model, prompt, schema_file)).encode("utf-8")
 
     # The request runs on a worker so `abort_event` can end the wait. The
     # exec transport has honoured it since signal handling was added -- a
@@ -415,6 +444,12 @@ def run_request(
         structured_output=adapter.structured_output,
         contract=contract,
     )
+    if not result.succeeded and not text.strip():
+        # An empty `response` is no answer, not a malformed one; ollama's
+        # `done_reason` says why ("length" when generation hit its limit).
+        done = parsed_done_reason(body)
+        detail = f"the endpoint returned an empty response (done_reason={done!r})"
+        result = NormalizeResult(None, [no_answer_reason(detail)], False)
     return SpawnResult(
         argv=argv,
         exit_code=status,
@@ -423,7 +458,7 @@ def run_request(
         duration_s=duration,
         timed_out=False,
         result=result,
-        failure_reason=None if result.succeeded else "unusable output",
+        failure_reason=None if result.succeeded else "; ".join(result.errors) or "unusable output",
         orphans_suspected=orphans_suspected,
         os_confined=False,
     )

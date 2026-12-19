@@ -15,10 +15,12 @@ from .adapters import MODEL_SOURCES
 from .cliargs import MERGE_CHOICES, RUN_MODES
 from .dispatch import STDERR_TAIL_CHARS, _stderr_tail, failure_summary
 from .errors import UsageError
+from .guarantees import row_error as guarantees_row_error
 from .outcomes import MAX_JSON_SAFE_INTEGER
 from .presets import PRESETS
 from .readiness import can_be_host_provider
 from .trust import validate_roster_entry
+from .usage import row_usage_error
 from .workspaceassets import normalize_workspace_asset_audits
 
 # 5, not 4: `successful_friend_ids` changed meaning in this release. It
@@ -483,6 +485,10 @@ def normalize_friend_rows(
             item = row.get(field, [])
             if type(item) is not list or any(type(entry) is not str for entry in item):
                 raise _friend_error(index, f"{field} must be a list of strings")
+        # Optional: rows written before #6 recorded no usage, and must load.
+        usage_error = row_usage_error(row) or guarantees_row_error(row)
+        if usage_error is not None:
+            raise _friend_error(index, usage_error)
         if "workspace_assets" in row:
             try:
                 row["workspace_assets"] = normalize_workspace_asset_audits(row["workspace_assets"])

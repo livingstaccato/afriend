@@ -93,6 +93,107 @@ the reviewed branch included), naming the PR/MR and how many comments go where,
 and acted on only after an explicit yes. See
 `references/code-review-export.md`.
 
+**Every friend run records the tokens it used (#6).** A new `[usage]` table in
+each adapter says where that CLI's own output reports token counts, and the
+runner sums every matching event: claude's result object, codex's
+`turn.completed`, pi's `turn_end`, opencode's `step_finish` `part.tokens` and
+agy's `result.usage`, each read off a captured fixture. kimi, omp and ollama
+declare usage unavailable, with the reason, because no captured output of
+theirs carries counts. Each friend row in run.json and its `.meta` gets
+`usage` (`input_tokens`, `cache_read_tokens` as a subset of input,
+`output_tokens`, `total_tokens`) or `null` with `usage_unavailable`; a reported
+zero stays zero. A finished run's `token_usage` holds overall and per-friend
+sums and says whether they are complete, and report.md gains a Token usage
+section. The fields are optional, so runs written before them still load.
+
+**The startup roster now predicts each friend's token usage (#7).** Below
+`friends ready:`, `afriend run` prints an informational estimate per friend and
+a total, built from round-1 usage in your own run store: the median
+tokens-per-artifact-byte of the most recent matching runs, keyed by cli, model,
+lens, effort and scope, times this artifact's size. It needs three past runs of
+that exact friend, falls back to three of the same cli and model and says so,
+and otherwise prints "no estimate yet". The scan reads at most the 50 most
+recent runs, skips anything unreadable or foreign, never blocks and never
+prompts. run.json now records `artifact_bytes` for the estimate to divide by.
+
+**Token usage now records reasoning tokens and turns (#8).** Where the CLI
+reports them: codex `reasoning_output_tokens`, pi `message.usage.reasoning` and
+one turn per `turn_end`, claude `usage.output_tokens_details.thinking_tokens` and
+`num_turns`, opencode `part.tokens.reasoning`. Both are additive keys on the
+usage record, absent rather than zero when not reported, so runs written before
+them still load everywhere. report.md's Token usage table gains the two columns.
+
+**A missing usage event is now named (#8).** When a CLI that reports usage never
+printed the event carrying it, the friend row's `usage_unavailable` says "no
+'step_finish' event in this output" (or `turn.completed`, `turn_end`), not the
+generic "no token usage reported". This is the common case for opencode: in the
+author's store 75 of 88 opencode runs had no `step_finish`. All 75 predate
+opencode 2.5.1; the CLI exited 0 right after its answer, and afriend, which has
+no early stop for opencode, did not cut the stream. The 10 runs on 2.5.1 all
+have it.
+
+**Token estimates are ranges (#8).** The startup roster prints the first to
+third quartile of the matching past runs, for example `~2,100–9,800 tokens
+(12 past runs)`, instead of the median alone; one figure shows when the samples
+agree. Tokens per artifact byte vary by 18 to 23x between runs, so a point
+estimate claimed precision it did not have. Quartiles rather than p10 to p90:
+replayed against the author's store (752 predictions), they held the actual
+figure 44% of the time at a median spread of 2.9x, where p10 to p90 held it 69%
+at 8.0x. The total is the sum of each friend's range. The minimum of three
+samples and the cli+model fallback are unchanged.
+
+**A judge's verdicts in the wrong container are re-read instead of discarded
+(#8).** In a store of 408 runs, the main judging contract failure was "no
+'verdicts' array", mostly pi and kimi on Verda. The judge prompt now ends by
+restating that the reply is one `{"verdicts":[...]}` object. When a round still
+fails, a deterministic step re-reads the same answer, with no model call, and
+accepts only a lone JSON document (the whole answer or its single fenced
+block) that is a non-empty list of verdict objects, `{"verdict": [...]}` with no
+other key, or one verdict object. The objects are not edited, the unchanged
+verdict validation decides, and nothing is filled in. A salvaged round records
+a downgrade in run.json and report.md naming the judge and the shape.
+
+**Each friend's output guarantees are stated, and closed where the CLI
+allows.** `afriend doctor` prints `schema=`, `effort=` and `usage=` per
+provider, every friend row in run.json records `guarantees`, and report.md
+gains an Output guarantees table: whether the answer's JSON schema was
+`enforced` by the CLI or only in the prompt (`prompt-only`), and whether a
+requested effort went to a `native` control, was `verified` against the level
+the CLI reported, or was a `mismatch`. Measured against the installed CLIs and
+closed where they allow it:
+
+- ollama now receives the round's JSON schema as the request's `format` and an
+  explicit effort as `think` (`off`, `low`, `medium`, `high`, `max`); it
+  refuses a level it does not know and any thinking level for a model without
+  thinking.
+- pi's `--thinking` accepts any value with a warning, so its effort is now
+  `reported`: afriend reads the level from `message.thinkingLevel` and records
+  a mismatch. A live run asking pi on `verda/kimi-k3-1-pro` for `high` ran at
+  `off`, because pi's catalog lists that model without thinking.
+- opencode's effort is its model variant: `--model provider/model --effort
+  high` sends `provider/model#high`. It needs an explicit model, and opencode
+  refuses a variant the model lacks before any model call.
+- kimi's token usage is read from the `usage.record` events in its session
+  log, which its stdout names; omp's from `turn_end`'s `message.usage`;
+  ollama's from `prompt_eval_count` and `eval_count`. agy now also records
+  `thinking_tokens` and `num_turns`. Every shipped adapter reports usage, which
+  supersedes the "kimi, omp and ollama declare usage unavailable" note above.
+- Not possible with the installed versions, and recorded in each adapter: an
+  output schema for pi 1.4.0, kimi 2.5.0 and `opencode run` 2.5.1 (opencode's
+  server API has one, but `run` does not expose it), and an effort control for
+  kimi 2.5.0.
+
+`cheap` and `thorough` presets now leave opencode and ollama alone, because
+their levels depend on the model; give them an explicit effort.
+
+**A friend that gave no answer is reported as that.** A failure now reads
+`no answer: ...` when the output held no answer at all, with the reason where
+the CLI states one: `its last turn stopped on 'length' (the model hit its
+output or context-length limit)`, `the friend printed nothing`, or ollama's
+empty response with its `done_reason`. These used to be reported as whatever
+the CLI's own wrapper lacked, such as "payload has no 'verdicts' array"; in
+the author's store 15 of 22 such failures were pi judges with no answer.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own

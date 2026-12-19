@@ -59,9 +59,23 @@ def test_every_other_mode_inherits():
 
 
 def test_an_unverifiable_adapter_is_called_out(registry):
-    """Pi accepts invalid thinking levels with a warning and keeps running."""
-    note = presets.unverifiable_note(presets.THOROUGH, registry["pi"])
+    """An adapter whose effort nothing confirms gets a note. Pi used to be
+    the example; it is `reported` now (its output states the level it ran
+    at), so the declaration is exercised on a copy."""
+    from dataclasses import replace
+
+    note = presets.unverifiable_note(
+        presets.THOROUGH, replace(registry["claude"], effort_kind="unverified")
+    )
     assert note is not None and "unverified" in note
+
+
+def test_a_reported_effort_needs_no_preset_note(registry):
+    """Pi accepts invalid thinking levels with a warning and keeps running,
+    but writes the level it ran at into its output; afriend checks that after
+    the run instead of disclaiming it before."""
+    assert registry["pi"].effort_kind == "reported"
+    assert presets.unverifiable_note(presets.THOROUGH, registry["pi"]) is None
 
 
 def test_a_verifiable_adapter_needs_no_note(registry):
@@ -75,8 +89,20 @@ def test_inherit_never_produces_notes(registry):
 
 
 def test_an_adapter_with_no_effort_says_so(registry):
-    note = presets.no_effort_note(presets.CHEAP, registry["ollama"])
+    note = presets.no_effort_note(presets.CHEAP, registry["kimi"])
     assert note is not None and "no effort levels" in note
+
+
+@pytest.mark.parametrize("cli", ["opencode", "ollama"])
+def test_model_dependent_effort_is_left_to_an_explicit_setting(registry, cli):
+    """opencode's variants and ollama's thinking support are per model: a
+    preset would have to guess, and a wrong guess fails the friend."""
+    adapter = registry[cli]
+    assert adapter.effort and not adapter.controls.effort_presets
+    for preset in (presets.CHEAP, presets.THOROUGH):
+        assert presets.effort_for(preset, adapter) is None
+        note = presets.no_effort_note(preset, adapter)
+        assert note is not None and "depend on its model" in note
 
 
 @pytest.mark.parametrize("preset", [presets.CHEAP, presets.THOROUGH])
@@ -108,7 +134,7 @@ def test_opencode_presets_resolve_and_build_without_unsupported_flags(
     spec = resolved.specs[0]
     assert spec.effort is None
     assert spec.model == model
-    assert any("opencode has no effort levels" in note for note in downgrades)
+    assert any("opencode's effort levels depend on its model" in note for note in downgrades)
     prompt = tmp_path / "prompt.txt"
     prompt.write_text("Review this")
     argv, _, capability = adapters.build_argv(
@@ -119,7 +145,7 @@ def test_opencode_presets_resolve_and_build_without_unsupported_flags(
         external_tool_policy=ExternalToolPolicy.ALLOW,
     )
     assert "--variant" not in argv
-    assert capability.effort == "none"
+    assert capability.effort == "native"
     if model is None:
         assert "--model" not in argv
     else:

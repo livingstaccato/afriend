@@ -173,6 +173,17 @@ def test_the_prompt_states_the_forced_vocabulary():
         assert word in prompt
 
 
+def test_the_output_shape_is_restated_after_the_claims():
+    """The shape is easiest to forget after a long artifact and a claims
+    block, so the last thing a judge reads is the top-level key."""
+    prompt, _ = judgeprompt.build_judge_prompt(spec(), "ARTIFACT", [claim()])
+    tail = prompt[prompt.rindex("--- RESPONSE FORMAT ---") :]
+    assert prompt.rindex("--- CLAIMS UNDER REVIEW ---") < prompt.rindex("--- RESPONSE FORMAT ---")
+    assert '{"verdicts":[' in tail
+    assert "Not a bare array" in tail
+    assert "c-0001@1" not in tail
+
+
 def test_the_prompt_contains_the_artifact_and_the_slice():
     prompt, _ = judgeprompt.build_judge_prompt(spec(), "THE ARTIFACT TEXT", [claim()])
     assert "THE ARTIFACT TEXT" in prompt

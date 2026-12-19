@@ -96,7 +96,7 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     # checks frozen resume efforts against the currently installed adapters.
     for spec in specs:
         if spec.cli != "fake":
-            validate_effort(registry[spec.cli], spec.effort)
+            validate_effort(registry[spec.cli], spec.effort, spec.model)
     # §12.2: every friend that will run without OS confinement is named in
     # the report, whether that is because the operator overrode the refusal
     # or because the CLI has no read-only mode and one was available. A

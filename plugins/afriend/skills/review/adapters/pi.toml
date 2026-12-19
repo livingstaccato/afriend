@@ -34,9 +34,19 @@ self_confines = false
 readonly_argv = ["--no-approve", "--tools", "read,grep,find,ls"]
 # Effort is --thinking <level>. Measured: an unknown level warns and runs
 # anyway ("Invalid thinking level 'bogus'... Valid values: off, minimal, low,
-# medium, high, xhigh, max"), so afriend cannot verify the level a friend
-# actually ran at from the emitted flags, hence unverified rather than native.
-effort_kind = "unverified"
+# medium, high, xhigh, max"), so the flag alone proves nothing. But every
+# assistant message pi writes carries the level that turn ran at, measured
+# against pi 1.4.0 on 2026-12-19 (glm-5-4 on Verda):
+#   --thinking high   -> "thinkingLevel":"high" on each assistant message
+#   --thinking bogus  -> the warning above, then "thinkingLevel":"medium"
+# So effort is `reported`: afriend reads that field back (see
+# [effort_report]) and records the friend `verified` or `mismatch`.
+effort_kind = "reported"
+
+# Output schema: pi 1.4.0 has no option for one. `--help`, docs/cli.md and
+# docs/json.md name none; its `constrainedSampling` applies to TOOL arguments,
+# not to the answer. The schema therefore reaches pi only in its prompt, and
+# afriend records that friend's schema as `prompt-only`.
 # --list-models prints a padded multi-column table (pi has no plain/tsv mode;
 # --plain only matters interactively):
 #   provider  model              context  max-out  thinking  images
@@ -124,11 +134,27 @@ where = "message.stopReason"
 equals = "error"
 field = "message.errorMessage"
 
+# Why the last assistant turn ended, read only to explain a stream with no
+# answer. Measured in the author's run store (#8): pi judges whose final turn
+# ended "length" holding only a thinking block -- the model spent its output
+# limit thinking, after a context compaction -- were reported as "payload has
+# no 'verdicts' array", a diagnosis of the CLI's session header.
+[[envelope.stop_rules]]
+type = "message_end"
+where = "message.role"
+equals = "assistant"
+field = "message.stopReason"
+
 [[envelope.rules]]
 type = "message_end"
 where = "message.stopReason"
 equals = "stop"
 field = "message.content[*].text"
+
+[effort_report]
+match_field = "type"
+match = "message_end"
+path = "message.thinkingLevel"
 
 [effort]
 off = ["--thinking", "off"]
@@ -211,3 +237,20 @@ write = []
 # only with the variable passed) add --pass-env explicitly, per run, naming
 # exactly their provider's variable.
 pass = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "PI_CODING_AGENT_DIR"]
+
+# Token usage (#6): one `turn_end` per model call, summed. message_start,
+# message_update and message_end repeat or stream the same numbers and are
+# not counted. Captured in tests/fixtures/pi_turn_end_usage.ndjson (trimmed
+# from a real 8-turn run): pi's `input` excludes cacheRead -- its own
+# totalTokens is input + output + cacheRead on every turn -- and reasoning
+# is inside `output`. `message.usage.reasoning` (#8) is on 7,322 of 7,427
+# turn_end events in the author's run store (the rest are failed turns), and
+# every turn_end is one model call.
+[usage]
+match_field = "type"
+match = "turn_end"
+input = ["message.usage.input", "message.usage.cacheRead", "message.usage.cacheWrite"]
+cache_read = ["message.usage.cacheRead"]
+output = ["message.usage.output"]
+reasoning = ["message.usage.reasoning"]
+count_turns = true

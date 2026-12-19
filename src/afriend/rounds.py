@@ -24,7 +24,7 @@ import tempfile
 import threading
 from typing import Any
 
-from . import gitproc, isolation, worktreeledger
+from . import gitproc, guarantees, isolation, usage, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -39,9 +39,11 @@ from .dispatch import (
 )
 from .errors import AfError, UsageError
 from .failures import AUTH, QUOTA, RepeatTracker, auth_abort_message, classify, quota_downgrade
+from .outputcontrols import EffortReport
 from .progress import Progress, disabled
 from .runstore import RunStore
 from .spawn import MAX_CAPTURE_BYTES, SpawnResult
+from .usage import UsageSpec
 from .workspaceassets import (
     WorkspaceAssetAudit,
     WorkspaceAssetStagingError,
@@ -681,6 +683,8 @@ def persist_result(
     outcome: SpawnResult,
     transport: str,
     external_tool_policy: ExternalToolPolicy | None,
+    usage_spec: UsageSpec | None = None,
+    effort_report: EffortReport | None = None,
 ) -> dict[str, Any]:
     """Write one friend's raw output, stderr and metadata; return its row.
 
@@ -723,6 +727,13 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
+    usage_text = f"{outcome.stdout}\n{outcome.usage_log}" if outcome.usage_log else outcome.stdout
+    token_usage = usage.row_fields(usage_text, usage_spec)
+    meta_text += usage.meta_lines(token_usage)
+    held = guarantees.row_fields(
+        capability, spec.effort, outcome.stdout, effort_report, token_usage
+    )
+    meta_text += guarantees.meta_line(held)
     captures["meta"] = store.write_sensitive_digest(meta_path, meta_text)
     err_path = store.friend_err_path(round_no, spec.name)
     captures["err"] = store.write_sensitive_digest(err_path, outcome.stderr)
@@ -797,6 +808,8 @@ def persist_result(
         "status": status,
         "diagnostics": diagnostics,
         "diagnostics_path": diagnostics_path,
+        **token_usage,
+        **held,
     }
     if capability.workspace_assets:
         row["workspace_assets"] = [asset.as_dict() for asset in capability.workspace_assets]

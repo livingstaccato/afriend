@@ -18,6 +18,7 @@ from .. import (
     execresolve,
     filelock,
     grants,
+    guarantees,
     http_transport,
     netpolicy,
     providerconfig,
@@ -151,6 +152,7 @@ def _row(
         "schema": cap.schema,
         "readonly": cap.readonly,
         "effort": cap.effort,
+        **guarantees.declared(adapter),
         "external_tools": cap.external_tools,
         # The standing grant a plain run would carry, and where it is set.
         "external_tool_grant": authority_policy.grant_source(name),
@@ -367,8 +369,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         for row in rows:
             print(
                 f"{row['name']:10} {row['status']:12} state={row['state']} "
-                f"schema={row['schema']} readonly={row['readonly']} "
-                f"effort={row['effort']} external_tools={row['external_tools']} "
+                f"schema={row['output_schema']} readonly={row['readonly']} "
+                f"effort={row['effort']} usage={row['usage']} "
+                f"external_tools={row['external_tools']} "
                 f"grant={row['external_tool_grant'] or 'none'} "
                 f"where={row['where']} "
                 f"model={row['model']} reason={row['reason']}"

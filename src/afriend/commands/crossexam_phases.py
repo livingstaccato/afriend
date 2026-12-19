@@ -20,6 +20,7 @@ from ..ceilings import Budget, within_deadline
 from ..dispatch import argv_size_warning
 from ..errors import UsageError
 from ..failures import RepeatTracker
+from ..guarantees import effort_report_for
 from ..judgebatch import (
     RecoveredJudgeBatch,
     persist_judging_batch,
@@ -40,6 +41,7 @@ from ..rounds import (
     recover_result_audit,
 )
 from ..runstore import RunStore
+from ..usage import spec_for
 from ..verdictschema import VERDICT_CONTRACT
 from .judging import (
     _never_reported,
@@ -536,6 +538,8 @@ def _apply_round_results(
             result,
             transport,
             provider_policy,
+            usage_spec=spec_for(spec.cli, registry),
+            effort_report=effort_report_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)
         if result.failure_reason is not None:
@@ -550,6 +554,8 @@ def _apply_round_results(
                         f"{spec.name} had {result.failure_reason}."
                     )
             continue
+        if result.result.salvaged is not None:
+            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.result.salvaged}")
         cast = _parse_verdicts(result.result.payload or {}, friend_key(spec), round_no)
         # §6.5's rewrite, applied before anything counts the verdict: an
         # unverifiable dispositive verdict is not dispositive.

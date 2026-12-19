@@ -16,7 +16,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from . import cli_homes, kimihome, managedruntime, opencodehome
+from . import cli_homes, kimihome, managedruntime, opencodehome, sessionusage
 from .adapters import Adapter
 
 _PI_DEFAULT_CREDENTIAL_READS = frozenset({"~/.pi/agent/auth.json", "~/.pi/agent/models.json"})
@@ -92,6 +92,16 @@ class ProviderRuntime:
         del setup
         return None
 
+    def usage_log(
+        self,
+        setup: ConfinedSetup | None,
+        stdout: str,
+        host_env: Mapping[str, str],
+    ) -> str:
+        """Usage events the CLI kept outside its stdout; read before cleanup."""
+        del setup, stdout, host_env
+        return ""
+
 
 class KimiRuntime(ProviderRuntime):
     """Runtime quirks for `kimi`: anchored/seeded KIMI_CODE_HOME and Node reads."""
@@ -144,6 +154,24 @@ class KimiRuntime(ProviderRuntime):
                 kimihome.source_home(_as_environ(host_env)),
                 strip_config_hooks=setup.isolate_external_tools,
             )
+
+    def usage_log(
+        self,
+        setup: ConfinedSetup | None,
+        stdout: str,
+        host_env: Mapping[str, str],
+    ) -> str:
+        # Confined, the session is in the friend's private home; otherwise in
+        # whichever home kimi resolved, the operator's own.
+        try:
+            if setup is not None and setup.seeded_home is not None:
+                home = setup.seeded_home
+            else:
+                home = kimihome.source_home(_as_environ(host_env))
+            return sessionusage.kimi_usage_log(home, stdout)
+        except (OSError, ValueError, RuntimeError):
+            # Usage is observational: it must never cost a friend its answer.
+            return ""
 
     def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
         if setup.seeded_home is None:

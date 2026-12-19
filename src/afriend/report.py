@@ -31,7 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
-from . import egresshint, netpolicy
+from . import egresshint, guarantees, netpolicy
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -45,6 +45,7 @@ from .reportescape import (
 from .reviewcompleteness import from_friends
 from .reviewstate import ReviewState
 from .snapshots import SnapshotIdentity
+from .usage import summarize as summarize_usage, unavailable_reason
 from .verdicts import CONTESTED, DEADLOCKED, INCOMPLETE, UNPROVEN
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
@@ -628,6 +629,75 @@ def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _tokens(value: object) -> str:
+    return f"{value:,}" if type(value) is int else "unknown"
+
+
+def _optional_tokens(value: object) -> str:
+    """A reasoning or turn count, or a dash where the CLI does not report one."""
+    return f"{value:,}" if type(value) is int else "-"
+
+
+def _token_usage_lines(run_meta: dict[str, Any]) -> list[str]:
+    """Per-friend, per-round token usage as each CLI reported it (#6).
+
+    Cache read is a part of input, not an addition to it. A friend whose CLI
+    reported nothing says why instead of showing a zero, and any such friend
+    turns the total into a lower bound.
+    """
+    rows = [
+        row for row in run_meta["friends"] if not str(row.get("status", "")).startswith("skipped: ")
+    ]
+    # A run written before usage was recorded has no usage fields at all;
+    # a table of "not recorded" rows would say nothing it does not.
+    if not any("usage" in row for row in rows):
+        return []
+    lines = [
+        "## Token usage",
+        "",
+        "As reported by each friend's CLI. Cache read is part of input, and reasoning "
+        "is part of output, not added to them. A dash means the CLI does not report "
+        "that figure. Turns are model calls.",
+        "",
+        "| friend | round | input | cache read (of input) | output | "
+        "reasoning (of output) | turns | total |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        name = _escape_cell(_sanitize_display(str(row["name"]), single_line=True))
+        found = row.get("usage")
+        if isinstance(found, dict):
+            cells = " | ".join(
+                [
+                    *(
+                        _tokens(found.get(field))
+                        for field in ("input_tokens", "cache_read_tokens", "output_tokens")
+                    ),
+                    _optional_tokens(found.get("reasoning_tokens")),
+                    _optional_tokens(found.get("turns")),
+                    _tokens(found.get("total_tokens")),
+                ]
+            )
+        else:
+            reason = _sanitize_display(unavailable_reason(row), single_line=True)
+            cells = f"unavailable: {_escape_cell(reason)} |  |  |  |  | "
+        lines.append(f"| {name} | {_escape_cell(row.get('round', '?'))} | {cells} |")
+    totals = summarize_usage(rows)
+    total = totals["total_tokens"]
+    runs = totals["reported"] + totals["unreported"]
+    if total is None:
+        summary = f"no friend run reported token usage (0 of {runs})."
+    elif totals["complete"]:
+        summary = f"{_tokens(total)} tokens across {runs} friend runs."
+    else:
+        summary = (
+            f"at least {_tokens(total)} tokens: {totals['reported']} of {runs} friend runs "
+            "reported usage, so the rest are not counted."
+        )
+    lines.extend(["", f"**Total:** {summary}", ""])
+    return lines
+
+
 def _downgrades_lines(run_meta: dict[str, Any]) -> list[str]:
     if not run_meta.get("downgrades"):
         return []
@@ -734,6 +804,8 @@ def render(
     lines.extend(_qualification_lines(run_meta))
     lines.extend(_review_completeness_lines(run_meta))
     lines.extend(_friends_section_lines(run_meta))
+    lines.extend(guarantees.report_lines(run_meta))
+    lines.extend(_token_usage_lines(run_meta))
     lines.extend(_workspace_asset_lines(run_meta))
     lines.extend(_downgrades_lines(run_meta))
     if states is not None:

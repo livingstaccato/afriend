@@ -310,16 +310,20 @@ flag; `--unsafe-extra-args` exists only on the command line.
 chose deliberately; overriding silently produces surprise behaviour and
 surprise cost.
 
-`thorough` is uneven by construction — claude and omp reach `max`, codex
-`xhigh`, agy stops at `high`, ollama has no effort concept at all — which is
+`thorough` is uneven by construction — claude, omp and pi reach `max`, codex
+`xhigh`, agy stops at `high`, kimi has no effort control at all — which is
 why the report states the effort each friend actually received. Otherwise a
 weak critique from a friend that topped out low reads as a signal about the
 artifact when it is a signal about the flag matrix.
 
-**OpenCode has no separate effort control through afriend.** Its installed CLI
-has no per-run variant flag. Presets leave its configured model/variant
-unchanged and record that no effort levels are available. Pi reports effort as
-unverified because an invalid thinking level warns and still runs.
+**Presets leave OpenCode and Ollama alone.** Their effort levels depend on the
+model: OpenCode takes effort as a model variant (`provider/model#variant`) and
+each model has its own list; Ollama refuses any thinking level for a model
+without thinking. Give them an explicit `--effort` (OpenCode also needs an
+explicit `--model`). Pi accepts any `--thinking` value with a warning, so the
+report checks the level pi says it ran at: `verified`, or `mismatch: asked X,
+ran at Y` when pi's model catalog clamped it (a model it lists with no
+thinking runs at `off`).
 
 Precedence, strongest last: adapter default → `--preset` → roster entry →
 `--friend`. Each layer fills only what the one above left unset, so you can
@@ -508,6 +512,69 @@ the runner cannot know what an unvalidated flag re-enabled. Use the `=` form:
 cost reporting nobody has captured, and a flag that silently never fires is
 worse than none — you would set it and believe you were protected. Use
 `--max-calls`, which is derived from your roster and actually enforced.
+
+### Token usage
+
+Every friend run records the tokens its CLI reported, read from that CLI's own
+output through the adapter's `[usage]` table. claude, codex, pi, opencode and
+agy report usage; kimi, omp and ollama are marked unavailable, because no
+captured output of theirs carries token counts. In each friend row of
+`run.json`, and as `usage=` lines in its `.meta`:
+
+- `usage`: `{input_tokens, cache_read_tokens, output_tokens, total_tokens}`.
+  `input_tokens` counts every prompt token, cached or not; `cache_read_tokens`
+  is the cached part of it, not an addition to it; `output_tokens` includes
+  reasoning; `total_tokens` is input plus output. A CLI that reports per step
+  or per turn is summed. A field the CLI did not report is `null`.
+- `reasoning_tokens` (part of `output_tokens`) and `turns` (model calls) are
+  added when the CLI reports them -- codex and opencode reasoning, claude
+  reasoning and `num_turns`, pi reasoning and one turn per `turn_end` -- and
+  are absent otherwise, never zero. They explain where the other numbers went;
+  `token_usage` sums them the same way, as lower bounds.
+- `usage` is `null` when nothing was reported, and `usage_unavailable` then
+  says why: the adapter has no known usage source ("reports no token usage"),
+  the output had no usage event ("no 'step_finish' event in this output": a
+  timeout, an early failure, or a CLI that exited before its final event), or
+  an event carried no counts. A reported zero stays `0`.
+
+A finished run's `run.json` also carries `token_usage`: the same four sums
+over every friend row, `by_friend` per-friend sums across rounds, `reported`
+and `unreported` row counts (skipped friends are neither), and `complete`,
+which is false whenever a row went unreported. report.md's **Token usage**
+section lists every friend run and gives the total as "at least" whenever it
+is incomplete, with columns for reasoning and turns (a dash where the CLI
+reports none). Runs written before these fields existed still load in
+`status`, `runs list`, `runs prune`, `--resume` and `plan`; their rows read as
+"not recorded".
+
+**Token estimate before a run.** Below the `friends ready:` roster on stderr,
+`afriend run` predicts each friend's usage from your own run store (the same
+`--out` root, by default `${XDG_STATE_HOME:-~/.local/state}/afriend/runs`):
+
+```text
+afriend: token estimate (informational, from past runs):
+afriend:   codex-security-0: ~9,100–22,000 tokens (12 past runs)
+afriend:   pi-ops-1: ~2,100–9,800 tokens (pi+glm-5.2 history only: 5 past runs; 1 with this lens/effort/scope)
+afriend:   kimi-security-2: no estimate yet
+afriend:   total: ~11,000–32,000 tokens for 2 of 3 friends (kimi-security-2: no estimate yet)
+```
+
+A sample is one past round-1 (critique) friend run with reported usage: its
+`total_tokens` divided by that run's `artifact_bytes` (recorded in run.json),
+keyed by cli, model, lens, effort and scope. The estimate is a range, the first
+to third quartile (p25 to p75) of the 20 most recent matching samples times
+this artifact's size, rounded to two significant figures; a single figure
+appears when the samples do not differ. Tokens per byte vary a great deal
+between runs (turns, not size, dominate), so a point would claim precision the
+history does not have. The range is the typical spread, about half of past
+runs, not a bound: backtested on the author's own store it held the next run
+44% of the time, where p10 to p90 held 69% at nearly three times the width. The
+total is the sum of each friend's range. It needs 3 samples of the exact identity; with fewer it
+falls back to 3 of the same cli and model and says so; with fewer still it
+prints `no estimate yet`. The scan reads only the 50 most recent run
+directories and skips anything that is not a readable, regular run.json of the
+expected shape. The estimate never blocks a run and never prompts; `--no-progress`
+skips it along with the rest of the progress output.
 
 Resuming is narrower than it looks. `--resume` takes an orchestrator halt and
 nothing else — a run that ended any other way starts over.

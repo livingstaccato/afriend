@@ -1,0 +1,3 @@
+{"role":"meta","type":"system.version","version":"2.5.0"}
+{"role":"assistant","content":"ok"}
+{"role":"meta","type":"session.resume_hint","session_id":"session_f608c595-e59b-4b3a-a508-740d08becab4","command":"kimi -r session_f608c595-e59b-4b3a-a508-740d08becab4","content":"To resume this session: kimi -r session_f608c595-e59b-4b3a-a508-740d08becab4"}

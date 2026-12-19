@@ -63,6 +63,18 @@ def test_default_denial_decision_reaches_critique_and_judging_dispatches(tmp_pat
     assert {row["external_tools"] for row in rows} == {"not-applicable"}
 
 
+def test_a_judge_that_returns_a_bare_list_is_salvaged_and_the_run_says_so(tmp_path):
+    result = _crossexam(tmp_path, "fake:judge_bare_list_a", "fake:judge_bare_list_b")
+    assert result.returncode == 0, result.stderr
+    meta = _run_json(tmp_path)
+    assert set(meta["claim_states"].values()) == {"settled-upheld"}
+    notes = [d for d in meta["downgrades"] if "bare list of verdict objects" in d]
+    assert len(notes) == 2, meta["downgrades"]
+    assert all("judge_bare_list" in note for note in notes)
+    assert not any(row["status"].startswith("failed") for row in meta["friends"])
+    assert "bare list of verdict objects" in (_run_dir(tmp_path) / "report.md").read_text()
+
+
 def test_verdicts_reach_the_ledger(tmp_path):
     _crossexam(tmp_path, "fake:judge_uphold_a", "fake:judge_uphold_b")
     kinds = [r["type"] for r in _ledger(tmp_path)]

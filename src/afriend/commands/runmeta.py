@@ -42,6 +42,7 @@ from ..sessionconfig import load as load_session_config
 from ..snapshots import SnapshotIdentity, record_snapshot
 from ..themes import MAX_THEME_PROPOSALS, ThemeProposal, bounded_theme_metadata
 from ..trust import MODEL_RE
+from ..usage import summarize as summarize_usage
 from ..verdicts import judges_for, loop_should_terminate
 from .exits import decide_exit
 from .runmeta_checkpoint import _checkpoint_themes as _checkpoint_themes
@@ -371,6 +372,7 @@ def finish_run(
     review_completeness = from_friends(meta.get("friends", []))
     if review_completeness is not None:
         meta["review_completeness"] = review_completeness
+    meta["token_usage"] = summarize_usage(meta.get("friends", []))
     finished_at = _finished_at()
     started_at = str(meta.get("started_at", finished_at))
     roster_specs = [

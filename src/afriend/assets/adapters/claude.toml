@@ -134,3 +134,18 @@ equals = "Not logged in · Please run /login"
 [quota]
 markers = [{ path = "api_error", equals = "usage_limit_reached" }]
 remediation = "run `claude /usage-credits` to ask your admin for a higher limit, or use a friend with a separate allowance"
+
+# Token usage (#6), read from the same single JSON object as the answer.
+# Captured in tests/fixtures/claude_stdout_captured.json and
+# claude_structured_output_captured.json: `usage.input_tokens` counts only
+# the uncached prompt tokens, so the whole prompt is it plus both cache
+# fields; output_tokens already includes thinking (output_tokens_details).
+# `num_turns` and `output_tokens_details.thinking_tokens` (#8) are present on
+# every one of 222 claude raws in the author's run store, thinking never above
+# output_tokens.
+[usage]
+input = ["usage.input_tokens", "usage.cache_creation_input_tokens", "usage.cache_read_input_tokens"]
+cache_read = ["usage.cache_read_input_tokens"]
+output = ["usage.output_tokens"]
+reasoning = ["usage.output_tokens_details.thinking_tokens"]
+turns = ["num_turns"]

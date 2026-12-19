@@ -128,7 +128,7 @@ def main():
             time.sleep(0.5)
         if judging:
             tail = prompt.split("--- CLAIMS UNDER REVIEW ---", 1)[1]
-            claims = json.loads(tail[tail.index("[") :].strip())
+            claims = json.JSONDecoder().raw_decode(tail[tail.index("[") :])[0]
             refuted = scenario.startswith("refuted")
             payload = {
                 "verdicts": [

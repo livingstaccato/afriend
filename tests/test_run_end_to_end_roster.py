@@ -804,5 +804,7 @@ def test_unsupported_effective_effort_is_refused_before_run_creation_or_dispatch
     )
 
     assert code == 2
-    assert "opencode does not support effort 'medium'" in capsys.readouterr().err
+    # opencode takes effort as a model variant; with no model there is
+    # nothing to attach it to, so the run is refused before it exists.
+    assert "opencode selects effort as a model variant" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()

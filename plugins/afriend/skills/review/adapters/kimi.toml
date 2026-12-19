@@ -53,8 +53,19 @@ readonly_argv = ["--agent-file", ".afriend-kimi/afriend-reviewer.md"]
 # KIMI_MODEL_THINKING_EFFORT override applies only to Moonshot's own provider
 # type, so an effort level afriend emitted could not be honoured for an
 # OpenAI-compatible provider. Presets leave the operator's configuration
-# alone and report no effort levels, as for opencode.
+# alone and report no effort levels.
+#
+# Re-checked against kimi 2.5.0 on 2026-12-19: `kimi --help` still lists no
+# effort or thinking flag, and in the bundle the override is applied by
+# `resolveForcedThinkingEffort`, which returns nothing unless the provider
+# type is "thinking-driven" -- the operator's OpenAI-compatible provider is
+# not. The level kimi DID use is written to its session log
+# (`llm.request.thinkingEffort`, "on" in the measured run), but a level afriend
+# cannot set is not an effort control, so this stays `none`.
 effort_kind = "none"
+# Output schema: none. kimi 2.5.0 has no schema or structured-output option
+# (`kimi --help`; KIMI_MODEL_OUTPUT_FORMAT only chooses text vs stream-json),
+# so the schema reaches kimi only in its prompt -- recorded `prompt-only`.
 # Deliberately empty. kimi 2.5.0 has no model-listing command: `kimi
 # provider list` prints providers and counts, not aliases, and `kimi provider
 # list --json` -- the only form that names the aliases -- prints every
@@ -194,3 +205,25 @@ pass = [
   "KIMI_DISABLE_TELEMETRY",
   "KIMI_CODE_NO_AUTO_UPDATE",
 ]
+
+# Token usage: not on stdout -- a whole kimi 2.5.0 stream-json run prints
+# `system.version`, the assistant message and `session.resume_hint`, and no
+# count. kimi writes one `usage.record` event per model call to its SESSION
+# LOG instead, which the resume hint names; `source = "session-log"` has the
+# provider runtime collect those lines (see sessionusage.py) before a
+# confined friend's private home is removed. Measured 2026-12-19
+# (tests/fixtures/kimi_session_usage.jsonl):
+#   {"type":"usage.record",...,"usage":{"inputOther":40319,"output":40,
+#    "inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn"}
+# kimi's own `token_counting.turn_recorded` total for that turn is 40359 =
+# 40319 + 40, so `inputOther` is the uncached input, the two cache fields are
+# the rest of the input, and `output` includes thinking. Every usage.record
+# in 33 local sessions has usageScope "turn"; one per model call, summed.
+[usage]
+source = "session-log"
+match_field = "type"
+match = "usage.record"
+input = ["usage.inputOther", "usage.inputCacheRead", "usage.inputCacheCreation"]
+cache_read = ["usage.inputCacheRead"]
+output = ["usage.output"]
+count_turns = true
