@@ -35,6 +35,13 @@ def test_parse_location(raw, expected):
         "https://x/y.py:1",
         "a.py:0",
         "a.py:9-3",
+        "Section 3.2",
+        "Section 4",
+        "Line 34",
+        "N/A",
+        "lines 34-45 of src/a.py",
+        "**src/a.py**",
+        "Overall",
     ],
 )
 def test_rejects_unsafe_or_invalid(raw):
