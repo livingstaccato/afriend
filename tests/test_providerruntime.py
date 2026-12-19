@@ -326,7 +326,7 @@ def test_agy_confined_prepare_seed_and_cleanup(monkeypatch, tmp_path):
 
     runtime.seed_before_launch(setup, {"HOME": str(home)})
     seeded = setup.seeded_home / ".gemini"
-    files = sorted(str(p.relative_to(seeded)) for p in seeded.rglob("*") if p.is_file())
+    files = sorted(p.relative_to(seeded).as_posix() for p in seeded.rglob("*") if p.is_file())
     assert files == [
         "antigravity-cli/antigravity-oauth-token-unified",
         "antigravity-cli/settings.json",

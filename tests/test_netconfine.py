@@ -14,7 +14,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
@@ -488,7 +487,9 @@ def test_a_confined_friend_cannot_reach_host_abstract_sockets_or_loopback(tmp_pa
 def test_the_darwin_profile_blocks_unlisted_ports_and_localhost(tmp_path):
     if sys.platform != "darwin" or sandbox.detect() != sandbox.SANDBOX_EXEC:
         pytest.skip("sandbox-exec is macOS-only")
-    python = shutil.which("python3") or sys.executable
+    # The base interpreter, not the venv's: a venv python reads pyvenv.cfg
+    # from the checkout, which the profile rightly does not grant.
+    python = os.path.realpath(getattr(sys, "_base_executable", sys.executable))
     workdir = tmp_path / "iso"
     workdir.mkdir()
     listener = _listener(socket.AF_INET, ("127.0.0.1", 0))

@@ -6,6 +6,7 @@ was never touched although rounds.py promised `doctor --gc` would clean it.
 """
 
 import json
+import os
 import subprocess
 import sys
 
@@ -36,7 +37,13 @@ def _listed(repo):
         text=True,
         env=_env(),
     ).stdout
-    return [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("worktree ")][1:]
+    paths = [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("worktree ")]
+    # git prints forward slashes on Windows; compare real, case-normalised paths.
+    return [_norm(path) for path in paths[1:]]
+
+
+def _norm(path):
+    return os.path.normcase(os.path.realpath(path))
 
 
 def _run_dir(tmp_path):
@@ -66,7 +73,7 @@ def _run_with_worktree(tmp_path, repo, name, *, finished, outside=False):
 def test_gc_unregisters_worktrees_of_an_abandoned_run(tmp_path):
     repo = _repo(tmp_path)
     runs, run_dir, dest = _run_with_worktree(tmp_path, repo, "run-a", finished=False, outside=True)
-    assert str(dest) in _listed(repo)
+    assert _norm(dest) in _listed(repo)
 
     count, removed = doctor._gc(runs)
 
