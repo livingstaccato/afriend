@@ -196,6 +196,18 @@ an account-wide or individual spend limit: changing models is not evidence of a
 separate allowance for an account-level refusal. Do not repeatedly retry that
 refusal. Use the current model inventory before proposing a model-specific fix.
 
+If a failed friend's status (report.md or `afriend status`) says
+`network: a connection to port N was blocked by the egress policy`, its
+connection fell outside the port allowlist. Never add the port yourself and
+never retry with it unasked. Ask the user whether to allow port N for the
+named provider: for this run only (`--allow-port N`), or kept
+(`afriend providers set-ports <provider> ...`, which replaces that provider's
+list, so include the ports `afriend providers list` already shows). Say the
+port came from the friend's own error, which the artifact can steer; port 80
+re-admits cloud metadata (169.254.169.254). On a yes, start a **new run** with
+the same roster: a changed flag set is not a `--resume`. See
+[blocked ports](references/troubleshooting.md#a-friend-fails-because-a-port-was-blocked).
+
 Use an already authorized replacement; otherwise offer a named feasible worker,
 its lens and requested model, explain any provider/host-family correlation, and
 ask the user to choose. For example, a fresh Codex security worker uses

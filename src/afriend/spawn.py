@@ -195,6 +195,9 @@ class SpawnResult:
     network_egress: str | None = None
     allowed_ports: tuple[int, ...] = ()
     allowed_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Ports outside that set which a FAILED filtered friend's own error names
+    # as refused (egresshint). Advice for the report; it widens nothing.
+    blocked_ports: tuple[int, ...] = ()
 
 
 def _early_failure(

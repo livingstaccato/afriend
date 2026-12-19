@@ -16,6 +16,7 @@ import threading
 from . import (
     childenv,
     cli_homes as cli_homes,
+    egresshint,
     execresolve,
     http_transport,
     kimihome as kimihome,
@@ -617,4 +618,6 @@ def _dispatch(
             )
     outcome.os_confined = os_confined
     outcome.network_egress, outcome.allowed_ports, outcome.allowed_port_ranges = network
+    # Read back, never acted on: only the user can widen a later run's ports.
+    outcome.blocked_ports = egresshint.for_outcome(outcome)
     return spec, capability, outcome, provider_policy

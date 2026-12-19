@@ -9,6 +9,7 @@ import sys
 import time
 from typing import Any
 
+from .. import egresshint
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
@@ -417,6 +418,10 @@ def _metadata_rows(meta: dict[str, Any], rows: dict[str, dict[str, object]]) -> 
             "round": round_no,
             "status": status,
         }
+        # Validated digits only; a hand-edited value is dropped, not shown.
+        blocked = egresshint.recorded(entry)
+        if blocked:
+            rows[name]["blocked_ports"] = list(blocked)
 
 
 def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, object]:
@@ -446,6 +451,8 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
         )
         prior_round = row["round"]
         assert isinstance(prior_round, int)
+        if round_no > prior_round or event_status != "failed":
+            row.pop("blocked_ports", None)  # describes an earlier attempt
         row["round"] = max(prior_round, round_no)
         row["status"] = event_status
     ordered = [rows[name] for name in sorted(rows)]
@@ -704,6 +711,9 @@ def _render(summary: dict[str, object]) -> str:
                     f"friend: {row['name']} {row['status']} "
                     f"scope={row['scope']} round={row['round']}"
                 )
+                blocked = row.get("blocked_ports")
+                if isinstance(blocked, list) and blocked:
+                    lines.append(f"  {egresshint.hint(blocked, row.get('provider'))}")
         total = friends.get("total")
         finished = friends.get("finished")
         if isinstance(total, int) and isinstance(finished, int) and finished != total:
