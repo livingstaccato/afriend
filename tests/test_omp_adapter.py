@@ -405,3 +405,12 @@ def test_omp_runtime_cleanup_reports_oserror(monkeypatch, tmp_path):
     error = providerruntime.runtime_for("omp").cleanup_after_launch(setup)
     assert error is not None
     assert error.startswith(f"credential copy not removed: {private_root}: ")
+
+
+def test_detect_host_prefers_omp_over_compat_claudecode_but_keeps_claude_session():
+    assert readiness.detect_host({"CLAUDECODE": "1", "OMPCODE": "1"}) == "omp"
+    assert (
+        readiness.detect_host({"CLAUDECODE": "1", "OMPCODE": "1", "CLAUDE_CODE_SESSION": "abc"})
+        == "claude"
+    )
+    assert readiness.detect_host({"CLAUDECODE": "1"}) == "claude"

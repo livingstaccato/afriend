@@ -19,15 +19,19 @@ from .procio import _pump_output
 from .providerconfig import ProviderPolicy
 from .workspaceassets import validate_workspace_assets
 
+# Ordered by specificity: real Claude Code sets CLAUDE_CODE_SESSION; oh-my-pi
+# sets OMPCODE alongside the compatibility CLAUDECODE=1 marker, so OMPCODE must
+# win over bare CLAUDECODE while CLAUDE_CODE_SESSION still identifies Claude
+# Code launched inside an omp shell.
 HOST_ENV_MARKERS: dict[str, str] = {
-    "CLAUDECODE": "claude",
     "CLAUDE_CODE_SESSION": "claude",
+    "OMPCODE": "omp",
+    "CLAUDECODE": "claude",
     "CODEX_SESSION_ID": "codex",
     "CODEX_THREAD_ID": "codex",
     "CODEX_SANDBOX": "codex",
     "CODEX_COMPANION_SESSION_ID": "codex",
     "OPENCODE_SERVER_PASSWORD": "opencode",
-    "OMPCODE": "omp",
 }
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
 DENY_PROBE_TIMEOUT_S = 2.0
