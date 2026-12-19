@@ -68,18 +68,21 @@ def halted_run(tmp_path):
     )
 
 
+def _forbid_new_snapshot(monkeypatch):
+    # SnapshotIdentity.create calls snapshot_commit_with_base; snapshot_commit
+    # wraps it. Patch both so a snapshot created by either route fails the test.
+    for name in ("snapshot_commit", "snapshot_commit_with_base"):
+        monkeypatch.setattr(isolation, name, Mock(side_effect=AssertionError("new snapshot")))
+
+
 def test_resume_uses_recorded_snapshot_without_creating_another(monkeypatch, halted_run):
-    monkeypatch.setattr(
-        isolation, "snapshot_commit", Mock(side_effect=AssertionError("new snapshot"))
-    )
+    _forbid_new_snapshot(monkeypatch)
     identity = SnapshotIdentity.from_meta(halted_run.meta)
     assert identity.verify(halted_run.frozen).commit == halted_run.commit
 
 
 def test_resume_selection_never_creates_a_replacement_snapshot(monkeypatch, halted_run):
-    monkeypatch.setattr(
-        isolation, "snapshot_commit", Mock(side_effect=AssertionError("new snapshot"))
-    )
+    _forbid_new_snapshot(monkeypatch)
     selected = select_snapshot(
         halted_run.repo,
         halted_run.frozen,
