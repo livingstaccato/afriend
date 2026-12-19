@@ -17,6 +17,7 @@ from e2e_helpers import AF, _env, _git_commit, _git_repo, run_af
 import pytest
 
 from afriend.reviewexport import SCHEMA, ExportUnavailable, build_export
+from afriend.reviewrender import render_export
 
 pytestmark = [pytest.mark.e2e, pytest.mark.git]
 
@@ -500,7 +501,7 @@ def test_old_run_exports_with_nulls(gate_run, tmp_path):
     assert export["snapshot"]["commit"] == meta["snapshot"]["commit"]
     assert [s["first_round"] for s in export["snapshots"]] == [None]
     assert export["findings"]
-    assert {f["snapshot_index"] for f in export["findings"]} == {None}
+    assert {f["snapshot_index"] for f in export["findings"]} == {0}  # one snapshot covers all
     assert {f["state"] for f in export["findings"]} == {"unassessed"}
     assert {f["placement"] for f in export["findings"]} == {"summary"}
     assert all(friend["host_family"] is False for friend in export["friends"])
@@ -517,12 +518,52 @@ def test_orchestrator_origin_labelled(report_run, tmp_path):
     assert _by_id(_export(copied))[first["id"]]["friends"] == ["afriend merge"]
 
 
-@pytest.mark.parametrize("missing", ["run.json", "claims.jsonl"])
-def test_missing_run_files_are_named(report_run, tmp_path, missing):
+def test_missing_run_json_is_named(report_run, tmp_path):
     copied = _copy(report_run, tmp_path)
-    (copied / missing).unlink()
-    with pytest.raises(ExportUnavailable, match=missing.replace(".", r"\.")):
+    (copied / "run.json").unlink()
+    with pytest.raises(ExportUnavailable, match=r"run\.json"):
         _export(copied)
+
+
+def test_missing_ledger_is_an_empty_ledger(report_run, tmp_path):
+    """claims.jsonl exists only once a claim is written."""
+    copied = _copy(report_run, tmp_path)
+    (copied / "claims.jsonl").unlink()
+    export = _export(copied)
+    assert export["findings"] == []
+    assert export["counts"]["total"] == 0
+
+
+@pytest.fixture(scope="module")
+def clean_run(tmp_path_factory) -> Path:
+    """Every friend found nothing, so no claims.jsonl was ever written."""
+    base = tmp_path_factory.mktemp("clean")
+    result = run_af(base, _artifact(base), *_friends("no_findings", "no_findings"))
+    assert result.returncode == 0, result.stderr
+    return _only_run(base)
+
+
+def test_a_finished_run_with_no_findings_exports(clean_run):
+    assert not (clean_run / "claims.jsonl").exists()
+    export = _export(clean_run)
+    assert export["findings"] == []
+    assert export["counts"]["total"] == 0
+    assert len(export["friends"]) == 2
+    rendered = render_export(clean_run, root=clean_run.parent)
+    assert "No findings from 2 friends." in rendered["summary_markdown"]
+    assert "not a clean review" not in rendered["summary_markdown"]
+
+
+def test_a_run_with_failed_friends_and_no_findings_exports(tmp_path):
+    result = run_af(tmp_path, _artifact(tmp_path), *_friends("no_findings", "crash"))
+    run_dir = _only_run(tmp_path)
+    assert result.returncode in (0, 1, 11), result.stderr
+    export = _export(run_dir)
+    assert export["findings"] == []
+    assert {friend["status"] for friend in export["friends"]} >= {"failed"}
+    summary = render_export(run_dir, root=run_dir.parent)["summary_markdown"]
+    assert "No findings from 2 friends." in summary
+    assert "not a clean review" in summary
 
 
 def test_a_run_that_has_not_finished_is_refused(report_run, tmp_path):
@@ -532,3 +573,32 @@ def test_a_run_that_has_not_finished_is_refused(report_run, tmp_path):
     _write_meta(copied, meta)
     with pytest.raises(ExportUnavailable, match="not finished"):
         _export(copied)
+
+
+def test_single_snapshot_index_is_zero_without_recorded_rounds(gate_run, tmp_path):
+    """A non-loop run has exactly one snapshot; every finding was reviewed by it."""
+    run_dir, _repo_dir, _claim_id = gate_run
+    copied = _copy(run_dir, tmp_path)
+    meta = _meta(copied)
+    for entry in [meta["snapshot"], *meta["snapshot_history"]]:
+        entry.pop("first_round", None)
+    _write_meta(copied, meta)
+    export = _export(copied)
+    assert len(export["snapshots"]) == 1
+    assert export["findings"]
+    assert {f["snapshot_index"] for f in export["findings"]} == {0}
+
+
+def test_snapshot_index_stays_null_when_several_snapshots_lack_rounds(gate_run, tmp_path):
+    run_dir, _repo_dir, _claim_id = gate_run
+    copied = _copy(run_dir, tmp_path)
+    meta = _meta(copied)
+    extra = dict(meta["snapshot_history"][0])
+    meta["snapshot_history"] = [
+        {k: v for k, v in entry.items() if k != "first_round"}
+        for entry in (meta["snapshot_history"][0], extra)
+    ]
+    _write_meta(copied, meta)
+    export = _export(copied)
+    assert len(export["snapshots"]) == 2
+    assert {f["snapshot_index"] for f in export["findings"]} == {None}

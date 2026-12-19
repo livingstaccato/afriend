@@ -109,13 +109,32 @@ def test_export_never_writes_into_run_dir(run_dir: Path, tmp_path: Path) -> None
     assert _snapshot(run_dir) == before
 
 
-def test_export_refuses_incomplete_run(run_dir: Path, tmp_path: Path) -> None:
+def test_export_refuses_a_run_without_run_json(run_dir: Path, tmp_path: Path) -> None:
     broken = _copy(run_dir, tmp_path)
-    (broken / "claims.jsonl").unlink()
+    (broken / "run.json").unlink()
     result = _export(broken)
     assert result.returncode == 2
-    assert "claims.jsonl" in result.stderr
+    assert "run.json" in result.stderr
     assert result.stdout == ""
+
+
+def test_export_of_a_finished_run_without_a_ledger(run_dir: Path, tmp_path: Path) -> None:
+    clean = _copy(run_dir, tmp_path)
+    (clean / "claims.jsonl").unlink()
+    result = _export(clean)
+    assert result.returncode == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert document["findings"] == []
+    assert "No findings from" in document["summary_markdown"]
+
+
+def test_export_refuses_an_empty_output(run_dir: Path) -> None:
+    before = _snapshot(run_dir)
+    result = _export(run_dir, "--output", "")
+    assert result.returncode == 2
+    assert "--output" in result.stderr
+    assert result.stdout == ""
+    assert _snapshot(run_dir) == before
 
 
 @pytest.mark.posix_only(reason="holds a flock on the run lock")

@@ -562,7 +562,9 @@ starts from the same rule: nothing is posted until the user says so.
 **How.** Post the export's `summary_markdown` first, then each `inline` finding
 on its line, and check the base commit first: line numbers refer to the reviewed
 snapshot, so compare `snapshot.base_commit` and `base_dirty` with the PR/MR
-head before placing a line comment. Never edit the comment bodies. The schema,
+head before placing a line comment. An `inline` finding you cannot place has only
+a table row in the summary: post its `body_markdown` as a general comment. Never
+edit the comment bodies. The schema,
 the placement rules and the base-commit check are in
 `references/code-review-export.md`.
 

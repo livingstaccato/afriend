@@ -20,10 +20,22 @@ NONE = Location(None, None, None)
         ("src/Makefile:3", ("src/Makefile", 3, None)),
         (".gitignore", (".gitignore", None, None)),
         (".github/workflows/ci.yml:7", (".github/workflows/ci.yml", 7, None)),
+        ("src/a.py:34; src/b.py:2", ("src/a.py", 34, None)),
+        ("src/a.py:34;src/b.py:2", ("src/a.py", 34, None)),
+        ("`src/a.py:34`", ("src/a.py", 34, None)),
+        ("`src/a.py`:34", None),
+        ("src/a.py:34:", ("src/a.py", 34, None)),
+        ("src/a.py:34.", ("src/a.py", 34, None)),
+        ("src/a.py:34)", ("src/a.py", 34, None)),
+        ("`src/a.py:34`.", ("src/a.py", 34, None)),
+        ("`src/a.py:34-45`,", ("src/a.py", 34, 45)),
+        ("src/a.py.", ("src/a.py", None, None)),
+        ("src/a.py:34-45).", ("src/a.py", 34, 45)),
+        ("src/a.py:", ("src/a.py", None, None)),
     ],
 )
 def test_parse_location(raw, expected):
-    assert parse_location(raw) == Location(*expected)
+    assert parse_location(raw) == (NONE if expected is None else Location(*expected))
 
 
 @pytest.mark.parametrize(
@@ -48,9 +60,27 @@ def test_parse_location(raw, expected):
         "and/or",
         "yes/no",
         "e.g.",
+        "e.g.)",
+        "i.e.,",
+        "a.py.",
         "3.2",
         "Makefile",
         "src/Makefile",
+        "`/etc/passwd`:1",
+        "`/etc/passwd:1`",
+        "(../x.py:1)",
+        "`../x.py:1`.",
+        "`src\\a.py:1`",
+        "`https://x/y.py:1`",
+        "https://x/y.py:1).",
+        "`**src/a.py**`",
+        "`Section 4`",
+        "`Overall`.",
+        "`a.py:0`",
+        "``",
+        "`",
+        ";",
+        "  ;  src/a.py:3",
     ],
 )
 def test_rejects_unsafe_or_invalid(raw):

@@ -1,16 +1,19 @@
 """Turn a claim's free-text `location` into a repository path and line.
 
 Claim locations are model-written prose such as `src/a.py:34-45,178` or
-`src/a.py:34 (in foo())`. Only the first comma/whitespace-delimited token is
-read. A location that is absolute, climbs out with `..`, uses backslashes or
-looks like a URL is rejected whole: the result is `Location(None, None, None)`
-so the path is never trusted for placing a comment on a diff line.
+`src/a.py:34 (in foo())`. Only the first token, delimited by commas, semicolons
+or whitespace, is read; surrounding backticks and trailing `:`, `.` or `)` are
+trimmed from it first. A location that is absolute, climbs out with `..`, uses
+backslashes or looks like a URL is rejected whole: the result is
+`Location(None, None, None)` so the path is never trusted for placing a comment
+on a diff line.
 """
 
 from dataclasses import dataclass
 import re
 
-_TOKEN_SPLIT_RE = re.compile(r"[\s,]+")
+_TOKEN_SPLIT_RE = re.compile(r"[\s,;]+")
+_TRAILING_PUNCTUATION = ":.)"
 # A path token uses only path characters. It must also look like a file (see
 # `_file_shaped`), which keeps prose such as `Section 4`, `Overall`, `and/or`
 # or `**src/a.py**` from being read as a path.
@@ -49,11 +52,24 @@ def _safe_path(path: str) -> str | None:
     return "/".join(parts)
 
 
+def _trim(token: str) -> tuple[str, bool]:
+    """Drop wrapping backticks and trailing `:`/`.`/`)`; say if a `.` went."""
+    dot_dropped = False
+    while True:
+        if token and token[-1] in _TRAILING_PUNCTUATION:
+            dot_dropped = dot_dropped or token[-1] == "."
+            token = token[:-1]
+        elif len(token) > 1 and token[0] == token[-1] == "`":
+            token = token[1:-1]
+        else:
+            return token, dot_dropped
+
+
 def parse_location(raw: str | None) -> Location:
     if raw is None:
         return _NONE
-    tokens = _TOKEN_SPLIT_RE.split(raw.strip(), maxsplit=1)
-    match = _LOCATION_RE.fullmatch(tokens[0])
+    token, dot_dropped = _trim(_TOKEN_SPLIT_RE.split(raw.strip(), maxsplit=1)[0])
+    match = _LOCATION_RE.fullmatch(token)
     if match is None:
         return _NONE
     path = _safe_path(match.group("path"))
@@ -61,6 +77,10 @@ def parse_location(raw: str | None) -> Location:
         return _NONE
     start = int(match.group("start")) if match.group("start") else None
     if not _file_shaped(path, start is not None):
+        return _NONE
+    # A bare `e.g.` or `a.py.` is a sentence ending, not a place: a dropped
+    # full stop is only trusted when a directory or a line number backs it up.
+    if dot_dropped and start is None and "/" not in path:
         return _NONE
     end = int(match.group("end")) if match.group("end") else None
     if start == 0 or (start is not None and end is not None and end < start):

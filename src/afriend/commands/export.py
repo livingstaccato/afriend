@@ -37,7 +37,9 @@ def _output_target(output: str, run_dir: Path) -> Path:
 def cmd_export(args: argparse.Namespace) -> int:
     """Print the export JSON, or create ``--output`` once with it."""
     run_dir, root = status.find_run(args.run_id, getattr(args, "out", None))
-    target = _output_target(args.output, run_dir) if args.output else None
+    if args.output == "":
+        raise UsageError("--output needs a file name; omit it to print to stdout")
+    target = _output_target(args.output, run_dir) if args.output is not None else None
     export = render_export(run_dir, root=root)
     payload = (json.dumps(export, indent=2) + "\n").encode("utf-8")
     if target is None:

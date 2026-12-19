@@ -690,6 +690,15 @@ def test_review_skill_offers_posting_only_in_pr_context():
     ):
         assert field in reference, field
 
+    # The summary carries a body only for `placement: summary` findings, so the
+    # reference must tell a host what to post for an inline one it cannot place.
+    flat = " ".join(reference.split())
+    assert "only a table row" in flat
+    assert "post its `body_markdown`" in flat.lower()
+    assert "raw friend text" in flat or "raw model or user text" in flat
+    assert "Git LFS" in reference
+    assert "document-scope" in reference
+
     # The status skill carries the same offer, with the same gate.
     assert "afriend export" in status
     assert "only on an explicit yes" in status

@@ -1,7 +1,7 @@
 """Build the data a code-review host needs to post a finished run's findings.
 
-`build_export` reads a terminal run's ``run.json`` and ``claims.jsonl`` and
-returns the ``afriend.review-export/1`` document: one entry per final claim,
+`build_export` reads a terminal run's ``run.json`` and ``claims.jsonl`` (absent
+when no friend wrote a claim, which reads as an empty ledger) and returns the ``afriend.review-export/1`` document: one entry per final claim,
 ordered for a reader, with the friends who raised it, its recorded state and
 where on the diff it could go. It reads only those two files: it runs no git
 or subprocess and writes nothing, inside the run directory or anywhere else.
@@ -57,7 +57,6 @@ _STATE_RANK = {
 _UNRANKED_STATE = 3
 _SEVERITY_RANK = {severity: rank for rank, severity in enumerate(SEVERITIES)}
 _INLINE_STATES = frozenset({SETTLED_UPHELD, REPORTED, UNPROVEN, DEADLOCKED})
-_REQUIRED_FILES = ("run.json", "claims.jsonl")
 
 
 class ExportUnavailable(UsageError):
@@ -65,16 +64,16 @@ class ExportUnavailable(UsageError):
 
 
 def _terminal_meta(run_dir: Path, *, root: Path) -> dict[str, Any]:
-    for name in _REQUIRED_FILES:
-        try:
-            present = secure_regular_exists(run_dir / name, root=root)
-        except OSError as exc:
-            raise ExportUnavailable(f"cannot export {run_dir.name}: {name}: {exc}") from exc
-        if not present:
-            raise ExportUnavailable(
-                f"cannot export {run_dir.name}: no {name} (a run is exportable once it has "
-                "finished)"
-            )
+    # claims.jsonl is created by the first claim written, so a finished run in
+    # which every friend found nothing has none: it is read as an empty ledger.
+    try:
+        present = secure_regular_exists(run_dir / "run.json", root=root)
+    except OSError as exc:
+        raise ExportUnavailable(f"cannot export {run_dir.name}: run.json: {exc}") from exc
+    if not present:
+        raise ExportUnavailable(
+            f"cannot export {run_dir.name}: no run.json (a run is exportable once it has finished)"
+        )
     meta = status._read_json(run_dir / "run.json", root=root, label="saved run metadata")
     lifecycle = meta.get("lifecycle_state")
     if lifecycle != "terminal":
@@ -119,11 +118,28 @@ def _snapshot_entry(raw: object) -> dict[str, object] | None:
     }
 
 
+def _history_entry(raw: object) -> dict[str, object] | None:
+    """A history entry: a repository snapshot, or a null-commit document one.
+
+    A loop whose reviewed file moves out of the repository records an entry
+    with no commit. It stays in the timeline so its rounds do not fall back to
+    an earlier repository snapshot.
+    """
+    entry = _snapshot_entry(raw)
+    if entry is not None:
+        return entry
+    if isinstance(raw, dict) and raw.get("commit") is None:
+        return {"commit": None, "base_commit": None, "base_dirty": None}
+    return None
+
+
 def _snapshots(meta: dict[str, Any]) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
     """The current snapshot, and each distinct revision reviewed, in order.
 
     A history entry carries `first_round`, the first global round that
-    reviewed it, when the run recorded one; older runs did not.
+    reviewed it, when the run recorded one; older runs did not. An entry whose
+    `commit` is null is a document-scope iteration; a history with no
+    repository snapshot at all is a document-scope run and lists none.
     """
     snapshot = _snapshot_entry(meta.get("snapshot"))
     history = meta.get("snapshot_history")
@@ -131,17 +147,24 @@ def _snapshots(meta: dict[str, Any]) -> tuple[dict[str, object] | None, list[dic
         return snapshot, [{**snapshot, FIRST_ROUND: None}] if snapshot is not None else []
     snapshots: list[dict[str, object]] = []
     for raw in history:
-        entry = _snapshot_entry(raw)
+        entry = _history_entry(raw)
         if entry is not None:
             first_round = raw.get(FIRST_ROUND)
             valid = type(first_round) is int and first_round >= 1
             snapshots.append({**entry, FIRST_ROUND: first_round if valid else None})
+    if all(entry["commit"] is None for entry in snapshots):
+        return snapshot, []
     return snapshot, snapshots
 
 
 def _snapshot_index(round_no: int, snapshots: list[dict[str, object]]) -> int | None:
     """The revision a round reviewed: the latest one first reviewed by then."""
     first_rounds = [entry[FIRST_ROUND] for entry in snapshots]
+    if len(first_rounds) == 1 and round_no >= 1:
+        # One revision was reviewed, so it covers every round; an older run
+        # that did not record its `first_round` still says so.
+        first = first_rounds[0]
+        return 0 if first is None or (type(first) is int and first <= round_no) else None
     if not first_rounds or not all(type(first) is int for first in first_rounds):
         return None
     reviewed = [
@@ -150,6 +173,17 @@ def _snapshot_index(round_no: int, snapshots: list[dict[str, object]]) -> int | 
         if isinstance(first, int) and first <= round_no
     ]
     return reviewed[-1] if reviewed else None
+
+
+def _repository_round(index: int | None, snapshots: list[dict[str, object]]) -> bool:
+    """False when the round may have reviewed a document, not a repository.
+
+    Without a document-scope entry in the timeline every round is a repository
+    round. With one, only a round known to map to a commit is.
+    """
+    if all(entry["commit"] is not None for entry in snapshots):
+        return True
+    return index is not None and snapshots[index]["commit"] is not None
 
 
 def _friend_rows(meta: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -289,13 +323,18 @@ def _finding(
 ) -> dict[str, object]:
     friends, amended_by = _authors(claim, state, labels)
     location = parse_location(claim.location)
-    placed = location.path is not None and location.line is not None
+    index = _snapshot_index(claim.round, snapshots)
+    placed = (
+        location.path is not None
+        and location.line is not None
+        and _repository_round(index, snapshots)
+    )
     return {
         "id": claim.id,
         "friends": friends,
         "amended_by": amended_by,
         "round": claim.round,
-        "snapshot_index": _snapshot_index(claim.round, snapshots),
+        "snapshot_index": index,
         "lens": claim.lens,
         "severity": claim.severity,
         "state": claim_state,
