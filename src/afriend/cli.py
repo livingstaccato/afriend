@@ -24,6 +24,7 @@ from .commands.doctor import cmd_doctor
 # split for the line cap; re-exported from its original name because
 # tests and external callers reach into cli.py's namespace directly.
 from .commands.environment import _resolve_repo_root
+from .commands.export import cmd_export
 from .commands.init import cmd_init
 from .commands.plan import cmd_plan
 from .commands.profiles import cmd_profiles
@@ -61,6 +62,7 @@ __all__ = [
     "build_parser",
     "cmd_context",
     "cmd_doctor",
+    "cmd_export",
     "cmd_init",
     "cmd_plan",
     "cmd_profiles",
@@ -89,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_status(args)
         if args.command == "plan":
             return cmd_plan(args)
+        if args.command == "export":
+            return cmd_export(args)
         if args.command == "runs":
             return cmd_runs(args)
         if args.command == "providers":

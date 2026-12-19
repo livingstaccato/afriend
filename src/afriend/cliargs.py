@@ -490,6 +490,18 @@ def _configure_plan_parser(plan_p: argparse.ArgumentParser) -> None:
     plan_p.add_argument("--out", default=None, help="run root, if not the default")
 
 
+def _configure_export_parser(export_p: argparse.ArgumentParser) -> None:
+    export_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
+    export_p.add_argument("--out", default=None, help="run root, if not the default")
+    export_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="write the JSON to a new FILE instead of stdout; refuses an existing file "
+        "or a path inside the run directory",
+    )
+
+
 def _configure_runs_parser(runs_p: argparse.ArgumentParser) -> None:
     runs_sub = runs_p.add_subparsers(dest="runs_command", required=True)
     runs_list_p = runs_sub.add_parser("list")
@@ -600,6 +612,7 @@ def build_parser() -> argparse.ArgumentParser:
     _configure_doctor_parser(sub.add_parser("doctor"))
     _configure_status_parser(sub.add_parser("status"))
     _configure_plan_parser(sub.add_parser("plan"))
+    _configure_export_parser(sub.add_parser("export"))
     _configure_runs_parser(sub.add_parser("runs"))
     _configure_providers_parser(sub.add_parser("providers"))
     _configure_profiles_parser(sub.add_parser("profiles"))
