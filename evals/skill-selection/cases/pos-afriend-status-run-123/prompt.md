@@ -4,4 +4,4 @@ allowed_tools: [Read, Glob, Grep, Skill]
 tags: [selector]
 ---
 
-$afriend:status run-123
+/afriend:status run-123

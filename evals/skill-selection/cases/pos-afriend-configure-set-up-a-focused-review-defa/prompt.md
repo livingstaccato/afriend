@@ -4,4 +4,4 @@ allowed_tools: [Read, Glob, Grep, Skill]
 tags: [selector]
 ---
 
-$afriend:configure set up a focused review default
+/afriend:configure set up a focused review default

@@ -6,7 +6,7 @@ Code and in Codex.
 
 | path | what it is |
 | --- | --- |
-| `cases/<case>/prompt.md`, `cases/<case>/graders/` | the 18 cases, in `claude plugin eval`'s format; the Codex runner reads the same `prompt.md` files |
+| `cases/<case>/prompt.md`, `cases/<case>/graders/` | the 18 cases, in `claude plugin eval`'s format; the Codex runner reads the same `prompt.md` files and rewrites the selector form (below) |
 | `expectations.json` | the skill each positive case must select, read by both checkers |
 | `codex/Dockerfile` | the image the Codex eval runs in |
 | `evals.json` | the activation-boundary catalogue the cases were derived from; a pytest fixture, never run against a model |
@@ -36,7 +36,8 @@ uses `EVAL_RUNS`, default 2). Use `--runs 1` while iterating.
   invokes **no** skill. Run these under the default ablation: the `with` and
   `without` arms should both score 1.00 with Δ 0.00, which is what shows the
   plugin did not widen activation.
-- `selector` — the four direct selectors, `$afriend:review|status|configure|resolve`.
+- `selector` — the four direct selectors, `/afriend:review|status|configure|resolve`
+  (Claude Code's form; the Codex runner sends `$afriend:...`, see below).
 - `narrow` — command-like forms: `afriend README.md`, `afriend to <path> with
   crossexam`, `Use afriend on ...`, `Ask a friend to review ...`, and
   `afriend resume <run-id>`.

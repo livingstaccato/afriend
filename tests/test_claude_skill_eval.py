@@ -36,7 +36,7 @@ def test_nothing_eval_related_ships_in_the_plugin():
 def test_the_stage_is_the_plugin_with_the_cases_as_its_evals(tmp_path):
     cases = tmp_path / "cases"
     (cases / "pos-a").mkdir(parents=True)
-    (cases / "pos-a" / "prompt.md").write_text("$afriend:review\n")
+    (cases / "pos-a" / "prompt.md").write_text("/afriend:review\n")
     (cases / "results" / "old").mkdir(parents=True)
     target = tmp_path / "stage" / "afriend"
     target.mkdir(parents=True)
@@ -110,3 +110,11 @@ def test_the_script_owns_the_eval_and_output_directories(capsys):
         else:
             raise AssertionError(f"{word} was accepted")
     assert "set by this script" in capsys.readouterr().err
+
+
+def test_the_cases_select_a_skill_the_way_claude_code_does():
+    prompts = {path.parent.name: path.read_text() for path in M.CASES.glob("*/prompt.md")}
+    selectors = [text for text in prompts.values() if "afriend:" in text]
+
+    assert selectors
+    assert all("/afriend:" in text and "$afriend:" not in text for text in selectors)

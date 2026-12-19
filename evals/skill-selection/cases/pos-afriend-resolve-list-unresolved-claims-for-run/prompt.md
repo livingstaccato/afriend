@@ -4,4 +4,4 @@ allowed_tools: [Read, Glob, Grep, Skill]
 tags: [selector]
 ---
 
-$afriend:resolve list unresolved claims for run-123
+/afriend:resolve list unresolved claims for run-123
