@@ -1,0 +1,299 @@
+"""Per-CLI runtime hooks for environment preparation, confinement, and private homes.
+
+Split out of dispatch.py so provider-specific quirks (private credential
+seeding/cleanup, redirected state directories, managed Node discovery, and
+config-dir preservation across XDG redirection) live in isolated runtime
+implementations keyed by CLI name rather than inline branches in `_dispatch`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+import os
+from pathlib import Path
+from types import MappingProxyType
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+from . import cli_homes, kimihome, managedruntime
+from .adapters import Adapter
+
+_PI_DEFAULT_CREDENTIAL_READS = frozenset({"~/.pi/agent/auth.json", "~/.pi/agent/models.json"})
+_PI_CREDENTIAL_FILES = ("auth.json", "models.json")
+
+
+def _as_environ(host_env: Mapping[str, str]) -> dict[str, str] | os._Environ[str]:
+    """Pass `os.environ` or `dict` straight through; copy other mappings once."""
+    if isinstance(host_env, (dict, os._Environ)):
+        return host_env
+    return dict(host_env)
+
+
+@dataclass(frozen=True)
+class ConfinedSetup:
+    """Sandbox read adjustments, env overrides, and seeded home for one confined run."""
+
+    adapter_reads: tuple[str, ...]
+    extra_reads: tuple[str, ...] = ()
+    env_overrides: Mapping[str, str] = field(default_factory=dict)
+    seeded_home: Path | None = None
+
+
+class ProviderRuntime:
+    """Lifecycle hooks for per-CLI environment, confinement, and private-home quirks.
+
+    The base implementation is a no-op used for CLIs without special runtime
+    requirements.
+    """
+
+    def prepare_unconfined_env(
+        self,
+        child_env: dict[str, str],
+        host_env: Mapping[str, str],
+    ) -> None:
+        """Adjust a child environment before any OS confinement is applied."""
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        """Compute sandbox read grants, env overrides, and private-home paths."""
+        del child_env, cwd, executable, private_root
+        return ConfinedSetup(adapter_reads=adapter.sandbox_read)
+
+    def seed_before_launch(
+        self,
+        setup: ConfinedSetup,
+        host_env: Mapping[str, str],
+    ) -> None:
+        """Seed any ephemeral private home inside the dispatch cleanup scope."""
+
+    def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
+        """Remove any ephemeral private home, returning an error summary on failure."""
+        del setup
+        return None
+
+
+class KimiRuntime(ProviderRuntime):
+    """Runtime quirks for `kimi`: anchored/seeded KIMI_CODE_HOME and Node reads."""
+
+    def prepare_unconfined_env(
+        self,
+        child_env: dict[str, str],
+        host_env: Mapping[str, str],
+    ) -> None:
+        if "KIMI_CODE_HOME" in host_env:
+            # Unconfined, the friend reads the operator's chosen home, anchored;
+            # confinement below replaces it with a seeded private copy.
+            child_env["KIMI_CODE_HOME"] = str(kimihome.source_home(_as_environ(host_env)))
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        # kimi's npm script runs `env node`; keep that interpreter visible when
+        # Node lives outside the system allowlist.
+        extra_reads = managedruntime.pi_node_reads(child_env, cwd, executable)
+        # Only the path here; the copy is made inside the cleanup scope below,
+        # so no setup failure can strand the keys.
+        kimi_home = private_root / "kimi-code"
+        return ConfinedSetup(
+            adapter_reads=adapter.sandbox_read,
+            extra_reads=extra_reads,
+            env_overrides={"KIMI_CODE_HOME": str(kimi_home)},
+            seeded_home=kimi_home,
+        )
+
+    def seed_before_launch(
+        self,
+        setup: ConfinedSetup,
+        host_env: Mapping[str, str],
+    ) -> None:
+        if setup.seeded_home is not None:
+            kimihome.private_home(
+                setup.seeded_home.parent,
+                kimihome.source_home(_as_environ(host_env)),
+            )
+
+    def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
+        if setup.seeded_home is None:
+            return None
+        try:
+            kimihome.remove(setup.seeded_home.parent)
+        except OSError as exc:
+            return f"credential copy not removed: {setup.seeded_home.parent}: {exc}"
+        return None
+
+
+class CodexRuntime(ProviderRuntime):
+    """Runtime quirks for `codex`: anchored/seeded ephemeral CODEX_HOME."""
+
+    def prepare_unconfined_env(
+        self,
+        child_env: dict[str, str],
+        host_env: Mapping[str, str],
+    ) -> None:
+        if "CODEX_HOME" in host_env:
+            # Unconfined, the friend reads the operator's chosen home, anchored;
+            # confinement below replaces it with a seeded private copy.
+            child_env["CODEX_HOME"] = str(cli_homes.codex_source_home(host_env))
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        del child_env, cwd, executable
+        # Same per-run isolation for Codex: avoid mounting ~/.codex read-write
+        # into the sandbox.
+        codex_home = private_root / "codex"
+        return ConfinedSetup(
+            adapter_reads=adapter.sandbox_read,
+            env_overrides={"CODEX_HOME": str(codex_home)},
+            seeded_home=codex_home,
+        )
+
+    def seed_before_launch(
+        self,
+        setup: ConfinedSetup,
+        host_env: Mapping[str, str],
+    ) -> None:
+        if setup.seeded_home is not None:
+            cli_homes.seed_codex_home(
+                setup.seeded_home.parent,
+                cli_homes.codex_source_home(host_env),
+            )
+
+    def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
+        if setup.seeded_home is None:
+            return None
+        try:
+            cli_homes.remove(setup.seeded_home.parent)
+        except OSError as exc:
+            return f"credential copy not removed: {setup.seeded_home.parent}: {exc}"
+        return None
+
+
+class PiRuntime(ProviderRuntime):
+    """Runtime quirks for `pi`: anchored PI_CODING_AGENT_DIR and managed Node reads."""
+
+    def prepare_unconfined_env(
+        self,
+        child_env: dict[str, str],
+        host_env: Mapping[str, str],
+    ) -> None:
+        del host_env
+        raw_pi_dir = child_env.get("PI_CODING_AGENT_DIR")
+        if (
+            raw_pi_dir
+            and raw_pi_dir != "~"
+            and not raw_pi_dir.startswith("~/")
+            and not raw_pi_dir.startswith("file://")
+            and not Path(raw_pi_dir).is_absolute()
+        ):
+            # Anchor relative PI_CODING_AGENT_DIR to the operator's launch
+            # directory, never the untrusted repository cwd.
+            child_env["PI_CODING_AGENT_DIR"] = str((Path.cwd() / raw_pi_dir).resolve())
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        del private_root
+        node_reads = managedruntime.pi_node_reads(child_env, cwd, executable)
+        # Pi's state redirect changes its credential paths, not just its
+        # environment. Keep the grants to two files, replacing default
+        # credentials rather than exposing both profiles. Pi expands ~/ and
+        # file URLs, but not $VARS.
+        state_dir = child_env.get("PI_CODING_AGENT_DIR") or "~/.pi/agent"
+        if state_dir == "~":
+            state_dir = str(Path.home())
+        elif state_dir.startswith("~/"):
+            state_dir = str(Path.home() / state_dir[2:].lstrip("/"))
+        elif state_dir.startswith("file://"):
+            state_dir = url2pathname(urlsplit(state_dir).path)
+        state_path = Path(state_dir)
+        env_overrides: dict[str, str] = {}
+        if not state_path.is_absolute():
+            state_path = (Path.cwd() / state_path).resolve()
+            env_overrides["PI_CODING_AGENT_DIR"] = str(state_path)
+        # Runtime grants preserve literal $ signs. A malformed directory
+        # endpoint must never become a subtree grant.
+        credential_reads = tuple(
+            str(state_path / name)
+            for name in _PI_CREDENTIAL_FILES
+            if not (state_path / name).is_dir()
+        )
+        adapter_reads = tuple(
+            p for p in adapter.sandbox_read if p not in _PI_DEFAULT_CREDENTIAL_READS
+        )
+        return ConfinedSetup(
+            adapter_reads=adapter_reads,
+            extra_reads=node_reads + credential_reads,
+            env_overrides=env_overrides,
+        )
+
+
+class OpenCodeRuntime(ProviderRuntime):
+    """Runtime quirks for `opencode`: preserve config dir across XDG redirection."""
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        del cwd, executable, private_root
+        # opencode v2.1.4 resolves its config from $XDG_CONFIG_HOME/opencode/,
+        # which private_env redirects to an empty scratch dir -- hiding the
+        # provider block and credentials the operator configured. Setting
+        # OPENCODE_CONFIG_DIR to the real path (already mounted read-only via
+        # sandbox_read) makes opencode find its config regardless of the XDG
+        # redirect. Only set when the operator has not already supplied one: an
+        # explicit OPENCODE_CONFIG_DIR is preserved by childenv.build and must
+        # not be overwritten.
+        env_overrides: dict[str, str] = {}
+        if "OPENCODE_CONFIG_DIR" not in child_env:
+            for read_path in adapter.sandbox_read:
+                if read_path.endswith(".config/opencode"):
+                    env_overrides["OPENCODE_CONFIG_DIR"] = str(Path(read_path).expanduser())
+                    break
+        return ConfinedSetup(
+            adapter_reads=adapter.sandbox_read,
+            env_overrides=env_overrides,
+        )
+
+
+_DEFAULT_RUNTIME = ProviderRuntime()
+
+PROVIDER_RUNTIMES: Mapping[str, ProviderRuntime] = MappingProxyType(
+    {
+        "kimi": KimiRuntime(),
+        "codex": CodexRuntime(),
+        "pi": PiRuntime(),
+        "opencode": OpenCodeRuntime(),
+    }
+)
+
+
+def runtime_for(cli: str) -> ProviderRuntime:
+    """Return the lifecycle runtime registered for `cli`, or the no-op default."""
+    return PROVIDER_RUNTIMES.get(cli, _DEFAULT_RUNTIME)

@@ -39,16 +39,12 @@ FUNCTION_LINE_ALLOWLIST: dict[tuple[str, str], int] = {
     ("src/afriend/adapters.py", "load_adapters"): 205,
     ("src/afriend/cliargs.py", "build_parser"): 366,
     ("src/afriend/commands/critique.py", "run_critique"): 173,
-    ("src/afriend/commands/crossexam.py", "run_rounds"): 409,
     ("src/afriend/commands/friends.py", "resolve_friends"): 230,
     ("src/afriend/commands/init.py", "_cmd_guided_init"): 194,
     ("src/afriend/commands/resume.py", "resume_round_one"): 241,
-    ("src/afriend/commands/run.py", "cmd_run"): 547,
-    ("src/afriend/dispatch.py", "_dispatch"): 187,
     ("src/afriend/readiness.py", "assess_all"): 166,
     ("src/afriend/report.py", "render"): 201,
     ("src/afriend/rounds.py", "dispatch_round"): 217,
-    ("src/afriend/spawn.py", "run_process"): 279,
 }
 
 _NON_CODE_TOKENS = frozenset(
