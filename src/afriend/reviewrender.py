@@ -41,6 +41,11 @@ FIELD_LIMIT = 4_000
 TITLE_LIMIT = 500
 CELL_TITLE_LIMIT = 150
 LOCATION_LIMIT = 300
+FRIEND_LABEL_LIMIT = 100
+FAILURE_LISTING_LIMIT = 10
+ROUNDS_LIMIT = 10
+STATE_LIMIT = 10
+NAMES_LIMIT = 20
 SUMMARY_LIMIT = 60_000
 FRIEND_LINE_LIMIT = 50
 DOWNGRADE_LIMIT = 20
@@ -110,11 +115,14 @@ def _severity_icon(finding: Mapping[str, object]) -> str:
 
 
 def _names(finding: Mapping[str, object], host_family: Collection[str]) -> str:
-    labels = [_text(label) for label in _text_list(finding.get("friends"))]
+    labels = _text_list(finding.get("friends"))
     shown = [
-        _one_line(label, LOCATION_LIMIT) + (f" {HOST_FAMILY_MARK}" if label in host_family else "")
-        for label in labels
+        _one_line(label, FRIEND_LABEL_LIMIT)
+        + (f" {HOST_FAMILY_MARK}" if label in host_family else "")
+        for label in labels[:NAMES_LIMIT]
     ]
+    if len(labels) > NAMES_LIMIT:
+        shown.append(f"… and {len(labels) - NAMES_LIMIT} more")
     return ", ".join(shown) or "unknown"
 
 
@@ -219,31 +227,50 @@ def _details(finding: Mapping[str, object]) -> str:
 
 def _failed_rounds(friend: Mapping[str, object]) -> str:
     raw = friend.get("failed_rounds")
-    return ", ".join(str(n) for n in raw if type(n) is int) if isinstance(raw, list) else ""
+    if not isinstance(raw, list):
+        return ""
+    rounds = [str(n) for n in raw if type(n) is int]
+    return ", ".join(rounds[:ROUNDS_LIMIT]) + (", …" if len(rounds) > ROUNDS_LIMIT else "")
 
 
 def _failure_note(friends: Sequence[Mapping[str, object]]) -> str:
-    """Name every friend that failed or did not run; empty when all ran."""
+    """Count the friends that failed or did not run and name the first few.
+
+    Empty when every friend ran. The counts are always stated; only the
+    listing of names is capped, so the line stays small at any roster size.
+    """
     problems: list[str] = []
+    failed = skipped = 0
     for friend in friends:
-        label = _one_line(_text(friend.get("label"), "unnamed friend"), LOCATION_LIMIT)
         state = _text(friend.get("status"))
-        if state == "failed":
-            rounds = _failed_rounds(friend)
-            suffix = f" (round {rounds})" if rounds else ""
-            problems.append(f"{label} failed{suffix}")
-        elif state == "skipped":
-            problems.append(f"{label} did not run")
-    if not problems:
+        if state not in ("failed", "skipped"):
+            continue
+        failed += state == "failed"
+        skipped += state == "skipped"
+        if len(problems) < FAILURE_LISTING_LIMIT:
+            label = _one_line(_text(friend.get("label"), "unnamed friend"), FRIEND_LABEL_LIMIT)
+            if state == "failed":
+                rounds = _failed_rounds(friend)
+                problems.append(f"{label} failed" + (f" (round {rounds})" if rounds else ""))
+            else:
+                problems.append(f"{label} did not run")
+    if not failed and not skipped:
         return ""
-    return "⚠️ **Incomplete review:** " + "; ".join(problems) + "."
+    counts = []
+    if failed:
+        counts.append(f"{failed} of {len(friends)} friends failed")
+    if skipped:
+        counts.append(f"{skipped} of {len(friends)} did not run")
+    more = failed + skipped - len(problems)
+    tail = f"; … and {more} more (see report.md)" if more else ""
+    return f"⚠️ **Incomplete review:** {', '.join(counts)}: " + "; ".join(problems) + tail + "."
 
 
 def _counts_line(export: Mapping[str, object]) -> str:
     counts = _mapping(export.get("counts")) or {}
     by_state = _mapping(counts.get("by_state")) or {}
     parts = []
-    for state, number in by_state.items():
+    for state, number in list(by_state.items())[:STATE_LIMIT]:
         label = _STATE_LABELS.get(state, state)
         suffix = " (not listed)" if state == "discarded" else ""
         parts.append(f"{_count(number)} {_one_line(label, 40)}{suffix}")
@@ -277,10 +304,10 @@ def _head(
 
 
 def _friend_line(friend: Mapping[str, object]) -> str:
-    label = _one_line(_text(friend.get("label"), "unnamed friend"), LOCATION_LIMIT)
+    label = _one_line(_text(friend.get("label"), "unnamed friend"), FRIEND_LABEL_LIMIT)
     mark = f" {HOST_FAMILY_MARK}" if friend.get("host_family") is True else ""
-    provider = code_span(_text(friend.get("provider"), "unknown")[:100])
-    model = code_span(_text(friend.get("model"), "unknown")[:100])
+    provider = code_span(_text(friend.get("provider"), "unknown")[:60])
+    model = code_span(_text(friend.get("model"), "unknown")[:60])
     line = f"- {label}{mark}: provider {provider}, model {model}"
     state = _text(friend.get("status"))
     if state == "failed":
@@ -320,7 +347,9 @@ def _footer(
         lines.append(snapshot)
     lines.extend(_friend_line(friend) for friend in friends[:FRIEND_LINE_LIMIT])
     if len(friends) > FRIEND_LINE_LIMIT:
-        lines.append(f"- … and {len(friends) - FRIEND_LINE_LIMIT} more friends")
+        rest = friends[FRIEND_LINE_LIMIT:]
+        trouble = sum(1 for f in rest if f.get("status") in ("failed", "skipped"))
+        lines.append(f"- … and {len(rest)} more friends ({trouble} failed or did not run)")
     if any(friend.get("host_family") is True for friend in friends):
         lines.append(
             f"- {HOST_FAMILY_MARK} host-family worker: a fresh worker of the same provider "

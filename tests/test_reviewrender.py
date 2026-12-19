@@ -520,3 +520,55 @@ def test_render_export_does_not_write_the_run_directory(report_run: Path) -> Non
     before = {p: p.stat().st_mtime_ns for p in report_run.rglob("*")}
     render_export(report_run, root=report_run.parent)
     assert {p: p.stat().st_mtime_ns for p in report_run.rglob("*")} == before
+
+
+# --- Many friends keep the summary under the cap -------------------------------
+
+
+def _failed_friends(count: int) -> list[dict[str, object]]:
+    return [
+        _friend(f"provider{n} · {'lens' * 40}", status="failed", failed_rounds=list(range(1, 30)))
+        for n in range(count)
+    ]
+
+
+@pytest.mark.parametrize("count", [60, 400, 2_000])
+def test_summary_with_many_failed_friends_stays_under_the_cap(count: int) -> None:
+    summary = render_summary(_export([], friends=_failed_friends(count)))
+    assert len(summary) <= SUMMARY_LIMIT
+    assert f"{count} of {count} friends failed" in summary
+    assert f"{count} friends · 0 findings" in summary
+    assert "not a clean review" in summary
+    assert "**Run details**" in summary
+    assert "… and " in summary and "more (see report.md)" in summary
+
+
+def test_summary_with_many_findings_and_many_failed_friends_stays_under_the_cap() -> None:
+    many = [f"provider{n} · {'lens' * 40}" for n in range(400)]
+    findings = [
+        _finding(
+            id=f"c-{n:04d}@1",
+            title="t" * 400,
+            friends=many,
+            placement="summary",
+            body_markdown="z" * 4_000,
+        )
+        for n in range(300)
+    ]
+    export = _export(findings, friends=_failed_friends(400))
+    summary = render_summary(export, downgrades=["d" * 1_000] * 100)
+    assert len(summary) <= SUMMARY_LIMIT
+    assert "400 of 400 friends failed" in summary
+    assert "400 friends · 300 findings" in summary
+    assert "**Run details**" in summary
+
+
+def test_footer_counts_failed_friends_it_does_not_list() -> None:
+    summary = render_summary(_export([_finding()], friends=_failed_friends(80)))
+    assert "- … and 30 more friends (30 failed or did not run)" in summary
+
+
+def test_body_names_are_capped() -> None:
+    body = _body(_finding(friends=[f"p{n} · lens" for n in range(100)]))
+    assert "… and 80 more" in body
+    assert len(body) < 5_000
