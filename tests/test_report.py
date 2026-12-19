@@ -491,8 +491,8 @@ def test_escape_block_escapes_leading_markers_of_every_listed_kind():
     assert _escape_block("```danger") == "\\```danger"
     assert _escape_block("`inline") == "\\`inline"
     assert _escape_block("~~~danger") == "\\~~~danger"
-    assert _escape_block("1. item") == "\\1. item"
-    assert _escape_block("2) item") == "\\2) item"
+    assert _escape_block("1. item") == "1\\. item"
+    assert _escape_block("2) item") == "2\\) item"
 
 
 def test_escape_block_catches_bare_thematic_break_runs():

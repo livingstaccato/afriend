@@ -39,7 +39,6 @@ from .reportescape import (
     _code_span,
     _escape_block,
     _escape_cell,
-    _escape_status_cell,
     _sanitize_display,
 )
 from .reviewcompleteness import from_friends
@@ -143,9 +142,14 @@ def _external_authority_lines(run_meta: dict[str, Any]) -> list[str]:
     elif policy == "scoped-allow":
         status = "scoped-allow"
         grants = run_meta.get("external_tool_grants", [])
+        rendered_grants = (
+            ", ".join(_escape_cell(str(name)) for name in grants)
+            if isinstance(grants, list)
+            else ""
+        )
         detail = (
             "Provider-managed tools and connectors were allowed only for the recorded "
-            f"providers: {', '.join(str(name) for name in grants) or 'none'}."
+            f"providers: {rendered_grants or 'none'}."
         )
     else:
         status = "unrecorded"
@@ -555,7 +559,7 @@ def render(
             f"{_escape_cell(write_protected)} | "
             f"{_escape_cell(declared_scope)} | "
             f"{_escape_cell(os_confined)} | "
-            f"{_escape_status_cell(friend['status'])} |"
+            f"{_escape_cell(friend['status'])} |"
         )
     if not run_meta["friends"]:
         lines.append("| _(no friends were spawned)_ |  |  |  |  |  |  |  |  |  |  |")

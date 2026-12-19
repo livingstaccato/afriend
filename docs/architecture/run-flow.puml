@@ -130,10 +130,12 @@ partition "Dispatch — parallel, one thread per friend" {
   endif
   :validate and stage digest-pinned adapter\nworkspace assets inside this isolation dir;
   note right
-    Antigravity's staged reviewer is defense in depth.
-    It does not prove provider-managed tools
-    are disabled, so Antigravity still needs a scoped
-    explicit authority grant.
+    Antigravity and Kimi stage controlled reviewers
+    into the isolated workspace as defense in depth.
+    Neither proves provider-managed tools disabled,
+    so both still need an explicit authority grant.
+    Confined Codex, Kimi, and omp also run against
+    ephemeral per-run homes wiped in finally.
   end note
   :re-enforce this provider's authority at dispatch;
   :build argv and filtered child environment;

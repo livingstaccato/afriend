@@ -18,6 +18,7 @@ why unverifiable evidence can record risk or rejection but cannot support
 """
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -27,11 +28,10 @@ from typing import Any
 
 from ..errors import UsageError
 from ..ids import parse_claim_id
-from ..jsonio import load_json_object
+from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
 from ..ledger import (
     MAX_LEDGER_BYTES,
     Claim,
-    Ledger,
     Record,
     Resolution,
     _bounded_lines,
@@ -48,39 +48,95 @@ from ..resolutions import (
 )
 from ..reviewcompleteness import from_friends
 from ..reviewstate import ReviewState
-from ..runstore import default_root
-from ..secureio import secure_open_read
+from ..runstore import RunStore, default_root
+from ..secureio import secure_open_read, secure_read_bytes, secure_validate_directory
+from ..snapshotvalidation import COMMIT_RE
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 _EVIDENCE_REQUIREMENT = "--disposition fixed|rejected|accepted-risk --evidence PATH[:LINE]"
 
 
-def _find_run(run_id: str, out: str | None) -> Path:
-    """Accept either a run id or a path to a run directory.
-
-    A path is what `afriend run` actually prints, so pasting its output
-    straight back in has to work; the bare id is what §7.5's usage line
-    shows.
-    """
-    candidate = Path(run_id)
-    if candidate.is_dir():
-        return candidate
-    root = Path(out) if out else default_root()
-    resolved = root / run_id
-    if not resolved.is_dir():
+def _validate_run_directory(candidate: Path, *, root: Path, run_id: str) -> None:
+    try:
+        secure_validate_directory(candidate, root=root)
+    except FileNotFoundError:
         raise UsageError(
             f"no such run: {run_id!r} (looked in {root}). Pass the run "
             "directory path that `afriend run` printed, or --out if the run "
             "was written somewhere else."
-        )
-    return resolved
+        ) from None
+    except OSError as exc:
+        raise UsageError(f"cannot use run directory {candidate}: {exc}") from exc
 
 
-def _load_meta(run_dir: Path) -> dict[str, Any]:
+def _find_run(run_id: str, out: str | None) -> tuple[Path, Path]:
+    """Accept either a run id or a path to a run directory, confined to a root.
+
+    A path is what `afriend run` actually prints, so pasting its output
+    straight back in has to work; the bare id is what §7.5's usage line
+    shows. Symlinked run directories and paths escaping the selected root are
+    refused.
+    """
+    supplied = Path(run_id)
+    if out is not None:
+        root = Path(out).resolve()
+        try:
+            secure_validate_directory(root, root=root)
+        except FileNotFoundError:
+            raise UsageError(f"no such run: {run_id!r} (run root {root} does not exist)") from None
+        except OSError as exc:
+            raise UsageError(f"cannot use run root {root}: {exc}") from exc
+        if supplied.is_absolute() or len(supplied.parts) != 1 or supplied.name in {"", ".", ".."}:
+            if supplied.name in {"", ".", ".."}:
+                raise UsageError(f"run path {supplied} is outside the run root {root}")
+            candidate = supplied.parent.resolve() / supplied.name
+        else:
+            candidate = root / supplied.name
+        try:
+            rel = candidate.relative_to(root)
+        except ValueError as exc:
+            raise UsageError(f"run path {candidate} is outside the run root {root}") from exc
+        if not rel.parts:
+            raise UsageError(f"run path {candidate} must name a run beneath {root}")
+        _validate_run_directory(candidate, root=root, run_id=run_id)
+        return candidate, root
+
+    if supplied.name in {"", ".", ".."}:
+        raise UsageError(f"no such run: {run_id!r}")
+    if supplied.is_absolute() or len(supplied.parts) > 1:
+        root = supplied.parent.resolve()
+        candidate = root / supplied.name
+    else:
+        root = default_root().resolve()
+        candidate = root / supplied.name
+    _validate_run_directory(candidate, root=root, run_id=run_id)
+    return candidate, root
+
+
+def _load_meta(run_dir: Path, *, root: Path | None = None) -> dict[str, Any]:
     path = run_dir / "run.json"
-    if not path.is_file():
-        raise UsageError(f"{run_dir} is not a run directory: no run.json")
-    return load_json_object(path, label="saved run metadata")
+    anchor = run_dir.parent if root is None else root
+    try:
+        payload = secure_read_bytes(path, root=anchor, max_bytes=MAX_JSON_FILE_BYTES)
+    except FileNotFoundError:
+        raise UsageError(f"{run_dir} is not a run directory: no run.json") from None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise UsageError(f"saved run metadata {path} is not a regular file") from exc
+        raise UsageError(f"cannot read saved run metadata {path}: {exc}") from exc
+    return decode_json_object(payload, path=path, label="saved run metadata")
+
+
+def _saved_commit(snapshot: dict[str, Any]) -> str | None:
+    value = snapshot.get("commit")
+    if value is None:
+        return None
+    if not isinstance(value, str) or COMMIT_RE.fullmatch(value) is None:
+        raise UsageError(
+            "saved run metadata snapshot.commit must be a 40-character hexadecimal git commit SHA "
+            f"or null, got {value!r}"
+        )
+    return value
 
 
 def _claim_states(meta: dict[str, Any]) -> dict[str, str]:
@@ -251,8 +307,7 @@ def _cmd_discovery(args: argparse.Namespace, run_dir: Path, meta: dict[str, Any]
 
 
 def cmd_resolve(args: argparse.Namespace) -> int:
-    run_dir = _find_run(args.run_id, args.out)
-    meta = _load_meta(run_dir)
+    run_dir, root = _find_run(args.run_id, args.out)
     form_error = resolve_form_error(
         discovery=bool(getattr(args, "list", False) or getattr(args, "next", False)),
         claim=getattr(args, "claim", None),
@@ -263,89 +318,84 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     if form_error is not None:
         raise UsageError(form_error)
     if getattr(args, "list", False) or getattr(args, "next", False):
+        meta = _load_meta(run_dir, root=root)
         return _cmd_discovery(args, run_dir, meta)
 
-    ledger = Ledger(run_dir / "claims.jsonl")
-    review = ReviewState.replay(ledger.records())
+    store = RunStore(root, run_dir.name, resume=True)
+    store.lock()
+    try:
+        meta = _load_meta(run_dir, root=root)
+        review = ReviewState.replay(store.ledger.records())
 
-    parse_claim_id(args.claim)  # rejects a malformed id with a usage error
-    claims = review.claims
-    by_id = {c.id: c for c in claims}
-    if args.claim not in by_id:
-        raise UsageError(
-            f"run {run_dir.name} has no claim {args.claim!r}. "
-            f"Known: {', '.join(sorted(by_id)) or 'none'}"
+        parse_claim_id(args.claim)  # rejects a malformed id with a usage error
+        claims = review.claims
+        by_id = {c.id: c for c in claims}
+        if args.claim not in by_id:
+            raise UsageError(
+                f"run {run_dir.name} has no claim {args.claim!r}. "
+                f"Known: {', '.join(sorted(by_id)) or 'none'}"
+            )
+
+        location = parse_location(args.evidence)
+        if location is None:
+            # §6.4: evidence must name a location. Prose alone leaves nothing to
+            # verify, and recording it would make every resolution look equally
+            # well-supported.
+            raise UsageError(
+                f"--evidence must name a location (e.g. src/auth.py:38), got "
+                f"{args.evidence!r}. §6.4 requires one: a resolution with no "
+                "location is an assertion nothing can check."
+            )
+
+        snapshot = meta.get("snapshot")
+        snapshot = snapshot if isinstance(snapshot, dict) else {}
+        repo_root = _saved_path(snapshot, "snapshot.repo_root")
+        snapshot_sha = _saved_commit(snapshot)
+        frozen_dir = run_dir / "artifact"
+        frozen = next(iter(frozen_dir.iterdir()), None) if frozen_dir.is_dir() else None
+        artifact_path = _saved_path(meta, "artifact_path")
+        verified = verify_location(
+            location,
+            repo_root,
+            snapshot_sha,
+            frozen_artifact=frozen,
+            artifact_path=artifact_path,
         )
 
-    location = parse_location(args.evidence)
-    if location is None:
-        # §6.4: evidence must name a location. Prose alone leaves nothing to
-        # verify, and recording it would make every resolution look equally
-        # well-supported.
-        raise UsageError(
-            f"--evidence must name a location (e.g. src/auth.py:38), got "
-            f"{args.evidence!r}. §6.4 requires one: a resolution with no "
-            "location is an assertion nothing can check."
+        refusal = rejection_reason(args.disposition, verified)
+        if refusal:
+            raise UsageError(refusal)
+
+        resolution = Resolution(
+            claim_id=args.claim,
+            disposition=args.disposition,
+            author=args.author or os.environ.get("USER") or "unknown",
+            evidence=args.evidence,
+            round=_saved_round(meta),
+            verified=verified,
         )
+        store.ledger.append(resolution)
+        review.apply(resolution)
 
-    # The nested snapshot is the repository identity. run.json used to mirror
-    # repo_root and the commit at the top level for v0.2 readers; it no longer
-    # does, and reading the mirror would read a field nothing writes.
-    snapshot = meta.get("snapshot")
-    snapshot = snapshot if isinstance(snapshot, dict) else {}
-    # Typed before use. This module already treats run.json as untrusted
-    # (_claim_states raises UsageError for a malformed claim_states, and
-    # status._rounds type-checks rounds_run with `type(saved) is int`), but
-    # these three reads coerced whatever was there -- so a truncated,
-    # hand-edited or foreign-version run.json escaped as a bare TypeError
-    # traceback, since cli.main catches only AfError.
-    repo_root = _saved_path(snapshot, "snapshot.repo_root")
-    frozen_dir = run_dir / "artifact"
-    frozen = next(iter(frozen_dir.iterdir()), None) if frozen_dir.is_dir() else None
-    artifact_path = _saved_path(meta, "artifact_path")
-    verified = verify_location(
-        location,
-        repo_root,
-        snapshot.get("commit"),
-        frozen_artifact=frozen,
-        artifact_path=artifact_path,
-    )
+        if verified == UNVERIFIABLE:
+            print(
+                f"afriend: recorded, but {location.path} could not be reconstructed "
+                "from this run; the resolution is an attestation only.",
+                file=sys.stderr,
+            )
 
-    refusal = rejection_reason(args.disposition, verified)
-    if refusal:
-        raise UsageError(refusal)
+        states = _claim_states(meta)
+        blocking = review.blocking(states)
 
-    resolution = Resolution(
-        claim_id=args.claim,
-        disposition=args.disposition,
-        author=args.author or os.environ.get("USER") or "unknown",
-        evidence=args.evidence,
-        round=_saved_round(meta),
-        verified=verified,
-    )
-    ledger.append(resolution)
-    review.apply(resolution)
-
-    if verified == UNVERIFIABLE:
-        # A fixed disposition was refused above. For accepted risk or a
-        # rejected claim, record the attestation but say that nothing was
-        # independently checked.
-        print(
-            f"afriend: recorded, but {location.path} could not be reconstructed "
-            "from this run; the resolution is an attestation only.",
-            file=sys.stderr,
-        )
-
-    states = _claim_states(meta)
-    blocking = review.blocking(states)
-
-    print(f"{resolution.claim_id} {args.disposition} ({verified})")
-    if blocking:
-        print(
-            f"afriend: gate blocked -- {len(blocking)} claim(s) still need a "
-            "resolution: " + ", ".join(c.id for c in blocking),
-            file=sys.stderr,
-        )
-        return 1
-    print("gate clear")
-    return 0
+        print(f"{resolution.claim_id} {args.disposition} ({verified})")
+        if blocking:
+            print(
+                f"afriend: gate blocked -- {len(blocking)} claim(s) still need a "
+                "resolution: " + ", ".join(c.id for c in blocking),
+                file=sys.stderr,
+            )
+            return 1
+        print("gate clear")
+        return 0
+    finally:
+        store.release_lock()

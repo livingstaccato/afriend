@@ -23,6 +23,7 @@ def _terminal_status(value: object) -> tuple[bool, str | None] | None:
         if value.startswith(prefix):
             reason = value[len(prefix) :]
             reason = reason.removesuffix(" [orphans suspected]")
+            reason = reason.split(" (provider: ", 1)[0]
             reason = reason.split(" (stderr: ", 1)[0]
             reason = sanitize_display(reason)
             return False, failure_summary(reason) or prefix.removesuffix(": ")

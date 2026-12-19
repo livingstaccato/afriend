@@ -1,6 +1,6 @@
 """Which selectors and install metadata this repository still advertises.
 
-Split out of test_docs.py, which crossed the 777-line cap. These share one
+Split out of test_docs.py to keep selector and install-metadata checks focused. These share one
 question -- what a user or an agent host is told it can invoke -- and it is
 a question this repository got wrong once already: removing the router skill
 left its `/afriend` selector in a plugin manifest, two skill activation

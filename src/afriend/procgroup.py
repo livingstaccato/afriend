@@ -77,6 +77,19 @@ def _group_alive(pgid: int) -> bool:
         return True
 
 
+def _reap_direct_child(process: subprocess.Popen[bytes]) -> bool:
+    """Ensure our direct child is killed and reaped when group signaling did not do so."""
+    if process.poll() is not None:
+        return False
+    with contextlib.suppress(OSError):
+        process.kill()
+    try:
+        process.wait(timeout=KILL_GRACE_SECONDS)
+        return False
+    except subprocess.TimeoutExpired:
+        return True
+
+
 def _reap_after_signal(process: subprocess.Popen[bytes], pgid: int, grace_seconds: float) -> None:
     """Wait up to grace_seconds for the group to empty out.
 
@@ -123,19 +136,23 @@ def _terminate_group(process: subprocess.Popen[bytes], pgid: int) -> bool:
     """
     first = _signal_group(pgid, signal.SIGTERM)
     if first == GONE:
-        return False
+        return _reap_direct_child(process)
     if first == DENIED:
-        # Refused, so nothing was reaped and escalating would only be
-        # refused again. Report it as an orphan rather than pretending the
-        # sweep succeeded.
+        # Refused, so the group was not reaped and escalating would only be
+        # refused again. Still ensure our direct child is terminated/reaped,
+        # and report an orphan rather than pretending the sweep succeeded.
+        _reap_direct_child(process)
         return True
     _reap_after_signal(process, pgid, GRACE_SECONDS)
     if not _group_alive(pgid):
-        return False
+        return _reap_direct_child(process)
     second = _signal_group(pgid, signal.SIGKILL)
     if second == GONE:
-        return False
+        return _reap_direct_child(process)
     if second == DENIED:
+        _reap_direct_child(process)
         return True
     _reap_after_signal(process, pgid, KILL_GRACE_SECONDS)
-    return _group_alive(pgid)
+    still_alive = _group_alive(pgid)
+    child_stuck = _reap_direct_child(process)
+    return still_alive or child_stuck

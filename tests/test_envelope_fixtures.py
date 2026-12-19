@@ -183,23 +183,17 @@ def test_judging_verdicts_behind_prose_are_read_from_structured_output():
 def test_opencode_error_ndjson_fixture_unwraps_the_real_error_message():
     adapter = _registry()["opencode"]
     raw = (FIXTURES / "opencode_error.ndjson").read_text(encoding="utf-8")
-    unwrapped = envelopes.unwrap_envelope(raw, adapter.envelope)
-    assert unwrapped == (
+    # Error events live in error_rules, not rules, so they are surfaced as
+    # CLI-reported errors rather than spliced into the answer text.
+    assert envelopes.unwrap_envelope(raw, adapter.envelope) is None
+    assert envelopes.envelope_error(raw, adapter.envelope) == (
         "CLOUDFLARE_GATEWAY_ID missing. Set with: export CLOUDFLARE_GATEWAY_ID=<value>"
     )
     result = _normalize_fixture("opencode", "opencode_error.ndjson")
     assert result.succeeded is False
-    # The unwrapped text (a plain error string, not JSON) fails on its own,
-    # so normalize() retries against the raw NDJSON text -- which DOES
-    # contain a parseable JSON object (the error event itself, as its own
-    # bare top-level object), just with no findings key. Same outcome as
-    # the step_finish-only fixture below, reached via the other code path
-    # (there, unwrapping finds nothing at all; here, it finds text that
-    # itself fails to parse) -- see
-    # test_ndjson_stream_with_a_benign_error_event_and_real_findings_still_succeeds
-    # for the case where the retry actually recovers real findings instead.
     assert result.payload is not None
-    assert "payload has neither" in result.errors[0]
+    assert "the CLI reported an error in place of an answer:" in result.errors[0]
+    assert "CLOUDFLARE_GATEWAY_ID missing" in result.errors[0]
     assert any("envelope path" in e for e in result.errors)
 
 

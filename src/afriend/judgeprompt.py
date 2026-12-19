@@ -34,7 +34,7 @@ import json
 
 from .adapters import FriendSpec
 from .ledger import Claim, Verdict
-from .prompt import _load_lens, scope_note
+from .prompt import _load_lens, frame_artifact, scope_note
 
 # §5.1's exact per-claim field set. `advisory` is rendered as a bare boolean
 # precisely so the lens that produced it stays hidden.
@@ -181,8 +181,7 @@ def build_judge_prompt(
         JUDGE_HEADER
         + scope_note(spec.scope)
         + lens_block
-        + "\n--- ARTIFACT ---\n"
-        + artifact_text
+        + frame_artifact(artifact_text)
         + "\n\n--- CLAIMS UNDER REVIEW ---\n"
         + SLICE_PREAMBLE
         + "\n"

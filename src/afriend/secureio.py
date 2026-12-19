@@ -36,11 +36,13 @@ _WINDOWS = sys.platform == "win32"
 # Windows-only open flag, 0 elsewhere; spelled once so the Windows branches
 # below type-check on POSIX too.
 _O_BINARY: int = getattr(os, "O_BINARY", 0)
+_O_NONBLOCK: int = getattr(os, "O_NONBLOCK", 0)
+_O_NOFOLLOW: int = getattr(os, "O_NOFOLLOW", 0)
 
 DIR_MODE = 0o700
 FILE_MODE = 0o600
 
-_DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+_DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _O_NOFOLLOW | _O_NONBLOCK
 
 
 def _relative_parts(root: Path, target: Path) -> tuple[str, ...]:
@@ -81,6 +83,29 @@ def _open_directory(name: str | Path, *, dir_fd: int | None = None) -> int:
     if not stat.S_ISDIR(info.st_mode):
         os.close(descriptor)
         raise OSError(errno.ENOTDIR, "secure path component is not a directory", str(name))
+    return descriptor
+
+
+def _open_regular_posix(
+    name: str,
+    flags: int,
+    mode: int = FILE_MODE,
+    *,
+    dir_fd: int,
+    display: Path,
+    restore_blocking: bool = True,
+) -> int:
+    """Open a regular file below dir_fd without following symlinks or blocking on FIFOs."""
+    descriptor = os.open(name, flags | _O_NOFOLLOW | _O_NONBLOCK, mode, dir_fd=dir_fd)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.ELOOP, "secure file must be regular", str(display))
+        if restore_blocking and _O_NONBLOCK:
+            os.set_blocking(descriptor, True)
+    except BaseException:
+        os.close(descriptor)
+        raise
     return descriptor
 
 
@@ -155,6 +180,7 @@ def _win_walk(root: Path, target: Path, *, create: bool = False) -> Path:
     Path, since there is no descriptor to hand back instead."""
     parts = _relative_parts(root, target)
     current = Path(root).absolute()
+    _win_reject_reparse(current)
     if not current.exists():
         # Distinguished from "exists but isn't a directory" below: callers
         # (e.g. commands/status.py's find_run) pattern-match on
@@ -164,16 +190,16 @@ def _win_walk(root: Path, target: Path, *, create: bool = False) -> Path:
         # created, and this check hadn't drawn the same distinction the loop
         # below already does for every component after the first.
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(current))
-    _win_reject_reparse(current)
     if not current.is_dir():
         raise OSError(errno.ENOTDIR, "secure path component is not a directory", str(current))
     for part in parts:
         current = current / part
+        _win_reject_reparse(current)
         if not current.exists():
             if not create:
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(current))
             current.mkdir(DIR_MODE)
-        _win_reject_reparse(current)
+            _win_reject_reparse(current)
         if not current.is_dir():
             raise OSError(errno.ENOTDIR, "secure path component is not a directory", str(current))
     return current
@@ -261,12 +287,20 @@ def secure_mkdir(
             finally:
                 os.close(child)
         return target
+    if _WINDOWS:
+        _win_reject_reparse(target)
+        target.mkdir(mode=DIR_MODE, parents=parents, exist_ok=exist_ok)
+        _win_reject_reparse(target)
+        info = target.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise OSError(errno.ELOOP, "secure directory must not be a symlink", str(target))
+        return target
     target.mkdir(mode=DIR_MODE, parents=parents, exist_ok=exist_ok)
-    info = target.lstat()
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-        raise OSError(errno.ELOOP, "secure directory must not be a symlink", str(target))
-    if not _WINDOWS:
-        target.chmod(DIR_MODE, follow_symlinks=False)
+    descriptor = _open_directory(target)
+    try:
+        os.fchmod(descriptor, DIR_MODE)
+    finally:
+        os.close(descriptor)
     return target
 
 
@@ -287,9 +321,10 @@ def secure_init_root(path: Path) -> Path:
         current = anchor
         for part in target.parts[1:]:
             current = current / part
+            _win_reject_reparse(current)
             if not current.exists():
                 current.mkdir(DIR_MODE)
-            _win_reject_reparse(current)
+                _win_reject_reparse(current)
             if not current.is_dir():
                 raise OSError(
                     errno.ENOTDIR, "secure path component is not a directory", str(current)
@@ -331,9 +366,8 @@ def secure_write_bytes(path: Path, payload: bytes, *, root: Path | None = None) 
             os.close(descriptor)
         return target
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    flags |= getattr(os, "O_NOFOLLOW", 0)
     with _parent_fd(anchor, target) as parent:
-        descriptor = os.open(parent[1], flags, FILE_MODE, dir_fd=parent[0])
+        descriptor = _open_regular_posix(parent[1], flags, dir_fd=parent[0], display=target)
         try:
             os.fchmod(descriptor, FILE_MODE)
             _write_all(descriptor, payload)
@@ -348,9 +382,8 @@ def secure_open_write(path: Path, *, root: Path) -> int:
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if _WINDOWS:
         return _win_open_in_parent(root, path, flags)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
     with _parent_fd(root, path) as (parent, name):
-        descriptor = os.open(name, flags, FILE_MODE, dir_fd=parent)
+        descriptor = _open_regular_posix(name, flags, dir_fd=parent, display=Path(path))
     try:
         os.fchmod(descriptor, FILE_MODE)
     except BaseException:
@@ -363,9 +396,8 @@ def secure_open_append(path: Path, *, root: Path) -> int:
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     if _WINDOWS:
         return _win_open_in_parent(root, path, flags)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
     with _parent_fd(root, path) as (parent, name):
-        descriptor = os.open(name, flags, FILE_MODE, dir_fd=parent)
+        descriptor = _open_regular_posix(name, flags, dir_fd=parent, display=Path(path))
     try:
         os.fchmod(descriptor, FILE_MODE)
     except BaseException:
@@ -379,6 +411,10 @@ def secure_open_read(path: Path, *, root: Path) -> int:
         parent_dir, name = _win_parent(root, path)
         final = parent_dir / name
         _win_reject_reparse(final)
+        # Windows os.open() raises EACCES (PermissionError) on directories
+        # rather than EISDIR; check lstat first so callers see consistent EISDIR.
+        if stat.S_ISDIR(final.lstat().st_mode):
+            raise OSError(errno.EISDIR, "Is a directory", str(path))
         # O_BINARY, or Windows' CRT text-mode read silently strips every \r
         # before this module's caller ever sees the bytes -- fatal for
         # anything hashed (secure_read_bytes/artifact_copy) or byte-length
@@ -386,18 +422,17 @@ def secure_open_read(path: Path, *, root: Path) -> int:
         # get exactly one well-defined newline translation (Python's own
         # universal-newline handling), not a second, hidden one underneath it.
         descriptor = os.open(final, os.O_RDONLY | _O_BINARY)
-    else:
-        with _parent_fd(root, path) as (parent, name):
-            descriptor = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent)
-    try:
-        info = os.fstat(descriptor)
-    except BaseException:
-        os.close(descriptor)
-        raise
-    if not stat.S_ISREG(info.st_mode):
-        os.close(descriptor)
-        raise OSError(errno.ELOOP, "secure file must be regular", str(path))
-    return descriptor
+        try:
+            info = os.fstat(descriptor)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        if not stat.S_ISREG(info.st_mode):
+            os.close(descriptor)
+            raise OSError(errno.ELOOP, "secure file must be regular", str(path))
+        return descriptor
+    with _parent_fd(root, path) as (parent, name):
+        return _open_regular_posix(name, os.O_RDONLY, 0, dir_fd=parent, display=Path(path))
 
 
 def secure_read_bytes(path: Path, *, root: Path, max_bytes: int) -> bytes:
@@ -440,9 +475,8 @@ def secure_create_bytes(path: Path, payload: bytes, *, root: Path) -> Path:
         finally:
             os.close(descriptor)
         return Path(path)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
     with _parent_fd(root, path) as (parent, name):
-        descriptor = os.open(name, flags, FILE_MODE, dir_fd=parent)
+        descriptor = _open_regular_posix(name, flags, dir_fd=parent, display=Path(path))
         try:
             os.fchmod(descriptor, FILE_MODE)
             _write_all(descriptor, payload)
@@ -535,9 +569,8 @@ def secure_copy(source: Path, target: Path, *, root: Path | None = None) -> Path
         finally:
             os.close(descriptor)
         return destination
-    flags |= getattr(os, "O_NOFOLLOW", 0)
     with _parent_fd(anchor, destination) as parent:
-        descriptor = os.open(parent[1], flags, FILE_MODE, dir_fd=parent[0])
+        descriptor = _open_regular_posix(parent[1], flags, dir_fd=parent[0], display=destination)
         try:
             os.fchmod(descriptor, FILE_MODE)
             with Path(source).open("rb") as handle:
@@ -592,11 +625,14 @@ def secure_read_text(path: Path, *, root: Path) -> str:
         descriptor = os.open(final, os.O_RDONLY | _O_BINARY)
     else:
         with _parent_fd(root, path) as (parent, name):
-            descriptor = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent)
+            descriptor = _open_regular_posix(
+                name, os.O_RDONLY, 0, dir_fd=parent, display=Path(path)
+            )
     try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(errno.ELOOP, "secure file must be regular", str(path))
+        if _WINDOWS:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError(errno.ELOOP, "secure file must be regular", str(path))
         with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
             descriptor = -1
             return handle.read()
@@ -608,15 +644,49 @@ def secure_read_text(path: Path, *, root: Path) -> str:
 def repair_private(path: Path, *, directory: bool = False) -> None:
     """Repair one known run-owned path without following a symlink."""
     target = Path(path)
+    if _WINDOWS:
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) != 0:
+            raise OSError(errno.ELOOP, "run-owned path has unsafe file type", str(target))
+        expected = stat.S_IFDIR if directory else stat.S_IFREG
+        if stat.S_IFMT(info.st_mode) != expected:
+            raise OSError(errno.ELOOP, "run-owned path has unsafe file type", str(target))
+        return
+    if directory:
+        try:
+            descriptor = _open_directory(target)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+                raise OSError(
+                    errno.ELOOP, "run-owned path has unsafe file type", str(target)
+                ) from exc
+            raise
+        try:
+            os.fchmod(descriptor, DIR_MODE)
+        finally:
+            os.close(descriptor)
+        return
+    flags = os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK
     try:
-        info = target.lstat()
+        descriptor = os.open(target, flags)
     except FileNotFoundError:
         return
-    expected = stat.S_IFDIR if directory else stat.S_IFREG
-    if stat.S_IFMT(info.st_mode) != expected:
-        raise OSError(errno.ELOOP, "run-owned path has unsafe file type", str(target))
-    if not _WINDOWS:
-        target.chmod(DIR_MODE if directory else FILE_MODE, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise OSError(errno.ELOOP, "run-owned path has unsafe file type", str(target)) from exc
+        raise
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.ELOOP, "run-owned path has unsafe file type", str(target))
+        os.fchmod(descriptor, FILE_MODE)
+    finally:
+        os.close(descriptor)
 
 
 def repair_private_tree(root: Path) -> None:
@@ -659,10 +729,15 @@ def repair_private_tree(root: Path) -> None:
                 raise OSError(
                     errno.ELOOP, "run-owned path has unsafe file type", str(child_display)
                 )
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK
             child = os.open(name, flags, dir_fd=descriptor)
             try:
-                mode = 0o700 if info.st_mode & 0o111 else FILE_MODE
+                child_info = os.fstat(child)
+                if not stat.S_ISREG(child_info.st_mode):
+                    raise OSError(
+                        errno.ELOOP, "run-owned path has unsafe file type", str(child_display)
+                    )
+                mode = 0o700 if child_info.st_mode & 0o111 else FILE_MODE
                 os.fchmod(child, mode)
             finally:
                 os.close(child)

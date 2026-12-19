@@ -52,13 +52,17 @@ def pi_node_reads(env: dict[str, str], cwd: Path, executable: str | None = None)
     ]
     # Empty PATH is one implicit cwd entry to execvp, not an empty search.
     env["PATH"] = os.pathsep.join(entries) or os.devnull
-    data_home = env.get("XDG_DATA_HOME")
-    if not data_home and env.get("HOME"):
-        data_home = str(Path(env["HOME"]) / ".local/share")
-    if data_home and _uses_managed_node(executable):
-        runtime = Path(data_home) / "pi-node/current"
-        if not runtime.is_absolute():
-            runtime = cwd / runtime
+    del cwd
+    raw_data_home = env.get("XDG_DATA_HOME")
+    data_home: Path | None = None
+    if raw_data_home and Path(raw_data_home).is_absolute():
+        data_home = Path(raw_data_home)
+    else:
+        raw_home = env.get("HOME")
+        if raw_home and Path(raw_home).is_absolute():
+            data_home = Path(raw_home) / ".local/share"
+    if data_home is not None and _uses_managed_node(executable):
+        runtime = data_home / "pi-node/current"
         node = runtime / "bin/node"
         if node.is_file() and os.access(node, os.X_OK):
             env["PATH"] = os.pathsep.join((str(node.parent), *entries))

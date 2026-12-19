@@ -14,106 +14,44 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..adapters import MODEL_SOURCES, FriendSpec
+from ..adapters import FriendSpec, independent_friend_keys
 from ..authority import AuthorityPolicy
 from ..ceilings import Budget
-from ..cliargs import MERGE_CHOICES, RUN_MODES
 from ..errors import AfError, UsageError
 from ..failures import RepeatTracker
 from ..ledger import Claim
-from ..presets import PRESETS
 from ..qualification import DEFAULT_QUALIFICATION_POLICY, QUALIFICATION_POLICIES, Qualification
-from ..readiness import can_be_host_provider
 from ..report import render
 from ..reviewcompleteness import from_friends
 from ..reviewprofiles import names as review_profile_names, resolve as resolve_review_profile
 from ..reviewstate import ReviewState
+from ..runmeta_contract import (
+    _RESUMABLE_ARGS as _RESUMABLE_ARGS,
+    _SECURITY_GRANTS as _SECURITY_GRANTS,
+    CURRENT_SCHEMA_VERSION as CURRENT_SCHEMA_VERSION,
+    IMPLEMENTED_MODES as IMPLEMENTED_MODES,
+    JUDGING_MODES as JUDGING_MODES,
+    _frozen_host_context as _frozen_host_context,
+    _normalize_saved_grants as _normalize_saved_grants,
+    _validate_saved_grant as _validate_saved_grant,
+    _validate_saved_setting as _validate_saved_setting,
+    _validated_roster_entries as _validated_roster_entries,
+)
 from ..runstore import RunStore
 from ..sessionconfig import load as load_session_config
 from ..snapshots import SnapshotIdentity, record_snapshot
 from ..themes import MAX_THEME_PROPOSALS, ThemeProposal, bounded_theme_metadata
-from ..trust import MODEL_RE, validate_roster_entry
+from ..trust import MODEL_RE
 from ..verdicts import judges_for, loop_should_terminate
 from .exits import decide_exit
+from .runmeta_checkpoint import _checkpoint_themes as _checkpoint_themes
 from .runmeta_outcome import _terminal_event_summary, build_terminal_outcome, finalize_meta
-from .runmeta_schema import (
-    CURRENT_SCHEMA_VERSION as CURRENT_SCHEMA_VERSION,
-    validated_meta as validated_meta,
-)
+from .runmeta_restore import restore_args as _restore_args
+from .runmeta_schema import validated_meta as validated_meta
 
 if TYPE_CHECKING:
     from ..progress import Progress
     from .crossexam import CrossexamOutcome
-
-_RESUMABLE_ARGS = (
-    "mode",
-    "profile",
-    "preset",
-    "merge",
-    "timeout",
-    "attributed",
-    "include_self",
-    "host_provider",
-    "enable_provider",
-    "disable_provider",
-    "max_rounds",
-    "max_calls",
-    "max_wall_clock",
-    "max_loop_iterations",
-    # The ledger identity is (cli, lens, model, effort) (§8.1), so these
-    # decide what a claim's `origin` says. Left out, a run resumed without
-    # `--model` re-resolved its friends under different identities than the
-    # ones frozen in the ledger -- and a claim's own author, no longer
-    # matching its origin, was handed its own claim to judge.
-    "model",
-    "effort",
-    "roster",
-    "lens",
-    # Everything else that changes what is dispatched or how. Left out, a
-    # resume silently ran a different roster under different rules than the
-    # halted run recorded -- fewer or more friends, a dropped --pass-env,
-    # unvalidated flags appearing or vanishing.
-    "max_friends",
-    "require_friends",
-    "keep",
-    "qualification_policy",
-)
-
-# Invocation-local authority grants are recorded for audit and continuity,
-# but never restored from attacker-editable run.json. A resume must repeat
-# any non-default grant exactly on its own command line.
-_SECURITY_GRANTS: dict[str, tuple[type, object]] = {
-    "allow_external_tools": (list, []),
-    "allow_unsandboxed_friend": (bool, False),
-    "unsafe_extra_args": (str, None),
-    "i_accept_unsandboxed": (bool, False),
-    "pass_env": (list, []),
-}
-
-_OPTIONAL_STRINGS = {
-    "preset",
-    "profile",
-    "host_provider",
-    "model",
-    "effort",
-    "roster",
-    "qualification_policy",
-}
-_STRING_SETTINGS = {"mode", "merge"}
-_BOOL_SETTINGS = {"attributed", "keep"}
-_OPTIONAL_BOOLS = {"include_self"}
-_LIST_SETTINGS = {"enable_provider", "disable_provider", "lens"}
-_OPTIONAL_INTS = {
-    "max_friends",
-    "max_calls",
-    "require_friends",
-}
-_INT_SETTINGS = {
-    "timeout",
-    "max_rounds",
-    "max_wall_clock",
-    "max_loop_iterations",
-}
 
 
 def _base_meta(
@@ -203,219 +141,6 @@ def _base_meta(
     # record_snapshot remain for v0.2 readers such as `afriend resolve`.
     record_snapshot(meta, snapshot, snapshot_history)
     return bounded_theme_metadata(meta)
-
-
-def _resume_type_error(name: str, value: object) -> UsageError:
-    return UsageError(
-        f"cannot resume: saved --{name.replace('_', '-')} has invalid type/value {value!r}"
-    )
-
-
-def _validate_saved_setting(name: str, value: object) -> None:
-    if name in _OPTIONAL_STRINGS and value is not None and not isinstance(value, str):
-        raise _resume_type_error(name, value)
-    if name in _STRING_SETTINGS and not isinstance(value, str):
-        raise _resume_type_error(name, value)
-    if name in _BOOL_SETTINGS and not isinstance(value, bool):
-        raise _resume_type_error(name, value)
-    if name in _OPTIONAL_BOOLS and value is not None and not isinstance(value, bool):
-        raise _resume_type_error(name, value)
-    if name in _LIST_SETTINGS and (
-        not isinstance(value, list) or not all(isinstance(item, str) for item in value)
-    ):
-        raise _resume_type_error(name, value)
-    if (
-        name in _OPTIONAL_INTS
-        and value is not None
-        and (isinstance(value, bool) or not isinstance(value, int))
-    ):
-        raise _resume_type_error(name, value)
-    if name in _INT_SETTINGS and (isinstance(value, bool) or not isinstance(value, int)):
-        raise _resume_type_error(name, value)
-    choices: tuple[str, ...] | None = None
-    if name == "mode":
-        choices = RUN_MODES
-    elif name == "merge":
-        choices = MERGE_CHOICES
-    elif name == "preset" and value is not None:
-        choices = PRESETS
-    if choices is not None and value not in choices:
-        raise _resume_type_error(name, value)
-
-
-def _validate_saved_grant(name: str, value: object, expected_type: type) -> None:
-    valid = isinstance(value, expected_type)
-    if expected_type is bool:
-        valid = type(value) is bool
-    elif name == "pass_env":
-        valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
-    elif name == "unsafe_extra_args":
-        valid = value is None or isinstance(value, str)
-    elif name == "allow_external_tools":
-        valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
-    if not valid:
-        raise _resume_type_error(name, value)
-
-
-def _normalize_saved_grants(value: object) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise UsageError("cannot resume: external tool grants must be a list of strings")
-    grants = list(value)
-    if len(grants) != len(set(grants)):
-        raise UsageError("cannot resume: saved --allow-external-tools contains duplicates")
-    if "*" in grants and grants != ["*"]:
-        raise UsageError(
-            "cannot resume: saved --allow-external-tools global '*' grant must be used alone"
-        )
-    return sorted(grants)
-
-
-def _frozen_host_context(
-    meta: dict[str, Any], saved: dict[str, Any]
-) -> tuple[bool, str | None, bool | None]:
-    has_host = "detected_host" in meta
-    has_inclusion = "effective_include_self" in meta
-    if has_host != has_inclusion:
-        raise UsageError(
-            "cannot resume: frozen host metadata must record both detected_host "
-            "and effective_include_self"
-        )
-    if has_host:
-        detected_host = meta["detected_host"]
-        effective_include_self = meta["effective_include_self"]
-        if detected_host is not None and (type(detected_host) is not str or not detected_host):
-            raise UsageError("cannot resume: saved detected_host must be a nonempty string or null")
-        if type(effective_include_self) is not bool:
-            raise UsageError("cannot resume: saved effective_include_self must be a boolean")
-        return True, detected_host, effective_include_self
-
-    # Older runs did freeze an explicit --host-provider inside invocation.
-    # That operator-provided value is historical evidence, unlike host
-    # rediscovery in the resuming process, so it can safely repair omitted
-    # role fields without rewriting who orchestrated the original run.
-    explicit_host = saved.get("host_provider")
-    if isinstance(explicit_host, str) and explicit_host:
-        requested = saved.get("include_self")
-        effective = requested if type(requested) is bool else explicit_host == "codex"
-        return True, explicit_host, effective
-    return False, None, None
-
-
-def _validated_roster_entries(
-    value: object,
-    *,
-    detected_host: str | None = None,
-    host_context_known: bool = False,
-) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        raise UsageError("cannot resume: saved roster must be a list")
-    validated: list[dict[str, Any]] = []
-    for entry in value:
-        if not isinstance(entry, dict):
-            raise UsageError("cannot resume: each saved roster entry must be an object")
-        candidate = dict(entry)
-        for field_name in ("name", "cli", "lens", "scope"):
-            if not isinstance(candidate.get(field_name), str):
-                raise UsageError(
-                    f"cannot resume: saved roster field {field_name!r} must be a string"
-                )
-        for field_name in ("model", "effort"):
-            if candidate.get(field_name) is not None and not isinstance(
-                candidate.get(field_name), str
-            ):
-                raise UsageError(
-                    f"cannot resume: saved roster field {field_name!r} must be a string or null"
-                )
-        if "model_source" not in candidate:
-            candidate["model_source"] = (
-                "cli-default" if candidate.get("model") is None else "recorded-unknown"
-            )
-        elif (
-            type(candidate["model_source"]) is not str
-            or candidate["model_source"] not in MODEL_SOURCES
-        ):
-            raise UsageError(
-                "cannot resume: saved roster field 'model_source' must be one of "
-                f"{sorted(MODEL_SOURCES)}"
-            )
-        source = candidate["model_source"]
-        model = candidate.get("model")
-        source_requires_model = source not in {"cli-default"}
-        source_forbids_model = source == "cli-default"
-        if (source_requires_model and (not isinstance(model, str) or not model)) or (
-            source_forbids_model and model is not None
-        ):
-            raise UsageError(
-                "cannot resume: saved roster field 'model_source' conflicts with its model value"
-            )
-        for field_name in ("independent", "host_self_review", "fresh_host_worker"):
-            if field_name in candidate and type(candidate[field_name]) is not bool:
-                raise UsageError(
-                    f"cannot resume: saved roster field {field_name!r} must be a boolean"
-                )
-        ambiguous_possible_host = (
-            not host_context_known
-            and can_be_host_provider(candidate["cli"])
-            and ("independent" not in candidate or "host_self_review" not in candidate)
-        )
-        if host_context_known:
-            fresh_host_worker = candidate.get("fresh_host_worker", False)
-            expected_host = candidate["cli"] == detected_host and not fresh_host_worker
-            expected_independent = not expected_host
-            for field_name, expected in (
-                ("independent", expected_independent),
-                ("host_self_review", expected_host),
-            ):
-                if field_name in candidate and candidate[field_name] != expected:
-                    raise UsageError(
-                        f"cannot resume: saved roster field {field_name!r} "
-                        "conflicts with the frozen detected host"
-                    )
-                candidate[field_name] = expected
-        elif ambiguous_possible_host:
-            # Report resumes remain readable, but an old row that could be
-            # the orchestrating provider must not be presented as proven
-            # independent merely because the historical fields are absent.
-            candidate["independent"] = False
-            candidate["host_self_review"] = False
-        if candidate.get("host_self_review") is True and candidate.get("independent", True):
-            raise UsageError(
-                "cannot resume: saved roster host_self_review cannot also be independent"
-            )
-        validate_roster_entry(
-            {
-                key: item
-                for key, item in candidate.items()
-                if key
-                not in {"independent", "host_self_review", "model_source", "fresh_host_worker"}
-            }
-        )
-        candidate.setdefault("independent", True)
-        candidate.setdefault("host_self_review", False)
-        candidate.setdefault("fresh_host_worker", False)
-        validated.append(candidate)
-    return validated
-
-
-def _restore_args(args: argparse.Namespace) -> argparse.Namespace:
-    from .runmeta_restore import restore_args
-
-    return restore_args(args)
-
-
-def _checkpoint_themes(meta: dict[str, Any]) -> tuple[list[ThemeProposal], bool]:
-    """Retain the established checkpoint-validation import surface."""
-    from .runmeta_checkpoint import _checkpoint_themes as validate_checkpoint_themes
-
-    return validate_checkpoint_themes(meta)
-
-
-IMPLEMENTED_MODES = frozenset(RUN_MODES)
-# Every mode that judges claims after critiquing them. `report` stops at the
-# critique round; the rest all run cross-examination and differ only in what
-# they do with its result. (The explanation lived in commands/run.py, above
-# the import, after the constant itself moved here.)
-JUDGING_MODES = frozenset({"crossexam", "gate", "loop"})
 
 
 def stable_artifact_path(artifact: Path) -> Path:
@@ -629,6 +354,11 @@ def finish_run(
         meta["review_completeness"] = review_completeness
     finished_at = _finished_at()
     started_at = str(meta.get("started_at", finished_at))
+    roster_specs = [
+        FriendSpec(**entry) for entry in base_meta.get("roster", []) if isinstance(entry, dict)
+    ]
+    active_roster_specs = [spec for spec in roster_specs if not tracker.is_disabled(spec.name)]
+    eligible_roster = independent_friend_keys(active_roster_specs) if roster_specs else None
     outcome, quorum_failed = build_terminal_outcome(
         mode=args.mode,
         cross=cross,
@@ -649,6 +379,8 @@ def finish_run(
         streak=streak,
         repeat_tracker=tracker.snapshot(),
         budget=budget,
+        claims=review.claims,
+        roster=eligible_roster,
     )
     # Finalization adds fields after the fresh base was bounded. Refit both
     # before RunOutcome validates its input and after it adds terminal fields.

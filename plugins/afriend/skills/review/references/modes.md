@@ -305,14 +305,14 @@ flag; `--unsafe-extra-args` exists only on the command line.
 chose deliberately; overriding silently produces surprise behaviour and
 surprise cost.
 
-`thorough` is uneven by construction — claude reaches `max`, codex `xhigh`,
-agy stops at `high`, ollama has no effort concept at all — which is why the
-report states the effort each friend actually received. Otherwise a weak
-critique from a friend that topped out low reads as a signal about the
+`thorough` is uneven by construction — claude and omp reach `max`, codex
+`xhigh`, agy stops at `high`, ollama has no effort concept at all — which is
+why the report states the effort each friend actually received. Otherwise a
+weak critique from a friend that topped out low reads as a signal about the
 artifact when it is a signal about the flag matrix.
 
 **OpenCode has no separate effort control through afriend.** Its installed CLI
-rejects the former `--variant` flag. Presets leave its configured model/variant
+has no per-run variant flag. Presets leave its configured model/variant
 unchanged and record that no effort levels are available. Pi reports effort as
 unverified because an invalid thinking level warns and still runs.
 
@@ -402,8 +402,7 @@ that cannot enforce denial is `policy-blocked`
 unless the operator explicitly passes the repeatable, required-value
 `--allow-external-tools=PROVIDER` for that run. Use
 `--allow-external-tools=*` only for an explicit global grant. Unknown,
-duplicate, or mixed `*` plus provider grants are invalid; the old valueless
-form is invalid too. No persistent or repository configuration can grant
+duplicate, or mixed `*` plus provider grants — and valueless grants — are invalid. No persistent or repository configuration can grant
 this authority, and these grants do not change provider defaults.
 
 | Flag | Effect |

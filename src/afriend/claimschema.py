@@ -138,14 +138,13 @@ def claim_tier(parsed: dict[str, Any], errors: list[str]) -> int:
     findings = parsed.get("findings")
     if not errors and isinstance(findings, list) and findings:
         return 0
-    if parsed.get("findings") is not None:
-        # `is not None` rather than `in`: strict mode makes a friend send
-        # `findings: null` when it found nothing, and a null container is
-        # not a substantive attempt -- it is the explicit empty marker,
-        # which tier 2 already covers.
-        return 1
     if not errors and parsed.get("no_findings") is True:
+        # Valid explicit empty markers (`{"no_findings": true}`, including
+        # with `findings: null` or `findings: []`) rank at tier 2 so a
+        # substantive-but-broken finding attempt (tier 1) always outranks them.
         return 2
+    if parsed.get("findings") is not None:
+        return 1
     return 3
 
 

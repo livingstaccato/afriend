@@ -200,10 +200,13 @@ def install_abort_handlers(
             return
         aborting[0] = True
         abort_signum["value"] = signum
+        # Only record the signal and wake workers from signal context.
+        # ThreadPoolExecutor.shutdown() acquires _shutdown_lock, which the
+        # interrupted main thread may already hold, so pool cancellation runs
+        # on the main thread in rounds.dispatch_round once it observes
+        # abort_event.
+        _ = active_pool
         abort_event.set()
-        pool = active_pool[0]
-        if pool is not None:
-            pool.shutdown(wait=False, cancel_futures=True)
 
     installed: dict[int, _SignalHandler] = {}
     # SIGTERM is registered but nothing external on Windows ever sends it --

@@ -16,6 +16,7 @@ lookup, capability derivation, and roster resolution entirely (no adapter
 named "fake" ever exists in the registry).
 """
 
+import atexit
 import os
 from pathlib import Path
 import shutil
@@ -24,6 +25,22 @@ import sys
 import tempfile
 
 import pytest
+
+_TEMP_DIRS: list[Path] = []
+
+
+def _cleanup_temp_dirs() -> None:
+    while _TEMP_DIRS:
+        shutil.rmtree(_TEMP_DIRS.pop(), ignore_errors=True)
+
+
+atexit.register(_cleanup_temp_dirs)
+
+
+def _mkdtemp(prefix: str) -> Path:
+    path = Path(tempfile.mkdtemp(prefix=prefix))
+    _TEMP_DIRS.append(path)
+    return path
 
 
 def _make_af_shim() -> Path:
@@ -47,7 +64,7 @@ def _make_af_shim() -> Path:
     already does, which is guaranteed for these tests since they only run
     against an installed (or editable) `afriend`.
     """
-    shim = Path(tempfile.mkdtemp(prefix="af-shim-")) / "afriend_shim.py"
+    shim = _mkdtemp(prefix="af-shim-") / "afriend_shim.py"
     shim.write_text(
         "import sys\nfrom afriend.cli import main\nsys.exit(main(sys.argv[1:]))\n",
         encoding="utf-8",
@@ -77,7 +94,7 @@ def _safe_path_dir() -> Path:
         if agents:
             pytest.skip(f"agent CLIs share git's directory: {agents}")
         return git_dir
-    d = Path(tempfile.mkdtemp(prefix="af-safe-path-"))
+    d = _mkdtemp(prefix="af-safe-path-")
     (d / "git").symlink_to(real_git)
     return d
 
@@ -85,7 +102,7 @@ def _safe_path_dir() -> Path:
 def _env(extra=None):
     env = {
         "PATH": str(_safe_path_dir()),
-        "XDG_CONFIG_HOME": tempfile.mkdtemp(prefix="af-safe-config-"),
+        "XDG_CONFIG_HOME": str(_mkdtemp(prefix="af-safe-config-")),
         "AF_FAKE_FRIEND": f"{sys.executable} {FAKE}",
         # The safe PATH keeps real agent CLIs out of discovery, but an
         # HTTP friend is found by probing an endpoint, not by PATH -- so a

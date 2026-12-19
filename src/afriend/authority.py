@@ -3,12 +3,25 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from .errors import UsageError
 
-if TYPE_CHECKING:
-    from .adapters import Adapter
+
+class AuthorityAdapter(Protocol):
+    """Minimal adapter surface needed to enforce external-tool authority."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def external_tools(self) -> str: ...
+
+    @property
+    def deny_external_tools_argv(self) -> tuple[str, ...]: ...
+
+    @property
+    def external_tool_sources(self) -> tuple[str, ...]: ...
 
 
 class ExternalToolPolicy(StrEnum):
@@ -109,7 +122,7 @@ def enforce_extra_args(policy: AuthorityPolicy, extra_args: list[str] | None) ->
         )
 
 
-def enforce(adapter: "Adapter", policy: ExternalToolPolicy) -> AuthorityDecision:
+def enforce(adapter: AuthorityAdapter, policy: ExternalToolPolicy) -> AuthorityDecision:
     """Decide authority before probing or dispatching an adapter."""
     if policy is ExternalToolPolicy.ALLOW:
         return AuthorityDecision(policy, "explicitly-allowed", (), adapter.external_tool_sources)

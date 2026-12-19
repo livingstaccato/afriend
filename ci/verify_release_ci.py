@@ -20,12 +20,17 @@ REQUIRED_STEPS = {
         "mutation-probe",
         "assert containment tests ran",
     ),
+    "macos": ("pytest",),
     "windows": ("pytest",),
     "Windows startup (claude)": (
         "Install real reviewer CLI",
         "Exercise native startup and expected rejection",
     ),
     "Windows startup (codex)": (
+        "Install real reviewer CLI",
+        "Exercise native startup and expected rejection",
+    ),
+    "Windows startup (kimi)": (
         "Install real reviewer CLI",
         "Exercise native startup and expected rejection",
     ),

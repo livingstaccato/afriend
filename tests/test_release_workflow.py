@@ -225,6 +225,17 @@ def test_every_action_is_pinned_to_a_full_commit_sha():
     assert all(re.fullmatch(r"[0-9a-f]{40}", reference) for reference in references)
 
 
+def test_release_and_test_release_checkouts_pin_github_sha():
+    for text in (workflow_text(), read_test_workflow()):
+        checkouts = re.findall(
+            r"uses:\s+actions/checkout@[^\n]+\n\s+with:\n(?:\s+[^\n]+\n)*",
+            text,
+        )
+        assert checkouts
+        for block in checkouts:
+            assert "ref: ${{ github.sha }}" in block, block
+
+
 @pytest.mark.external
 @pytest.mark.posix_only(reason="runs a POSIX shell script, which Windows cannot execute")
 def test_wheel_asset_verifier_ignores_stale_intermediate_assets():

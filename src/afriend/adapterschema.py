@@ -24,7 +24,9 @@ _MAX_CAPABILITY_PROBE_MARKERS = 16
 _SAFE_CAPABILITY_PROBE_ACTIONS = {"--help", "--version", "help", "version"}
 
 
-def _string_list(path: Path, field: str, value: object, *, nonempty: bool = False) -> list[str]:
+def _string_list(
+    path: Path | str, field: str, value: object, *, nonempty: bool = False
+) -> list[str]:
     """Refuse a scalar where a list of strings belongs.
 
     `list("--sandbox")` is nine single characters, not one flag, and nothing

@@ -1,0 +1,8 @@
+{"type":"session","version":3,"id":"01a28e5f-0e60-7170-8674-2d47da74dd26","timestamp":"2026-12-19T12:55:24.000Z","cwd":"/tmp/work"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"hi\n"}],"attribution":"user","timestamp":1797684924359}}
+{"type":"message_start","message":{"role":"assistant","content":[],"api":"anthropic-messages","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"error","timestamp":1797684924402,"errorStatus":401,"errorMessage":"401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"},\"request_id\":\"req_011CiB7uz4SfFfGbHGRZVvsQ\"}"}}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"anthropic-messages","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"error","timestamp":1797684924402,"errorStatus":401,"errorMessage":"401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"},\"request_id\":\"req_011CiB7uz4SfFfGbHGRZVvsQ\"}","completedAt":1797684924588}}
+{"type":"turn_end","message":{"role":"assistant","content":[],"api":"anthropic-messages","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"error","errorStatus":401,"errorMessage":"401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"},\"request_id\":\"req_011CiB7uz4SfFfGbHGRZVvsQ\"}"},"toolResults":[]}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}

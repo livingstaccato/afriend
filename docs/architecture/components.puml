@@ -35,85 +35,96 @@ skinparam PackageBackgroundColor #F1F8F8
 skinparam PackageFontColor #4F7981
 skinparam PackageFontSize 13
 skinparam PackageFontStyle bold
+skinparam nodesep 22
+skinparam ranksep 34
+top to bottom direction
 
 title afriend — module architecture
 
-package "Entry" {
-  rectangle "cli.py\n<size:11>thin entry + re-exports</size>" as CLI
-  rectangle "cliargs.py\n<size:11>parser, friend specs</size>" as ARGS
-  rectangle "commands/run.py + environment.py\n<size:11>run orchestration + scope warning</size>" as RUN
-  rectangle "commands/doctor.py\n<size:11>readiness diagnostics</size>" as DOC
+package "Entry & commands" as PKG_ENTRY {
+  rectangle "cli.py\n<size:11>thin entry</size>" as CLI
+  rectangle "cliargs.py\n<size:11>10 subcommands</size>" as ARGS
+  rectangle "commands/run.py + run_loop.py\n<size:11>run orchestration + scope warning</size>" as RUN
+  rectangle "commands/resume.py + runmeta*.py\n<size:11>halt state, runmeta_contract.py, checkpoint</size>" as RESUME
+  rectangle "commands/doctor.py + status.py + plan.py + runs.py\n<size:11>readiness, status, plan, pruning</size>" as DOC
+  rectangle "commands/init.py + providers.py + profiles.py + context.py\n<size:11>setup, provider policy, profiles, context</size>" as ADMIN
 }
 
-package "Roster & contract" {
+package "Roster & contract" as PKG_ROSTER {
   rectangle "commands/friends.py + roster.py\n<size:11>selection, model provenance, host roles, lenses</size>" as ROSTER
-  rectangle "providerconfig.py\n<size:11>persistent enable/model policy</size>" as PCONFIG
+  rectangle "providerconfig.py + configstore.py\n<size:11>persistent enable/model + session policy</size>" as PCONFIG
+  rectangle "reviewcontext.py + qualification.py\n<size:11>context composition + independence rules</size>" as RCTX
   rectangle "readiness.py\n<size:11>effective provider admission</size>" as READY
-  rectangle "authority.py\n<size:11>provider-scoped tool grants</size>" as AUTH
-  rectangle "adapters.py\n<size:11>argv + capability</size>" as ADAPT
-  rectangle "trust.py\n<size:11>allowlist, denied flags</size>" as TRUST
+  rectangle "authority.py + trust.py\n<size:11>tool grants, allowlist, denied flags</size>" as AUTH
+  rectangle "adapters.py\n<size:11>TOML adapters, argv + capability</size>" as ADAPT
   rectangle "paths.py\n<size:11>bundled asset lookup</size>" as PATHS
 }
 
-package "Execute" {
-  rectangle "prompt.py\n<size:11>lens prose → prompt</size>" as PROMPT
-  rectangle "isolation.py\n<size:11>snapshot, worktrees</size>" as ISO
-  rectangle "workspaceassets.py\n<size:11>digest-pinned harness staging</size>" as WSA
-  rectangle "sandbox.py + childenv.py\n<size:11>OS policy, resolver binds + env allowlist</size>" as SANDBOX
-  rectangle "dispatch.py\n<size:11>argv → process</size>" as DISP
-  rectangle "spawn.py + procgroup.py / wingroup.py\n<size:11>process group (POSIX) or Job Object (Windows), reaping</size>" as SPAWN
-  rectangle "http_transport.py\n<size:11>bounded endpoint process</size>" as HTTPX
+package "Execute" as PKG_EXEC {
+  rectangle "prompt.py + isolation.py\n<size:11>lens prose → prompt; snapshot + worktrees</size>" as PROMPT
+  rectangle "dispatch.py + providerruntime.py\n<size:11>argv → process, ephemeral CLI homes</size>" as DISP
+  rectangle "workspaceassets.py + sandbox.py + childenv.py\n<size:11>harness staging, OS sandbox, env allowlist</size>" as SANDBOX
+  rectangle "spawn.py + procgroup.py / wingroup.py\n<size:11>process group / Job Object, reaping</size>" as SPAWN
+  rectangle "http_transport.py\n<size:11>bounded HTTP worker</size>" as HTTPX
   rectangle "progress.py\n<size:11>startup roster + stderr status</size>" as PROGRESS
 }
 
-package "Interpret & record" {
-  rectangle "normalize.py\n<size:11>envelope, JSON recovery</size>" as NORM
-  rectangle "claimschema.py\n<size:11>payload validation</size>" as SCHEMA
-  rectangle "merge.py\n<size:11>exact-merge, aliases</size>" as MERGE
-  rectangle "rounds.py + commands/crossexam.py\n<size:11>parallel critique + judging</size>" as ROUNDS
-  rectangle "ledger.py\n<size:11>append-only records</size>" as LEDGER
+package "Interpret & record" as PKG_RECORD {
+  rectangle "rounds.py + commands/crossexam*.py\n<size:11>parallel critique + blind judging</size>" as ROUNDS
+  rectangle "normalize.py + claimschema.py\n<size:11>envelope, JSON recovery + validation</size>" as NORM
+  rectangle "merge.py + orchestrator.py\n<size:11>exact-merge, synthesis, aliases</size>" as MERGE
+  rectangle "verdicts.py + resolutions.py\n<size:11>verdict state + claim dispositions</size>" as VERDICT
+  rectangle "events.py + ledger.py\n<size:11>events.jsonl + append-only claims.jsonl</size>" as LEDGER
+  rectangle "runstore.py + secureio.py\n<size:11>private run dir + atomic writes</size>" as STORE
   rectangle "report.py\n<size:11>ranked report.md</size>" as REPORT
-  rectangle "runstore.py\n<size:11>run dir layout</size>" as STORE
 }
 
-database "assets/\nadapters · harnesses · lenses\nentrypoints/ (four skills)" as ASSETS #F6E7C8
-cloud "exec friend CLIs\nclaude · codex · Antigravity (agy) · opencode · pi" as FRIENDS #D9E8D5
-cloud "Ollama HTTP endpoint" as HTTP #D9E8D5
+together {
+  database "assets/\nadapters · harnesses · lenses\nentrypoints/ (four skills)" as ASSETS #F6E7C8
+  cloud "exec friend CLIs\nclaude · codex · kimi · omp\nAntigravity (agy) · opencode · pi" as FRIENDS #D9E8D5
+  cloud "Ollama HTTP\nendpoint" as HTTP #D9E8D5
+}
+
+' Force a readable 2-tier stack instead of one ultra-wide horizontal ribbon
+PKG_ENTRY -[hidden]down-> PKG_ROSTER
+PKG_ROSTER -[hidden]down-> PKG_EXEC
+PKG_EXEC -[hidden]down-> PKG_RECORD
+PKG_RECORD -[hidden]down-> FRIENDS
 
 CLI --> ARGS
 CLI --> RUN
+CLI --> RESUME
 CLI --> DOC
+CLI --> ADMIN
 
-RUN --> ROSTER : resolve model provenance
-RUN --> AUTH
-RUN --> PROMPT
-RUN --> ISO
-RUN --> ROUNDS
-RUN --> MERGE
-RUN --> STORE : persist model provenance
-RUN --> PROGRESS : startup provenance
-
-ARGS --> AUTH
 ARGS --> ROSTER : CLI arguments
-ROSTER --> ADAPT
-ROSTER --> READY
-ROSTER --> TRUST
+RUN --> ROSTER : resolve model provenance
+RUN --> RESUME
+RUN --> RCTX
+RUN --> PROMPT
+RUN --> ROUNDS
+RUN --> PROGRESS : startup provenance
+RUN --> STORE : persist model provenance
+
+ADMIN --> PCONFIG
+ADMIN --> RCTX
+DOC --> READY
+
 PCONFIG --> ROSTER : provider setting
+ROSTER --> READY
+ROSTER --> ADAPT
 READY --> PCONFIG
 READY --> AUTH
 READY --> ADAPT
-DOC --> READY
 
 PATHS --> ASSETS
 ADAPT ..> PATHS
 PROMPT ..> PATHS
-WSA ..> PATHS
+SANDBOX ..> PATHS
 
 ROUNDS --> DISP
 DISP --> ADAPT
 DISP --> AUTH
-DISP --> TRUST
-DISP --> WSA
 DISP --> SANDBOX
 DISP --> SPAWN
 DISP --> HTTPX
@@ -121,9 +132,11 @@ SPAWN --> FRIENDS
 SPAWN --> NORM
 HTTPX --> HTTP
 HTTPX --> NORM
-NORM --> SCHEMA
 
+ROUNDS --> VERDICT
+ROUNDS --> MERGE
 MERGE --> LEDGER
+VERDICT --> LEDGER
 STORE --> LEDGER
 STORE --> REPORT : report model provenance
 REPORT --> LEDGER

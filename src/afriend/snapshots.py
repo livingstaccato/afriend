@@ -5,14 +5,18 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, MutableMapping
 import dataclasses
 from dataclasses import dataclass
+import errno
 import hashlib
+import os
 from pathlib import Path
-import stat
 import subprocess
+import sys
 
-from . import isolation
+from . import childenv, isolation
 from .errors import UsageError
 from .execresolve import git_executable
+from .jsonio import MAX_JSON_FILE_BYTES
+from .secureio import secure_open_directory, secure_open_read, secure_validate_directory
 from .snapshotvalidation import (
     COMMIT_RE,
     HASH_RE,
@@ -49,7 +53,10 @@ def _unavailable(detail: str) -> UsageError:
 def _git(repo: Path, *args: str) -> str:
     try:
         result = subprocess.run(
-            [git_executable(), "-C", str(repo), *args], capture_output=True, text=True
+            [git_executable(), *isolation.SAFE_GIT_CONFIG, "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            env=childenv.protect_executable_search(os.environ),
         )
     except OSError as exc:
         raise _unavailable(str(exc)) from exc
@@ -59,25 +66,60 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def _stream_sha256(path: Path, *, max_bytes: int = MAX_JSON_FILE_BYTES) -> str:
+    """Hash a regular file safely via secureio with a bounded streaming read."""
+    descriptor = secure_open_read(path, root=path.parent)
+    try:
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(descriptor, 64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise OSError(
+                    errno.EFBIG,
+                    f"artifact exceeds the {max_bytes}-byte limit",
+                    str(path),
+                )
+            digest.update(chunk)
+        return "sha256:" + digest.hexdigest()
+    finally:
+        os.close(descriptor)
+
+
 def resume_frozen_artifact(run_dir: Path) -> Path:
     artifact_dir = run_dir / "artifact"
     try:
-        entries = list(artifact_dir.iterdir())
+        if sys.platform == "win32":
+            secure_validate_directory(artifact_dir, root=run_dir)
+            names = [entry.name for entry in artifact_dir.iterdir()]
+        else:
+            descriptor = secure_open_directory(artifact_dir, root=run_dir)
+            try:
+                names = os.listdir(descriptor)  # noqa: PTH208
+            finally:
+                os.close(descriptor)
     except OSError as exc:
         raise _unavailable(
             f"frozen artifact directory is unavailable: {artifact_dir}: {exc}"
         ) from exc
-    if len(entries) != 1:
+    if len(names) != 1:
         raise _unavailable(
-            f"frozen artifact directory must contain exactly one entry; found {len(entries)}"
+            f"frozen artifact directory must contain exactly one entry; found {len(names)}"
         )
-    frozen = entries[0]
+    frozen = artifact_dir / names[0]
     try:
-        mode = frozen.lstat().st_mode
+        file_fd = secure_open_read(frozen, root=run_dir)
     except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENOTDIR, errno.ENXIO):
+            raise _unavailable(
+                f"frozen artifact must be one non-symlink regular file: {frozen}"
+            ) from exc
         raise _unavailable(f"frozen artifact is unavailable: {frozen}: {exc}") from exc
-    if not stat.S_ISREG(mode):
-        raise _unavailable(f"frozen artifact must be one non-symlink regular file: {frozen}")
+    else:
+        os.close(file_fd)
     return frozen
 
 
@@ -130,6 +172,7 @@ def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
         result = subprocess.run(
             [
                 git_executable(),
+                *isolation.SAFE_GIT_CONFIG,
                 "-C",
                 str(repo),
                 "cat-file",
@@ -137,6 +180,7 @@ def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
                 f"{commit}:{relative.as_posix()}",
             ],
             capture_output=True,
+            env=childenv.protect_executable_search(os.environ),
         )
     except OSError as exc:
         raise UsageError(
@@ -153,8 +197,17 @@ def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
 def _resume_commit_blob(repo: Path, commit: str, source_path: str) -> bytes:
     try:
         result = subprocess.run(
-            [git_executable(), "-C", str(repo), "cat-file", "blob", f"{commit}:{source_path}"],
+            [
+                git_executable(),
+                *isolation.SAFE_GIT_CONFIG,
+                "-C",
+                str(repo),
+                "cat-file",
+                "blob",
+                f"{commit}:{source_path}",
+            ],
             capture_output=True,
+            env=childenv.protect_executable_search(os.environ),
         )
     except OSError as exc:
         raise _unavailable(f"cannot read saved commit artifact: {exc}") from exc
@@ -208,7 +261,7 @@ class SnapshotIdentity:
         relative = binding[0] if binding is not None else None
         source_target = binding[1] if binding is not None else None
         try:
-            actual_digest = "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+            actual_digest = _stream_sha256(artifact)
         except OSError as exc:
             raise UsageError(
                 f"cannot create snapshot: artifact is unreadable: {artifact}: {exc}"
@@ -354,7 +407,7 @@ class SnapshotIdentity:
 
     def verify(self, frozen: Path) -> SnapshotIdentity:
         try:
-            actual_hash = "sha256:" + hashlib.sha256(frozen.read_bytes()).hexdigest()
+            actual_hash = _stream_sha256(frozen)
         except OSError as exc:
             raise _unavailable(
                 f"frozen artifact is missing or unreadable: {frozen}: {exc}"
