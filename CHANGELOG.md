@@ -352,12 +352,13 @@ CLI's own dependencies are readable without widening the grant past that one
 package. Layouts that hoist dependencies beside the package (bun or yarn
 global, pnpm's store, a local `npm i`) are not covered yet.
 
-**Internal planning docs removed.** The implementation plans, review records,
-verification reports and feature design specs under `docs/superpowers/` were
-working notes, not user documentation, and are no longer in the tree; git
-history keeps them. The approved design spec moved to `docs/design-spec.md`,
-which the `§N` markers in the code refer to. The friend eval still rebuilds its
-artifact from the commit `evals/friends/provenance.json` names.
+**Internal planning docs and the design spec removed.** The implementation
+plans, review records, verification reports, feature design specs and the
+original design spec were working notes, not user documentation, and are no
+longer in the tree. The `§N` markers in the code cite sections of that retired
+spec. The friend eval keeps the one revision it needs as
+`evals/friends/spec-v2.md`, checked against its recorded digest, and no longer
+reads git history.
 
 ## 0.13.0
 
