@@ -62,6 +62,13 @@ field = "part.text"
 type = "error"
 field = "error.data.message"
 
+# A routing failure carries its message one level up -- captured from
+# opencode 2.5.1 refusing an unknown variant (tests/fixtures/
+# opencode_variant_unavailable.ndjson).
+[[envelope.error_rules]]
+type = "error"
+field = "error.message"
+
 # §12.2: opencode declares no readonly_argv, so it runs under OS-level
 # confinement and must be told where its own configuration and credentials
 # live -- a sandbox missing a credential path does not fail loudly, it makes

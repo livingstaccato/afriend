@@ -35,6 +35,7 @@ from .contracts import PayloadContract
 from .envelopes import (
     Envelope,
     envelope_error,
+    stop_reason,
     strip_ansi,
     unwrap_envelope_answers,
 )
@@ -149,6 +150,34 @@ def drop_trailing_commas(text: str) -> str:
         cursor = stop
     out.append(text[cursor:])
     return "".join(out)
+
+
+NO_ANSWER = "no answer"
+# What a stop reason means, where the word alone would leave a reader guessing.
+_STOP_MEANING = {"length": "the model hit its output or context-length limit"}
+
+
+def no_answer_reason(detail: str) -> str:
+    """A failure that is the ABSENCE of an answer, not a malformed one.
+
+    A friend that ran out of context, timed out or printed nothing used to be
+    reported by whatever the raw scan of its CLI's wrapper said -- 15 of 22
+    "payload has no 'verdicts' array" failures in one run store were pi
+    streams with no answer event at all (#8). One prefix, so a reader and a
+    tally can tell the two kinds apart.
+    """
+    return f"{NO_ANSWER}: {detail}"
+
+
+def _no_answer_detail(raw: str, envelope: Envelope) -> str:
+    detail = "the friend's output held no answer event"
+    reason = stop_reason(raw, envelope)
+    if reason:
+        meaning = _STOP_MEANING.get(reason)
+        detail += f"; its last turn stopped on {reason!r}"
+        if meaning:
+            detail += f" ({meaning})"
+    return detail
 
 
 def _with_reported_error(result: NormalizeResult, raw: str, envelope: Envelope) -> NormalizeResult:
@@ -330,6 +359,8 @@ def normalize(
     reshape wins, mirroring the precedence above. It runs only after a
     failure, so a payload that already succeeded is never touched.
     """
+    if not strip_ansi(raw).strip():
+        return NormalizeResult(None, [no_answer_reason("the friend printed nothing")], False)
     result = _normalize(raw, envelope, structured_output, contract)
     if result.succeeded or contract.salvage is None:
         return result
@@ -400,7 +431,8 @@ def _normalize(
     """
     if envelope is not None:
         unwrapped_result: NormalizeResult | None = None
-        for answer in unwrap_envelope_answers(raw, envelope):
+        answers = unwrap_envelope_answers(raw, envelope)
+        for answer in answers:
             # Extract and validate the whole event before visiting an older
             # one. Fences only establish precedence within that event.
             result = _normalize_text(answer, False, contract)
@@ -432,5 +464,17 @@ def _normalize(
             )
         ):
             raw_result = unwrapped_result
+        if (
+            not answers
+            and not raw_result.succeeded
+            and (raw_result.payload is None or contract.container_key not in raw_result.payload)
+        ):
+            # Nothing the envelope reads as an answer, and the raw scan found
+            # only the CLI's own wrapper: the friend did not answer. Saying
+            # what the wrapper lacked would describe the wrapper. The wrapper
+            # stays as the payload: failures.classify reads auth and quota
+            # markers from it.
+            reason = no_answer_reason(_no_answer_detail(raw, envelope))
+            raw_result = NormalizeResult(raw_result.payload, [reason], False)
         return _with_reported_error(raw_result, raw, envelope)
     return _normalize_text(raw, structured_output, contract)

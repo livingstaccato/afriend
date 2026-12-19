@@ -121,6 +121,14 @@ where = "message.stopReason"
 equals = "error"
 field = "message.errorMessage"
 
+# Why the last assistant turn ended, read only to explain a stream with no
+# answer (see pi.toml: omp is pi's fork and writes the same message_end).
+[[envelope.stop_rules]]
+type = "message_end"
+where = "message.role"
+equals = "assistant"
+field = "message.stopReason"
+
 # Text-mode fallback when invoked without --output-schema: assistant text
 # blocks on a settled stop turn (same stopReason == "stop" gate as pi.toml so
 # aborted or truncated turns cannot smuggle a partial answer). Declared BEFORE
