@@ -434,6 +434,8 @@ def test_snapshot_fields_and_history_have_deterministic_order(halted_run):
         "predecessor",
         "source_path",
         "artifact_bound_to_snapshot",
+        "base_commit",
+        "base_dirty",
     ]
     assert meta["snapshot_history"] == [identity.to_dict()]
 

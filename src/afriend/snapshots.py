@@ -40,6 +40,8 @@ _SNAPSHOT_FIELDS = frozenset(
         "predecessor",
         "source_path",
         "artifact_bound_to_snapshot",
+        "base_commit",
+        "base_dirty",
     }
 )
 
@@ -196,6 +198,11 @@ class SnapshotIdentity:
     predecessor: str | None = None
     source_path: str | None = None
     artifact_bound_to_snapshot: bool = False
+    # The branch commit the snapshot commit was built on, and whether the
+    # snapshot's tree differs from it. None on runs recorded before these
+    # fields existed (and base_commit is None for an unborn HEAD).
+    base_commit: str | None = None
+    base_dirty: bool | None = None
 
     @classmethod
     def create(
@@ -240,7 +247,11 @@ class SnapshotIdentity:
         if repo_root is not None and source_artifact is not None and relative is None:
             return cls(None, None, None, str(artifact), digest, predecessor)
         captured_repo = repo_root
-        commit = isolation.snapshot_commit(captured_repo) if captured_repo is not None else None
+        commit: str | None = None
+        base_commit: str | None = None
+        base_dirty: bool | None = None
+        if captured_repo is not None:
+            commit, base_commit, base_dirty = isolation.snapshot_commit_with_base(captured_repo)
         if commit is not None:
             _validate_commit(commit)
             if relative is not None:
@@ -272,6 +283,8 @@ class SnapshotIdentity:
             predecessor,
             relative.as_posix() if relative is not None else None,
             relative is not None,
+            base_commit,
+            base_dirty,
         )
 
     @classmethod
@@ -294,6 +307,8 @@ class SnapshotIdentity:
         artifact_hash = _required_string(raw, "artifact_hash")
         predecessor = _optional_string(raw, "predecessor")
         source_path = _optional_string(raw, "source_path") if "source_path" in raw else None
+        base_commit = _optional_string(raw, "base_commit") if "base_commit" in raw else None
+        base_dirty = None if raw.get("base_dirty") is None else _optional_bool(raw, "base_dirty")
         stored_binding = _optional_bool(raw, "artifact_bound_to_snapshot")
         artifact_bound = source_path is not None if stored_binding is None else stored_binding
         if (repo_text is None) != (commit is None):
@@ -306,6 +321,8 @@ class SnapshotIdentity:
             _validate_commit(commit)
         if tree is not None:
             _validate_commit(tree, "tree")
+        if base_commit is not None:
+            _validate_commit(base_commit, "base_commit")
         if predecessor is not None and (
             COMMIT_RE.fullmatch(predecessor) is None and HASH_RE.fullmatch(predecessor) is None
         ):
@@ -342,6 +359,8 @@ class SnapshotIdentity:
             predecessor,
             source_path,
             artifact_bound,
+            base_commit,
+            base_dirty,
         )
 
     @classmethod
@@ -429,6 +448,8 @@ class SnapshotIdentity:
             "predecessor": self.predecessor,
             "source_path": self.source_path,
             "artifact_bound_to_snapshot": self.artifact_bound_to_snapshot,
+            "base_commit": self.base_commit,
+            "base_dirty": self.base_dirty,
         }
 
 
