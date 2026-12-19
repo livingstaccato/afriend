@@ -229,10 +229,16 @@ pass = [
 # 40319 + 40, so `inputOther` is the uncached input, the two cache fields are
 # the rest of the input, and `output` includes thinking. Every usage.record
 # in 33 local sessions has usageScope "turn"; one per model call, summed.
+# `scope` guards that sum: a usage.record carrying any other usageScope (a
+# session or cumulative figure a later kimi might add beside the per-turn
+# ones) is skipped rather than counted twice, while a record with no
+# usageScope at all is still read.
 [usage]
 source = "session-log"
 match_field = "type"
 match = "usage.record"
+scope_field = "usageScope"
+scope = "turn"
 input = ["usage.inputOther", "usage.inputCacheRead", "usage.inputCacheCreation"]
 cache_read = ["usage.inputCacheRead"]
 output = ["usage.output"]

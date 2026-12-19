@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**kimi's token usage counts only per-turn records.** The `[usage]` table can
+now name a `scope_field` and `scope`; kimi's reads `usageScope = "turn"`, so a
+session or cumulative `usage.record` a later kimi writes beside the per-turn
+ones is skipped instead of double-counted. A record without `usageScope` is
+still read.
+
 **An end-to-end test proves a hostile repository's configuration stays out.**
 `afriend run --repo` against a repository committing `opencode.json`,
 `.opencode/opencode.json`, `.mcp.json` and `.kimi-code/mcp.json`, beside

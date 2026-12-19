@@ -19,6 +19,7 @@ trimmed on 2026-12-19 from real raw captures in a local run store: the
 usage-bearing events only, message text removed, every number untouched.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -212,6 +213,10 @@ def test_fake_friend_spec_sums_steps():
         {"output": ["usage.y"]},
         {"unavailable": ""},
         {},
+        {"input": ["a"], "output": ["b"], "scope_field": "usageScope"},
+        {"input": ["a"], "output": ["b"], "scope": "turn"},
+        {"input": ["a"], "output": ["b"], "scope_field": 1, "scope": "turn"},
+        {"unavailable": "none", "scope_field": "s", "scope": "turn"},
     ],
 )
 def test_malformed_usage_tables_are_refused(table):
@@ -363,3 +368,39 @@ def test_an_unknown_usage_source_is_refused():
 def test_a_specless_whole_object_cli_keeps_the_generic_reason():
     """claude has no match event, so there is no event to name."""
     assert usage.extract('{"result": "x"}', REGISTRY["claude"].usage) == (None, usage.NOT_REPORTED)
+
+
+def _kimi_record(scope, inp, out):
+    line = {
+        "type": "usage.record",
+        "usage": {"inputOther": inp, "output": out, "inputCacheRead": 0, "inputCacheCreation": 0},
+    }
+    if scope is not None:
+        line["usageScope"] = scope
+    return json.dumps(line)
+
+
+def test_kimi_counts_only_per_turn_usage_records_never_a_session_total():
+    """A usage.record with any usageScope but "turn" is a figure that already
+    includes the per-turn ones: summing it too would double-count."""
+    raw = "\n".join(
+        [
+            _kimi_record("turn", 100, 10),
+            _kimi_record("turn", 200, 20),
+            _kimi_record("session", 300, 30),
+        ]
+    )
+    assert usage.extract(raw, REGISTRY["kimi"].usage) == (_tokens(300, 0, 30, turns=2), None)
+
+
+def test_kimi_usage_records_without_a_scope_are_still_counted():
+    raw = "\n".join([_kimi_record(None, 100, 10), _kimi_record("turn", 5, 1)])
+    assert usage.extract(raw, REGISTRY["kimi"].usage) == (_tokens(105, 0, 11, turns=2), None)
+
+
+def test_only_out_of_scope_records_leave_usage_unreported():
+    raw = _kimi_record("session", 300, 30)
+    assert usage.extract(raw, REGISTRY["kimi"].usage) == (
+        None,
+        usage.missing_event_reason("usage.record", usage.SESSION_LOG),
+    )

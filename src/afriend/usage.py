@@ -89,6 +89,8 @@ _KEYS = frozenset(
         "count_turns",
         "unavailable",
         "source",
+        "scope_field",
+        "scope",
     }
 )
 
@@ -109,6 +111,13 @@ class UsageSpec:
     count_turns: bool = False
     unavailable: str = ""
     source: str = "stdout"
+    # A matching event whose `scope_field` is present and differs from
+    # `scope` is skipped: a CLI that also logs a cumulative or per-session
+    # figure beside its per-call one must not have both summed. An event
+    # without the field is counted, so an older CLI that never wrote it is
+    # read as before.
+    scope_field: str = ""
+    scope: str = ""
 
 
 # The test-only "fake" cli has no adapter, so its shape is declared here,
@@ -147,10 +156,14 @@ def parse_usage(data: object, *, source: Path | str = "adapter") -> UsageSpec | 
     count_turns = data.get("count_turns", False)
     if not isinstance(count_turns, bool):
         raise UsageError(f"{source}: usage.count_turns must be true or false")
+    scope_field = data.get("scope_field", "")
+    scope = data.get("scope", "")
     for key, value in (
         ("match_field", match_field),
         ("match", match),
         ("unavailable", unavailable),
+        ("scope_field", scope_field),
+        ("scope", scope),
     ):
         if not isinstance(value, str):
             raise UsageError(f"{source}: usage.{key} must be a string")
@@ -159,6 +172,8 @@ def parse_usage(data: object, *, source: Path | str = "adapter") -> UsageSpec | 
         raise UsageError(f"{source}: usage.source must be one of {list(_SOURCES)}")
     if bool(match_field) != bool(match):
         raise UsageError(f"{source}: usage.match_field and usage.match go together")
+    if bool(scope_field) != bool(scope):
+        raise UsageError(f"{source}: usage.scope_field and usage.scope go together")
     spec = UsageSpec(
         match_field=match_field,
         match=match,
@@ -170,6 +185,8 @@ def parse_usage(data: object, *, source: Path | str = "adapter") -> UsageSpec | 
         count_turns=count_turns,
         unavailable=unavailable,
         source=source_value,
+        scope_field=scope_field,
+        scope=scope,
     )
     declared = bool(
         spec.input
@@ -179,7 +196,7 @@ def parse_usage(data: object, *, source: Path | str = "adapter") -> UsageSpec | 
         or spec.turns
         or spec.count_turns
     )
-    if spec.unavailable and (declared or match_field):
+    if spec.unavailable and (declared or match_field or scope_field):
         raise UsageError(f"{source}: usage.unavailable excludes every other usage key")
     if not spec.unavailable and not (spec.input and spec.output):
         raise UsageError(
@@ -221,6 +238,11 @@ def _events(raw: str, spec: UsageSpec) -> Iterator[dict[str, Any]]:
             yield event
 
 
+def _out_of_scope(event: Mapping[str, Any], spec: UsageSpec) -> bool:
+    value = _dotted_get(event, spec.scope_field)
+    return value is not None and value != spec.scope
+
+
 def _count(value: object) -> int | None:
     if type(value) is int and 0 <= value <= _MAX_TOKENS:
         return value
@@ -257,6 +279,8 @@ def extract(raw: str, spec: UsageSpec | None) -> tuple[dict[str, int | None] | N
     matched = False
     for event in _events(raw, spec):
         if spec.match_field and _dotted_get(event, spec.match_field) != spec.match:
+            continue
+        if spec.scope_field and _out_of_scope(event, spec):
             continue
         matched = True
         for name, paths in (
