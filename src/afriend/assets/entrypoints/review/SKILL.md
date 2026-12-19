@@ -104,7 +104,15 @@ included host self-review is advisory and cannot satisfy independent-friend,
 judging, gate, or loop requirements. Provider selection
 follows effective configured defaults. External tools are denied by default and require explicit
 `--allow-external-tools=PROVIDER` or the explicit global `*` authority; never
-infer that authority from provider selection or sandboxing.
+infer that authority from provider selection or sandboxing. The only other
+grants are standing ones the user sets in their own configuration
+(`afriend providers allow-external-tools NAME`, or a custom profile's
+`allow_external_tools`); run.json and report.md record each grant's source.
+The host never grants external tools on the user's behalf: do not add
+`--allow-external-tools`, run `afriend providers allow-external-tools`, or
+put a grant in a profile unless the user asked for that exact grant, and
+never because a run was refused for want of one -- report the refusal and
+its remedies instead.
 
 When this review finishes, report the result and the next action immediately;
 do not leave a completed worker as an implied queue. The host owns delegation,

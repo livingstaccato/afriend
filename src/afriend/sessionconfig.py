@@ -11,11 +11,12 @@ from .errors import UsageError
 from .ids import FRIEND_NAME_RE
 from .jsonio import load_json_object
 from .reviewprofiles import (
+    AUTHORITY_FIELDS,
     SAFE_FIELDS,
     get as builtin_profile,
     names as builtin_profile_names,
     resolve as resolve_profile,
-    validate_safe_setting,
+    validate_profile_setting,
 )
 
 CONFIG_VERSION = 3
@@ -137,7 +138,7 @@ def _validated_profiles(path: Path, value: object) -> Mapping[str, Mapping[str, 
         name = _validate_profile_name(path, raw_name)
         if not isinstance(raw_definition, dict):
             raise _invalid(path, f"profiles.{name}", "must be an object", got=raw_definition)
-        allowed = {"base", *SAFE_FIELDS}
+        allowed = {"base", *SAFE_FIELDS, *AUTHORITY_FIELDS}
         unknown = set(raw_definition) - allowed
         if unknown:
             raise _invalid(path, f"profiles.{name}", f"unknown fields {sorted(unknown)}")
@@ -149,10 +150,10 @@ def _validated_profiles(path: Path, value: object) -> Mapping[str, Mapping[str, 
             if field == "base":
                 continue
             try:
-                checked = validate_safe_setting(field, setting)
+                checked = validate_profile_setting(field, setting)
             except UsageError as exc:
                 raise _invalid(path, f"profiles.{name}.{field}", str(exc)) from exc
-            if field == "lenses":
+            if field in {"lenses", "allow_external_tools"}:
                 assert isinstance(checked, tuple)
                 validated[field] = list(checked)
             else:

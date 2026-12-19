@@ -387,8 +387,7 @@ CLI default. For example, OpenCode's generic provider/model identifier can be
 selected explicitly:
 
 ```bash
-afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol \
-  --allow-external-tools=opencode
+afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol
 ```
 
 Without an explicit model, OpenCode is recorded as `OpenCode CLI default (no --model passed; exact model not verified)`: that is a provider CLI default, not a verified backend identity.
@@ -415,8 +414,12 @@ that cannot enforce denial is `policy-blocked`
 unless the operator explicitly passes the repeatable, required-value
 `--allow-external-tools=PROVIDER` for that run. Use
 `--allow-external-tools=*` only for an explicit global grant. Unknown,
-duplicate, or mixed `*` plus provider grants — and valueless grants — are invalid. No persistent or repository configuration can grant
-this authority, and these grants do not change provider defaults.
+duplicate, or mixed `*` plus provider grants — and valueless grants — are invalid. No repository configuration can grant
+this authority, and these grants do not change provider defaults. The user's
+own configuration can hold a standing grant per provider (`afriend providers
+allow-external-tools NAME`) or per custom profile (`allow_external_tools`);
+each grant's source is recorded, and the host never grants on the user's
+behalf.
 
 | Flag | Effect |
 |---|---|

@@ -4,6 +4,12 @@
 outbound TCP ports an OS-confined friend may connect to -- see netpolicy.
 They live here, under `$XDG_CONFIG_HOME/afriend`, and nowhere else: the
 repository under review must never be able to widen a friend's egress.
+
+`allow_external_tools` (per provider, never for every provider at once) is
+the operator's standing grant of that provider's own MCP servers, plugins and
+tools -- what `run --allow-external-tools=NAME` grants for one run. It lives
+here for the same reason: neither the reviewed repository nor a host agent
+can write it.
 """
 
 from collections.abc import Iterable, Iterator, Mapping
@@ -19,7 +25,7 @@ from .trust import MODEL_RE
 CONFIG_VERSION = 1
 _TOP_LEVEL_KEYS = frozenset({"version", "providers"})
 _OPTIONAL_TOP_LEVEL_KEYS = frozenset({"default_ports"})
-_PROVIDER_KEYS = frozenset({"enabled", "model", "ports"})
+_PROVIDER_KEYS = frozenset({"enabled", "model", "ports", "allow_external_tools"})
 _NO_VALUE = object()
 MAX_PROVIDER_CONFIG_BYTES = 256 * 1024
 
@@ -29,6 +35,7 @@ class ProviderSetting:
     enabled: bool = True
     model: str | None = None
     ports: tuple[int, ...] | None = None
+    allow_external_tools: bool = False
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,10 @@ class ProviderPolicy:
 
     def setting(self, name: str) -> ProviderSetting:
         return self.providers.get(name, ProviderSetting())
+
+    def external_tool_grants(self) -> tuple[str, ...]:
+        """Providers the operator granted external tools to, standing."""
+        return tuple(name for name, s in sorted(self.providers.items()) if s.allow_external_tools)
 
 
 def config_path(env: Mapping[str, str] | None = None) -> Path:
@@ -135,7 +146,12 @@ def load(known: Iterable[str], env: Mapping[str, str] | None = None) -> Provider
             raise _invalid(path, f"{field}.enabled", "must be a boolean", got=enabled)
         model = _validate_model(path, f"{field}.model", raw_setting.get("model"))
         ports = _validate_ports(path, f"{field}.ports", raw_setting.get("ports"))
-        settings[name] = ProviderSetting(enabled=enabled, model=model, ports=ports)
+        grant = raw_setting.get("allow_external_tools", False)
+        if not isinstance(grant, bool):
+            raise _invalid(path, f"{field}.allow_external_tools", "must be a boolean", got=grant)
+        settings[name] = ProviderSetting(
+            enabled=enabled, model=model, ports=ports, allow_external_tools=grant
+        )
     default_ports = _validate_ports(path, "default_ports", data.get("default_ports"))
     return ProviderPolicy(settings, default_ports or ())
 
@@ -144,6 +160,8 @@ def setting_payload(setting: ProviderSetting) -> dict[str, object]:
     payload: dict[str, object] = {"enabled": setting.enabled, "model": setting.model}
     if setting.ports is not None:
         payload["ports"] = list(setting.ports)
+    if setting.allow_external_tools:
+        payload["allow_external_tools"] = True
     return payload
 
 
@@ -233,4 +251,22 @@ def set_ports(
             return
         settings = dict(policy.providers)
         settings[name] = replace(policy.setting(name), ports=validated)
+        _write_locked(replace(policy, providers=settings), env)
+
+
+def set_external_tools(
+    name: str,
+    allowed: bool,
+    *,
+    known: Iterable[str],
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Record or withdraw the operator's standing external-tool grant for `name`."""
+    known_names = set(known)
+    path = config_path(env)
+    _known_provider(name, known_names, path)
+    with _update_lock(env):
+        policy = load(known_names, env)
+        settings = dict(policy.providers)
+        settings[name] = replace(policy.setting(name), allow_external_tools=allowed)
         _write_locked(replace(policy, providers=settings), env)

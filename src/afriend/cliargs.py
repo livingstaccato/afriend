@@ -511,6 +511,13 @@ def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     for action in ("enable", "disable", "clear-model"):
         action_p = provider_sub.add_parser(action)
         action_p.add_argument("name", metavar="NAME")
+    for action, verb in (("allow-external-tools", "grant"), ("deny-external-tools", "withdraw")):
+        grant_p = provider_sub.add_parser(
+            action,
+            help=f"{verb} NAME's standing access to its own MCP servers, plugins and tools "
+            "(user configuration only; `run --allow-external-tools` grants one run)",
+        )
+        grant_p.add_argument("name", metavar="NAME")
     models_p = provider_sub.add_parser("models")
     models_p.add_argument("name", metavar="NAME", nargs="?")
     models_p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -551,6 +558,20 @@ def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
         profile_p.add_argument("--max-calls", type=int, default=None, metavar="N")
         profile_p.add_argument("--max-wall-clock", type=int, default=None, metavar="SECONDS")
         profile_p.add_argument("--max-loop-iterations", type=int, default=None, metavar="N")
+        grant_group = profile_p.add_mutually_exclusive_group()
+        grant_group.add_argument(
+            "--allow-external-tools",
+            action="append",
+            default=None,
+            metavar="PROVIDER",
+            help="runs using this profile let PROVIDER use its own MCP servers, plugins "
+            "and tools (repeatable; replaces the profile's list)",
+        )
+        grant_group.add_argument(
+            "--no-external-tools",
+            action="store_true",
+            help="this profile grants no provider external tools (overrides its base)",
+        )
     profiles_sub.choices["create"].set_defaults(base_required=True)
     profiles_sub.add_parser("delete").add_argument("name", metavar="NAME")
     profiles_sub.add_parser("set-default").add_argument("name", metavar="NAME")

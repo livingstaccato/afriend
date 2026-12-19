@@ -17,7 +17,7 @@ import os
 import threading
 from typing import Any
 
-from .. import netpolicy, providerconfig
+from .. import grants, netpolicy, providerconfig
 from ..adapters import Adapter, FriendSpec, load_adapters, validate_effort
 from ..authority import AuthorityPolicy, enforce_extra_args
 from ..paths import ADAPTER_DIR
@@ -56,11 +56,9 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     not leave either permanently changed.
     """
     registry = load_adapters(ADAPTER_DIR)
-    authority_policy = getattr(args, "_resume_authority_policy", None)
-    if authority_policy is None:
-        authority_policy = AuthorityPolicy.from_grants(
-            getattr(args, "allow_external_tools", []), registry
-        )
+    provider_policy = providerconfig.load(registry)
+    # This run's flags plus the operator's standing grants (grants.py).
+    authority_policy = grants.effective_policy(args, registry, provider_policy)
     # Egress ports come from the operator's user configuration and this
     # run's own flags, never from the repository (see netpolicy). Applied on
     # a resume too: `--allow-port` is a security grant the resume must repeat
@@ -70,7 +68,7 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
         run_net_ports=netpolicy.normalize_ports(
             getattr(args, "allow_port", None) or (), source="--allow-port"
         ),
-        user_net_ports=providerconfig.load(registry).net_ports(),
+        user_net_ports=provider_policy.net_ports(),
     )
     # AF_FAKE_FRIEND keeps the end-to-end tests off real CLIs and, critically,
     # off any metered provider. `--friend fake:<mode>` runs

@@ -86,6 +86,7 @@ def test_doctor_projects_excluded_uncontrolled_host_without_enforcement(monkeypa
             "auth_classifiable": adapter.auth.declared(),
             "effort": adapter.effort_kind,
             "external_tools": "uncontrolled",
+            "external_tool_grant": None,
             "model": None,
             "name": provider,
             "readonly": False,

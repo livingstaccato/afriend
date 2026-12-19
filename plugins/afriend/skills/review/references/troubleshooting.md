@@ -70,13 +70,30 @@ cannot enforce that strategy, readiness is
 `policy-blocked` and the process is not launched. `afriend doctor` names the
 denial limitation.
 
+How each provider denies them: claude, codex, pi and omp by argv
+(`external_tools=deny-argv`); opencode and kimi by launching on a private
+configuration that carries none of the user's or the repository's MCP
+servers, plugins, hooks or tools (`external_tools=isolated-config`; the
+measurements are in each adapter file); Ollama has none. Only Antigravity
+(`agy`) stays `external_tools=uncontrolled`, because a reviewed repository's
+`.agents/mcp_config.json` starts MCP servers that nothing can turn off.
+
 `--allow-external-tools=PROVIDER` is a required-value, repeatable per-run
-opt-in, not a persistent setting. `--allow-external-tools=*` is the explicit
-global form. Unknown, duplicate, mixed `*` plus provider, or valueless grants fail before
-dispatch. The grant may expose
+opt-in. `--allow-external-tools=*` is the explicit global form. Unknown,
+duplicate, mixed `*` plus provider, or valueless grants fail before dispatch.
+A standing grant lives only in the user's own configuration, never in the
+reviewed repository: `afriend providers allow-external-tools NAME` (withdraw
+with `deny-external-tools NAME`), or `allow_external_tools` in a custom review
+profile (`afriend profiles create trusted --base balanced
+--allow-external-tools agy`), so a "trusted" profile can grant what the
+default does not. Grants are unioned; `afriend doctor`, `afriend providers
+list`, run.json (`external_tool_grant_sources`) and report.md name the source
+of each. The host never grants on the user's behalf. A grant may expose
 provider-managed integrations that the runner cannot inventory completely,
-and it does not change provider defaults. A resume never restores authority:
-repeat the same normalized grant set exactly on the resume command line.
+and grants do not change provider defaults. A resume never restores
+authority from run.json: repeat the same normalized `--allow-external-tools`
+set exactly on the resume command line; the user configuration is re-read,
+and a profile's grants are not re-applied (use a provider grant instead).
 
 `--unsafe-extra-args` requires `--i-accept-unsandboxed` and the global `*`
 grant; a provider-scoped grant is insufficient because arbitrary extra flags

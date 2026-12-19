@@ -29,6 +29,15 @@ class ExternalToolPolicy(StrEnum):
     ALLOW = "allow"
 
 
+# Where an external-tool grant came from, recorded in run.json and report.md.
+# Every source is the operator's own: this run's command line, the user-level
+# provider configuration, or a user-level review profile. Nothing under the
+# reviewed repository can grant, and no host agent grants on the user's behalf.
+GRANT_SOURCE_RUN_FLAG = "run flag --allow-external-tools"
+GRANT_SOURCE_USER_CONFIG = "user provider configuration"
+GRANT_SOURCE_PROFILE_PREFIX = "review profile "
+
+
 @dataclass(frozen=True)
 class AuthorityPolicy:
     """Run-wide provider grants, normalized for comparison and audit."""
@@ -41,6 +50,11 @@ class AuthorityPolicy:
     # from the repository under review.
     run_net_ports: tuple[int, ...] = ()
     user_net_ports: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    # Standing grants from the operator's user-level configuration, as
+    # (provider, source) pairs: `afriend providers allow-external-tools NAME`
+    # and a review profile's `allow_external_tools`. They widen this run's
+    # flag grants; they never narrow them, and never carry '*'.
+    standing_grants: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         values = tuple(self.allowed_providers)
@@ -51,6 +65,12 @@ class AuthorityPolicy:
         if "*" in values and values != ("*",):
             raise UsageError("--allow-external-tools='*' must be used alone")
         object.__setattr__(self, "allowed_providers", tuple(sorted(values)))
+        standing: dict[str, str] = {}
+        for provider, source in self.standing_grants:
+            if not provider or provider == "*" or not source:
+                raise UsageError("a standing external-tool grant must name one provider")
+            standing.setdefault(provider, source)
+        object.__setattr__(self, "standing_grants", tuple(sorted(standing.items())))
 
     @classmethod
     def deny_all(cls) -> "AuthorityPolicy":
@@ -90,9 +110,25 @@ class AuthorityPolicy:
     def audit_summary(self) -> str:
         if self.allows_all:
             return "allow"
-        if self.allowed_providers:
+        if self.allowed_providers or self.standing_grants:
             return "scoped-allow"
         return "deny"
+
+    def grant_source(self, name: str) -> str | None:
+        """Where `name`'s grant comes from, the run flag first; None if denied."""
+        if self.allows_all or name in self.allowed_providers:
+            return GRANT_SOURCE_RUN_FLAG
+        return dict(self.standing_grants).get(name)
+
+    def grant_sources(self) -> dict[str, str]:
+        """Every effective grant and its source; '*' stands for every provider."""
+        sources = dict(self.standing_grants)
+        sources.update(dict.fromkeys(self.allowed_providers, GRANT_SOURCE_RUN_FLAG))
+        return dict(sorted(sources.items()))
+
+    @property
+    def effective_grants(self) -> tuple[str, ...]:
+        return tuple(self.grant_sources())
 
     @property
     def summary(self) -> str:
@@ -107,7 +143,7 @@ class AuthorityPolicy:
         return tuple(sorted(ports))
 
     def for_provider(self, name: str) -> ExternalToolPolicy:
-        if self.allows_all or name in self.allowed_providers:
+        if self.grant_source(name) is not None:
             return ExternalToolPolicy.ALLOW
         return ExternalToolPolicy.DENY
 

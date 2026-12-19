@@ -37,8 +37,13 @@ Distinguish persistent defaults from per-run `--enable-provider` and
 `--disable-provider` overrides. External-tool authority is a third, separate
 layer: provider selection follows effective configured defaults and external tools remain denied by
 default unless the user explicitly supplies `--allow-external-tools=PROVIDER`
-or global `--allow-external-tools=*`. That authority neither changes defaults
-nor follows from provider enablement. The host's own role (excluded by
+or global `--allow-external-tools=*`, or has set a standing grant in their own
+configuration: `afriend providers allow-external-tools NAME` (withdraw with
+`afriend providers deny-external-tools NAME`) or a custom profile's
+`allow_external_tools`. That authority neither changes defaults nor follows
+from provider enablement. Set or change a standing grant only when the user
+asks for that exact grant for that exact provider; never as a way past a
+`policy-blocked` refusal, and never on the user's behalf. The host's own role (excluded by
 default, advisory with `--include-self`, the same under every host) does not
 alter these boundaries.
 
@@ -65,12 +70,15 @@ afriend profiles create focused --base quick --timeout 300
 afriend profiles set-default focused
 ```
 
-Custom profiles inherit a built-in or custom base and can hold only review-safe
+Custom profiles inherit a built-in or custom base and can hold review-safe
 mode, preset, lenses, `max_friends`, `require_friends`, timeout,
 `qualification_policy`, and
-round/iteration ceilings. They cannot encode a provider, `--friend`, model,
-credential, environment forwarding, external-tool authority, unsafe arguments,
-or sandbox exception. Make a persistent change only for the exact
+round/iteration ceilings, plus one authority field: `allow_external_tools`,
+the providers a run with this profile grants external tools
+(`--allow-external-tools NAME`, repeatable; `--no-external-tools` clears it).
+Built-in profiles grant nothing. A profile cannot encode a provider,
+`--friend`, model, credential, environment forwarding, unsafe arguments, or
+sandbox exception, and its grant is not re-applied on resume. Make a persistent change only for the exact
 user-requested selection; use `--profile NAME` for a per-run choice.
 
 Built-in profiles map to modes: `quick` keeps one report fan-out, `balanced`
@@ -124,8 +132,7 @@ For example, an explicit OpenCode model is a provider-specific request, not a
 verified backend identity:
 
 ```bash
-afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol \
-  --allow-external-tools=opencode
+afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol
 ```
 
 Without an explicit model, OpenCode is recorded as `OpenCode CLI default (no --model passed; exact model not verified)`: that is a provider CLI default, not a verified backend identity.

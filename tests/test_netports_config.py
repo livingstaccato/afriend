@@ -229,7 +229,10 @@ def test_providers_set_and_clear_ports_from_the_command_line(config_home, capsys
     assert payload["default_ports"] == [3128]
     assert payload["base_ports"] == list(netpolicy.BASE_PORTS)
     _code, out = _cli("providers", "list", capsys=capsys)
-    assert "pi\tenabled\tmodel: default\tports: +443,8080" in out.out.splitlines()
+    assert (
+        "pi\tenabled\tmodel: default\tports: +443,8080\texternal tools: denied [deny-argv]"
+        in out.out.splitlines()
+    )
     assert "confined friends may connect to TCP ports 53,443 +3128" in out.out
     assert _cli("providers", "clear-ports", "pi", capsys=capsys)[0] == 0
     assert _cli("providers", "clear-default-ports", capsys=capsys)[0] == 0

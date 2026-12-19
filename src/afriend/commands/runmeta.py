@@ -99,7 +99,11 @@ def _base_meta(
         "artifact_hash": digest,
         "friends": friends_meta,
         "external_tool_policy": authority_policy.audit_summary,
-        "external_tool_grants": list(authority_policy.allowed_providers),
+        # Every effective grant, and where each came from: this run's flag,
+        # the user provider configuration, or a review profile. The flag
+        # grants alone are `invocation.allow_external_tools`.
+        "external_tool_grants": list(authority_policy.effective_grants),
+        "external_tool_grant_sources": authority_policy.grant_sources(),
         "downgrades": downgrades,
         "invocation": {
             "artifact": str(artifact),
@@ -171,6 +175,12 @@ def _resolve_fresh_profile(args: argparse.Namespace) -> None:
         args.mode = profile.mode
     explicit: set[str] = set(getattr(args, "_profile_settings_explicit", set()))
     for field, value in profile.settings.items():
+        if field == "allow_external_tools":
+            # A standing grant, kept apart from this run's own flags so
+            # run.json can say which one granted (see grants.py).
+            assert isinstance(value, (list, tuple))
+            args._profile_external_tools = tuple(value)
+            continue
         target = "lens" if field == "lenses" else field
         if target not in explicit:
             if field == "lenses":

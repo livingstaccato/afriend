@@ -4,7 +4,7 @@ import argparse
 import concurrent.futures
 import json
 
-from .. import netpolicy, providerconfig
+from .. import grants, netpolicy, providerconfig
 from ..adapters import Adapter, load_adapters
 from ..errors import UsageError
 from ..models import list_models, resolve_provider
@@ -86,17 +86,32 @@ def cmd_providers(args: argparse.Namespace) -> int:
         providerconfig.set_ports(None, ports, known=known)
     elif action == "clear-default-ports":
         providerconfig.set_ports(None, None, known=known)
+    elif action in {"allow-external-tools", "deny-external-tools"}:
+        allowed = action == "allow-external-tools"
+        providerconfig.set_external_tools(args.name, allowed, known=known)
+        print(_grant_notice(registry[args.name], allowed))
     elif action != "list":
         raise UsageError(f"unknown providers action: {action!r}")
 
     if action != "list":
         return 0
     policy = providerconfig.load(known)
+    authority = grants.default_run_policy(registry, policy)
     payload: dict[str, object] = {
         "version": providerconfig.CONFIG_VERSION,
         "providers": {
             name: providerconfig.setting_payload(setting)
             for name, setting in sorted(policy.providers.items())
+        },
+        # The grant a plain `afriend run` would carry for each provider, and
+        # its source: this configuration or the default review profile.
+        "external_tools": {
+            name: {
+                "control": registry[name].external_tools,
+                "granted": authority.grant_source(name) is not None,
+                "source": authority.grant_source(name),
+            }
+            for name in sorted(policy.providers)
         },
         # What a confined friend may connect to beyond each one's proxy:
         # the base set plus this configuration (`run --allow-port` adds more).
@@ -110,7 +125,12 @@ def cmd_providers(args: argparse.Namespace) -> int:
             state = "enabled" if setting.enabled else "disabled"
             model = setting.model if setting.model is not None else "default"
             extra = f"\tports: +{_ports(setting.ports)}" if setting.ports else ""
-            print(f"{name}\t{state}\tmodel: {model}{extra}")
+            source = authority.grant_source(name)
+            tools = f"granted ({source})" if source else "denied"
+            print(
+                f"{name}\t{state}\tmodel: {model}{extra}\t"
+                f"external tools: {tools} [{registry[name].external_tools}]"
+            )
         default = f" +{_ports(policy.default_ports)}" if policy.default_ports else ""
         print(f"confined friends may connect to TCP ports {_ports(netpolicy.BASE_PORTS)}{default}")
     return 0
@@ -118,3 +138,21 @@ def cmd_providers(args: argparse.Namespace) -> int:
 
 def _ports(ports: tuple[int, ...] | None) -> str:
     return ",".join(str(port) for port in ports or ())
+
+
+def _grant_notice(adapter: Adapter, allowed: bool) -> str:
+    if not allowed:
+        return (
+            f"{adapter.name}: standing external-tool grant withdrawn; runs deny it unless "
+            "--allow-external-tools or the selected profile grants it"
+        )
+    note = (
+        "it cannot deny them itself, so without a grant it does not run"
+        if adapter.external_tools == "uncontrolled"
+        else "it would otherwise run with them denied"
+    )
+    return (
+        f"{adapter.name}: every run now lets this provider use its own MCP servers, plugins "
+        f"and tools with your credentials ({note}). Withdraw with "
+        f"`afriend providers deny-external-tools {adapter.name}`."
+    )

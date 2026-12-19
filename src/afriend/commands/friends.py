@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 
-from .. import execresolve, providerconfig, rosterfile
+from .. import execresolve, grants, providerconfig, rosterfile
 from ..adapters import Adapter, FriendSpec, ModelSource, validate_roster_uniqueness
 from ..authority import DENY_ALL, AuthorityPolicy, enforce
 from ..cliargs import _specs_from_flags
@@ -606,9 +606,7 @@ def resolve_friends(
 ) -> ResolvedRoster:
     """Apply §10.1's precedence and return the roster a run will use."""
     if authority_policy is None:
-        authority_policy = AuthorityPolicy.from_grants(
-            getattr(args, "allow_external_tools", []), registry
-        )
+        authority_policy = grants.effective_policy(args, registry)
     # §10.1's precedence, strongest last: adapter defaults, then --preset,
     # then a roster file, then --friend. Each layer only fills what the one
     # above it left unset, so an operator can keep a roster and still

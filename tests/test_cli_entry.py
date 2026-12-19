@@ -84,8 +84,9 @@ def test_providers_cli_human_list_is_clear_and_sorted(tmp_path):
     *lines, footer = listed.stdout.splitlines()
     assert lines == sorted(lines)
     assert footer == "confined friends may connect to TCP ports 53,443"
-    assert "codex\tenabled\tmodel: default" in lines
-    assert "ollama\tenabled\tmodel: default" in lines
+    assert "codex\tenabled\tmodel: default\texternal tools: denied [deny-argv]" in lines
+    assert "ollama\tenabled\tmodel: default\texternal tools: denied [none]" in lines
+    assert "agy\tenabled\tmodel: default\texternal tools: denied [uncontrolled]" in lines
 
 
 def test_providers_cli_reports_unknown_provider_as_usage_error(tmp_path):

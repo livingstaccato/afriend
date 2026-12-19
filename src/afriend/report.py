@@ -143,8 +143,14 @@ def _external_authority_lines(run_meta: dict[str, Any]) -> list[str]:
     elif policy == "scoped-allow":
         status = "scoped-allow"
         grants = run_meta.get("external_tool_grants", [])
+        sources = run_meta.get("external_tool_grant_sources")
+        sources = sources if isinstance(sources, dict) else {}
         rendered_grants = (
-            ", ".join(_escape_cell(str(name)) for name in grants)
+            ", ".join(
+                _escape_cell(str(name))
+                + (f" ({_escape_cell(str(sources[name]))})" if name in sources else "")
+                for name in grants
+            )
             if isinstance(grants, list)
             else ""
         )

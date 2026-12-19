@@ -19,7 +19,13 @@ def _empty_settings() -> Mapping[str, object]:
 
 @dataclass(frozen=True)
 class ReviewProfile:
-    """A named run-mode default with no provider or authority controls."""
+    """A named run-mode default.
+
+    Built-in profiles carry no authority. A custom profile -- the operator's
+    own, in user-level session configuration -- may additionally name
+    providers to grant external tools (`allow_external_tools`), so a
+    "trusted" profile can grant what the default profile does not.
+    """
 
     name: str
     mode: str
@@ -41,6 +47,28 @@ SAFE_FIELDS: Final[frozenset[str]] = frozenset(
         "qualification_policy",
     }
 )
+
+
+# Fields that confer authority. Accepted only in custom profiles, validated
+# against the installed adapters at run time, and never restored on resume
+# (a resumed run's profile is provenance, not a current-session input).
+AUTHORITY_FIELDS: Final[frozenset[str]] = frozenset({"allow_external_tools"})
+
+
+def validate_profile_setting(field: str, value: object) -> object:
+    """Validate one custom-profile setting, including authority fields."""
+    if field == "allow_external_tools":
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            raise UsageError("profile allow_external_tools must be a list of provider names")
+        if "*" in value:
+            raise UsageError(
+                "profile allow_external_tools must name providers; '*' is a per-run "
+                "flag only (--allow-external-tools='*')"
+            )
+        if len(value) != len(set(value)):
+            raise UsageError("profile allow_external_tools contains a duplicate provider")
+        return tuple(sorted(value))
+    return validate_safe_setting(field, value)
 
 
 _BUILTINS: Final[Mapping[str, ReviewProfile]] = MappingProxyType(

@@ -17,6 +17,7 @@ from typing import Any
 from .. import (
     execresolve,
     filelock,
+    grants,
     http_transport,
     netpolicy,
     providerconfig,
@@ -132,6 +133,30 @@ def _drop_kept_isolation(entry: Path) -> None:
         (entry / worktreeledger.LEDGER_NAME).unlink(missing_ok=True)
 
 
+def _row(
+    name: str,
+    assessed: FriendReadiness,
+    adapter: Adapter,
+    cap: Capability,
+    authority_policy: AuthorityPolicy,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "status": _compact_status(assessed, adapter),
+        "state": assessed.state.value,
+        "reason": assessed.reason,
+        "schema": cap.schema,
+        "readonly": cap.readonly,
+        "effort": cap.effort,
+        "external_tools": cap.external_tools,
+        # The standing grant a plain run would carry, and where it is set.
+        "external_tool_grant": authority_policy.grant_source(name),
+        "where": assessed.where,
+        "model": assessed.model,
+        "auth_classifiable": adapter.auth.declared(),
+    }
+
+
 def _rows(
     registry: dict[str, Adapter],
     readiness: dict[str, FriendReadiness],
@@ -158,39 +183,11 @@ def _rows(
                 external_tool_sources=adapter.external_tool_sources,
                 deny_external_tools_argv=adapter.deny_external_tools_argv,
             )
-            rows.append(
-                {
-                    "name": name,
-                    "status": _compact_status(assessed, adapter),
-                    "state": assessed.state.value,
-                    "reason": assessed.reason,
-                    "schema": cap.schema,
-                    "readonly": cap.readonly,
-                    "effort": cap.effort,
-                    "external_tools": cap.external_tools,
-                    "where": assessed.where,
-                    "model": assessed.model,
-                    "auth_classifiable": adapter.auth.declared(),
-                }
-            )
+            rows.append(_row(name, assessed, adapter, cap, authority_policy))
             continue
         if assessed.state is ReadinessState.POLICY_BLOCKED:
             cap = Capability(False, False, adapter.effort_kind)
-            rows.append(
-                {
-                    "name": name,
-                    "status": _compact_status(assessed, adapter),
-                    "state": assessed.state.value,
-                    "reason": assessed.reason,
-                    "schema": cap.schema,
-                    "readonly": cap.readonly,
-                    "effort": cap.effort,
-                    "external_tools": cap.external_tools,
-                    "where": assessed.where,
-                    "model": assessed.model,
-                    "auth_classifiable": adapter.auth.declared(),
-                }
-            )
+            rows.append(_row(name, assessed, adapter, cap, authority_policy))
             continue
         if adapter.transport == "http":
             # Capability comes from the same source real dispatch uses;
@@ -198,21 +195,7 @@ def _rows(
             cap = http_transport.capability_for(
                 adapter, enforce(adapter, authority_policy.for_provider(name))
             )
-            rows.append(
-                {
-                    "name": name,
-                    "status": _compact_status(assessed, adapter),
-                    "state": assessed.state.value,
-                    "reason": assessed.reason,
-                    "schema": cap.schema,
-                    "readonly": cap.readonly,
-                    "effort": cap.effort,
-                    "external_tools": cap.external_tools,
-                    "where": assessed.where,
-                    "model": assessed.model,
-                    "auth_classifiable": adapter.auth.declared(),
-                }
-            )
+            rows.append(_row(name, assessed, adapter, cap, authority_policy))
             continue
         # capability is always what build_argv reports for a repo-scoped
         # probe spec, never re-derived by hand -- the same rule real
@@ -230,21 +213,7 @@ def _rows(
         _, _, cap = build_argv(
             adapter, probe, prompt_file, schema_file, authority_policy.for_provider(name)
         )
-        rows.append(
-            {
-                "name": name,
-                "status": _compact_status(assessed, adapter),
-                "state": assessed.state.value,
-                "reason": assessed.reason,
-                "schema": cap.schema,
-                "readonly": cap.readonly,
-                "effort": cap.effort,
-                "external_tools": cap.external_tools,
-                "where": assessed.where,
-                "model": assessed.model,
-                "auth_classifiable": adapter.auth.declared(),
-            }
-        )
+        rows.append(_row(name, assessed, adapter, cap, authority_policy))
     return rows
 
 
@@ -292,7 +261,8 @@ def _roster_blocks_host_only(host: str | None) -> str | None:
 def cmd_doctor(args: argparse.Namespace) -> int:
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
-    authority_policy = AuthorityPolicy.deny_all()
+    # Standing grants only: what a plain `afriend run` here would carry.
+    authority_policy = grants.default_run_policy(registry, policy)
     host = detect_host(os.environ)
     include_self = effective_host_inclusion(host)
     readiness = assess_all(
@@ -354,6 +324,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 f"{row['name']:10} {row['status']:12} state={row['state']} "
                 f"schema={row['schema']} readonly={row['readonly']} "
                 f"effort={row['effort']} external_tools={row['external_tools']} "
+                f"grant={row['external_tool_grant'] or 'none'} "
                 f"where={row['where']} "
                 f"model={row['model']} reason={row['reason']}"
             )
