@@ -51,7 +51,7 @@ NOT_RECORDED = "not recorded (run predates token usage recording)"
 MAX_REASON_CHARS = 300
 
 
-def missing_event_reason(event: str) -> str:
+def missing_event_reason(event: str, source: str = "stdout") -> str:
     """Why usage is unknown when the event that carries it never appeared.
 
     Distinct from `NOT_REPORTED` (an event with no counts in it) and from an
@@ -61,7 +61,18 @@ def missing_event_reason(event: str) -> str:
     2.1.4 did the last in 75 of 88 captured runs, exiting 0 right after its
     answer.
     """
+    if source == SESSION_LOG:
+        return (
+            f"no '{event}' event in this run's session log: the CLI recorded no "
+            "model call, or the log could not be found or read"
+        )
     return f"no '{event}' event in this output: the CLI exited or was cut off before printing its usage"
+
+
+# Where the counts are: the CLI's stdout, or a session log the CLI's provider
+# runtime collects (kimi; see sessionusage).
+SESSION_LOG = "session-log"
+_SOURCES = ("stdout", SESSION_LOG)
 
 
 # The largest integer JSON consumers read exactly (outcomes.MAX_JSON_SAFE_INTEGER).
@@ -77,6 +88,7 @@ _KEYS = frozenset(
         "turns",
         "count_turns",
         "unavailable",
+        "source",
     }
 )
 
@@ -96,6 +108,7 @@ class UsageSpec:
     # usage-bearing event per model call and no total of its own.
     count_turns: bool = False
     unavailable: str = ""
+    source: str = "stdout"
 
 
 # The test-only "fake" cli has no adapter, so its shape is declared here,
@@ -141,6 +154,9 @@ def parse_usage(data: object, *, source: Path | str = "adapter") -> UsageSpec | 
     ):
         if not isinstance(value, str):
             raise UsageError(f"{source}: usage.{key} must be a string")
+    source_value = data.get("source", "stdout")
+    if source_value not in _SOURCES:
+        raise UsageError(f"{source}: usage.source must be one of {list(_SOURCES)}")
     if bool(match_field) != bool(match):
         raise UsageError(f"{source}: usage.match_field and usage.match go together")
     spec = UsageSpec(
@@ -153,6 +169,7 @@ def parse_usage(data: object, *, source: Path | str = "adapter") -> UsageSpec | 
         turns=_paths(source, "turns", data.get("turns")),
         count_turns=count_turns,
         unavailable=unavailable,
+        source=source_value,
     )
     declared = bool(
         spec.input
@@ -253,7 +270,9 @@ def extract(raw: str, spec: UsageSpec | None) -> tuple[dict[str, int | None] | N
         if spec.count_turns:
             sums["turns"] = _add(sums["turns"], 1)
     if sums["input"] is None or sums["output"] is None:
-        return None, NOT_REPORTED if matched or not spec.match else missing_event_reason(spec.match)
+        if matched or not spec.match:
+            return None, NOT_REPORTED
+        return None, missing_event_reason(spec.match, spec.source)
     found: dict[str, int | None] = {
         "input_tokens": sums["input"],
         "cache_read_tokens": sums["cache_read"],

@@ -600,6 +600,9 @@ def _dispatch(
             contract=contract,
             env=child_env,
         )
+        # Before cleanup: a confined kimi's session log is in the home that
+        # cleanup removes. Observational; the runtime never raises from it.
+        outcome.usage_log = runtime.usage_log(confined_setup, outcome.stdout, os.environ)
     finally:
         # Any seeded home holds copied provider keys and tokens, and anything
         # in the sandbox could have copied them anywhere it may write -- which

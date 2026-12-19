@@ -40,8 +40,13 @@ external_tool_sources = ["POST /api/generate request body"]
 exit_codes = [401, 403]
 remediation = "the endpoint requires authentication; ollama itself holds no credentials, so the token belongs to whatever proxy fronts it"
 
-# Token usage (#6): ollama's /api/generate reply is documented to carry
-# prompt_eval_count and eval_count, but no captured reply in this repository
-# shows them, so nothing is read until one does.
+# Token usage: `prompt_eval_count` (input) and `eval_count` (output) on the
+# reply, captured from ollama 0.32.14 on 2026-12-19
+# (tests/fixtures/ollama_generate_schema_think.json). The same prompt sent
+# twice reported prompt_eval_count 49 both times, so the count is the whole
+# prompt even when ollama reuses its cache; no cache figure is reported.
+# Thinking is inside eval_count (qwen3, same prompt: 131 with think=true,
+# 9 with think=false) and is not reported separately.
 [usage]
-unavailable = "ollama usage shape is unverified: no captured ollama reply carries token counts"
+input = ["prompt_eval_count"]
+output = ["eval_count"]

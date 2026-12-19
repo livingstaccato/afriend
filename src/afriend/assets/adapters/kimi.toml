@@ -180,7 +180,24 @@ pass = [
   "KIMI_CODE_NO_AUTO_UPDATE",
 ]
 
-# Token usage (#6): none. Neither the captured fixtures nor real kimi 2.5.0
-# runs carry a token count anywhere in `--print` stream-json output.
+# Token usage: not on stdout -- a whole kimi 2.5.0 stream-json run prints
+# `system.version`, the assistant message and `session.resume_hint`, and no
+# count. kimi writes one `usage.record` event per model call to its SESSION
+# LOG instead, which the resume hint names; `source = "session-log"` has the
+# provider runtime collect those lines (see sessionusage.py) before a
+# confined friend's private home is removed. Measured 2026-12-19
+# (tests/fixtures/kimi_session_usage.jsonl):
+#   {"type":"usage.record",...,"usage":{"inputOther":40319,"output":40,
+#    "inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn"}
+# kimi's own `token_counting.turn_recorded` total for that turn is 40359 =
+# 40319 + 40, so `inputOther` is the uncached input, the two cache fields are
+# the rest of the input, and `output` includes thinking. Every usage.record
+# in 33 local sessions has usageScope "turn"; one per model call, summed.
 [usage]
-unavailable = "kimi's stream-json output reports no token usage"
+source = "session-log"
+match_field = "type"
+match = "usage.record"
+input = ["usage.inputOther", "usage.inputCacheRead", "usage.inputCacheCreation"]
+cache_read = ["usage.inputCacheRead"]
+output = ["usage.output"]
+count_turns = true

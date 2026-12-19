@@ -83,8 +83,28 @@ def test_every_shipped_adapter_declares_a_usage_source_or_says_why_not():
         ),
         # agy: cache_read_tokens is larger than input_tokens, so it cannot
         # be a subset of it; its own total_tokens omits the cache.
-        ("agy", "agy_success_response_ok.ndjson", _tokens(16464, 0, 91)),
-        ("agy", "agy_error_captured.ndjson", _tokens(86639 + 438873, 438873, 16061)),
+        # thinking_tokens is inside output_tokens; num_turns is its own count.
+        ("agy", "agy_success_response_ok.ndjson", _tokens(16464, 0, 91, 90, 1)),
+        (
+            "agy",
+            "agy_error_captured.ndjson",
+            _tokens(86639 + 438873, 438873, 16061, 14271, 1),
+        ),
+        # agy 1.6.1, captured 2026-12-19: 16241 + 25 = its own total 16266.
+        ("agy", "agy_result_usage_thinking.ndjson", _tokens(16241, 0, 25, 23, 1)),
+        # omp 19.8.2: pi's turn_end shape, `input` excludes the cache (the
+        # second run's 2049 + 34 + 84784 = its totalTokens 86867) and the
+        # reasoning field is `reasoningTokens`.
+        (
+            "omp",
+            "omp_turn_end_usage.ndjson",
+            _tokens(86833 + 2049 + 84784, 84784, 32 + 34, 30 + 32, 2),
+        ),
+        # ollama 0.32.14: prompt_eval_count and eval_count on the reply.
+        ("ollama", "ollama_generate_schema_think.json", _tokens(23, None, 26)),
+        # kimi 2.5.0: usage.record events from its session log, one per
+        # model call; 40319 + 40 = kimi's own token_counting total 40359.
+        ("kimi", "kimi_session_usage.jsonl", _tokens(40319, 0, 40, turns=1)),
         # pi: one turn_end per model call, summed. message_start/_update/_end
         # repeat the same numbers and must not be counted again.
         ("pi", "pi_success_findings.ndjson", _tokens(2000, 0, 60, turns=1)),
@@ -141,19 +161,15 @@ def test_an_event_without_counts_is_unreported_not_zero(cli, fixture):
     assert reason == usage.NOT_REPORTED
 
 
-@pytest.mark.parametrize(
-    ("cli", "fixture"),
-    [
-        ("kimi", "kimi_success_findings.ndjson"),
-        ("omp", "omp_text_findings.ndjson"),
-        ("ollama", "opencode_text_findings.ndjson"),
-    ],
-)
-def test_adapters_without_a_proven_usage_shape_are_flagged(cli, fixture):
-    found, reason = _extract(cli, fixture)
-    assert found is None
-    assert reason == REGISTRY[cli].usage.unavailable
-    assert cli in reason
+def test_every_shipped_adapter_now_has_a_proven_usage_shape():
+    """kimi (session log), omp and ollama were `unavailable` until their
+    output was captured carrying counts; none is left."""
+    assert [name for name, a in REGISTRY.items() if a.usage.unavailable] == []
+
+
+def test_an_unavailable_declaration_is_still_reported_as_its_reason():
+    spec = usage.parse_usage({"unavailable": "this CLI prints no counts"})
+    assert usage.extract('{"x": 1}', spec) == (None, "this CLI prints no counts")
 
 
 def test_no_spec_at_all_is_unavailable():
@@ -261,7 +277,7 @@ def test_saved_rows_with_and_without_usage_pass_the_resume_contract():
 
 
 def test_reasoning_and_turns_are_absent_not_zero_when_a_cli_does_not_report_them():
-    found, _ = _extract("agy", "agy_success_response_ok.ndjson")
+    found, _ = _extract("ollama", "ollama_generate_schema_think.json")
     assert found is not None
     assert "reasoning_tokens" not in found and "turns" not in found
 
@@ -328,14 +344,20 @@ def test_a_missing_final_usage_event_is_named_not_called_unreported(cli, fixture
     assert reason == usage.missing_event_reason(event)
     assert f"no '{event}' event in this output" in reason
     assert reason != usage.NOT_REPORTED
-    # ...and it is a different statement from "this CLI reports no usage".
-    assert reason != REGISTRY["kimi"].usage.unavailable
 
 
-def test_a_cli_that_reports_no_usage_still_says_so_not_that_an_event_is_missing():
+def test_a_session_log_source_names_the_log_not_the_output():
+    """kimi's counts come from its session log; a run whose log yielded no
+    usage.record says that, not that kimi cut its stdout short."""
     found, reason = _extract("kimi", "kimi_success_findings.ndjson")
     assert found is None
-    assert "no '" not in reason and "reports no token usage" in reason
+    assert reason == usage.missing_event_reason("usage.record", usage.SESSION_LOG)
+    assert "session log" in reason
+
+
+def test_an_unknown_usage_source_is_refused():
+    with pytest.raises(UsageError, match=r"usage\.source"):
+        usage.parse_usage({"source": "elsewhere", "input": ["a"], "output": ["b"]})
 
 
 def test_a_specless_whole_object_cli_keeps_the_generic_reason():

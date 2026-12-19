@@ -233,7 +233,20 @@ pass = [
   "GOOGLE_APPLICATION_CREDENTIALS",
 ]
 
-# Token usage (#6): no captured omp output shows a usage field, so none is
-# declared. A capture showing one is what would change this.
+# Token usage: `message.usage` on every `turn_end`, one per model call,
+# summed -- the same event pi uses. Captured live from omp 19.8.2 on
+# 2026-12-19 (tests/fixtures/omp_turn_end_usage.ndjson, two runs of the same
+# prompt minutes apart). The second run settles what `input` means:
+#   {"input":2049,"output":34,"cacheRead":84784,"cacheWrite":0,
+#    "totalTokens":86867,"reasoningTokens":32}
+# 2049 + 34 + 84784 = 86867, so `input` excludes the cache, as in pi, and
+# reasoning is inside `output` (32 of 34). omp names it `reasoningTokens`
+# where pi says `reasoning`.
 [usage]
-unavailable = "omp usage shape is unverified: no captured omp output carries token counts"
+match_field = "type"
+match = "turn_end"
+input = ["message.usage.input", "message.usage.cacheRead", "message.usage.cacheWrite"]
+cache_read = ["message.usage.cacheRead"]
+output = ["message.usage.output"]
+reasoning = ["message.usage.reasoningTokens"]
+count_turns = true

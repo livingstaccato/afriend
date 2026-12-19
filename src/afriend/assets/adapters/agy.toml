@@ -189,9 +189,18 @@ remediation = "run `agy` interactively to log in, then re-run"
 # agy_error_captured.ndjson. cache_read_tokens can exceed input_tokens, so it
 # is not part of it; agy's own total_tokens is input + output and leaves the
 # cache out. thinking_tokens is already inside output_tokens.
+#
+# Re-measured against agy 1.6.1 on 2026-12-19
+# (tests/fixtures/agy_result_usage_thinking.ndjson): result.usage is
+#   {"input_tokens":16241,"output_tokens":25,"thinking_tokens":23,
+#    "cache_read_tokens":0,"total_tokens":16266}
+# beside "num_turns":1. 16241 + 25 = 16266 with thinking inside output (23 of
+# 25), so thinking_tokens is recorded as reasoning and num_turns as turns.
 [usage]
 match_field = "event"
 match = "result"
 input = ["result.usage.input_tokens", "result.usage.cache_read_tokens"]
 cache_read = ["result.usage.cache_read_tokens"]
 output = ["result.usage.output_tokens"]
+reasoning = ["result.usage.thinking_tokens"]
+turns = ["result.num_turns"]

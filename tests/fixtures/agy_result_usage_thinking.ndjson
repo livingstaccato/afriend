@@ -1,0 +1,1 @@
+{"event":"result","result":{"conversation_id":"187e9697-4717-4ba6-a47d-d7c66193b440","status":"SUCCESS","response":"ok\n","duration_seconds":4.080335395,"num_turns":1,"usage":{"input_tokens":16241,"output_tokens":25,"thinking_tokens":23,"cache_read_tokens":0,"total_tokens":16266}}}

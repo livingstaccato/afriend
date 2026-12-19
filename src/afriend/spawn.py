@@ -195,6 +195,9 @@ class SpawnResult:
     network_egress: str | None = None
     allowed_ports: tuple[int, ...] = ()
     allowed_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Token-usage events the CLI wrote somewhere other than stdout -- kimi's
+    # session log (see sessionusage) -- collected before its home is removed.
+    usage_log: str = ""
 
 
 def _early_failure(
