@@ -99,7 +99,7 @@ Two gates are especially easy to trip:
 
 Live evals are manual, because each makes real model calls on your own
 logins: `make eval-claude` and `make eval-codex` check which skill a host
-selects (`plugins/afriend/evals/README.md`), and `make eval-friends` checks
+selects (`evals/skill-selection/README.md`), and `make eval-friends` checks
 whether friends find the defects a past review found (`evals/friends/README.md`).
 None is part of `make quality`; their scripts' tests run in `make test` with no
 model call.

@@ -1,17 +1,33 @@
-# Activation evals
+# Skill-selection evals
 
 Executable checks for the one thing `make quality` cannot verify: **which
-prompts select an afriend skill, and which must select nothing.**
+prompts select an afriend skill, and which must select nothing**, in Claude
+Code and in Codex.
+
+| path | what it is |
+| --- | --- |
+| `cases/<case>/prompt.md`, `cases/<case>/graders/` | the 18 cases, in `claude plugin eval`'s format; the Codex runner reads the same `prompt.md` files |
+| `expectations.json` | the skill each positive case must select, read by both checkers |
+| `codex/Dockerfile` | the image the Codex eval runs in |
+| `evals.json` | the activation-boundary catalogue the cases were derived from; a pytest fixture, never run against a model |
+| `results/` | gitignored: the staged Claude plugin and each run's results |
+
+None of this ships in the plugin. `claude plugin eval` reads cases from a
+directory below the plugin it loads, so `scripts/run_claude_skill_eval.py`
+stages a copy of `plugins/afriend` under `results/claude-stage/afriend` with
+`cases/` as its `evals/`, runs the harness on that copy, and writes the result
+under `results/claude/<timestamp>/`. Arguments it does not define pass through
+to `claude plugin eval`; `--dry-run` stages and prints the command only.
 
 ```bash
-claude plugin eval plugins/afriend --tag no-activation --runs 1   # must not fire
-claude plugin eval plugins/afriend --tag selector --ablation none --runs 1
-claude plugin eval plugins/afriend --tag narrow   --ablation none --runs 1
+scripts/run_claude_skill_eval.py --runs 1 --tag no-activation          # must not fire
+scripts/run_claude_skill_eval.py --runs 1 --tag selector --ablation none
+scripts/run_claude_skill_eval.py --runs 1 --tag narrow --ablation none
 ```
 
 Each run is a real `claude` child on your own credential and rate limit, so
-the whole suite at the default 3 runs per case is ~54 agent runs. Use
-`--runs 1` while iterating.
+the whole suite at 3 runs per case is ~54 agent runs (`make eval-claude`
+uses `EVAL_RUNS`, default 2). Use `--runs 1` while iterating.
 
 ## Tags
 
@@ -41,17 +57,17 @@ That assertion now lives outside the harness, because the harness cannot
 express it:
 
 ```bash
-claude plugin eval plugins/afriend --ablation none --keep-temp
-scripts/check_eval_skill_selection.py plugins/afriend/evals/results
+scripts/run_claude_skill_eval.py --ablation none --keep-temp --no-publish
+scripts/check_eval_skill_selection.py evals/skill-selection/results/claude
 ```
 
-The target is the **plugin** directory, never the suite directory below it.
-`claude plugin eval plugins/afriend/evals` is accepted and resolves no plugin,
-so every case runs with no afriend skill loaded: the positives all fail with
-"Skill called 0x" and the negatives all pass for the wrong reason, because a
-skill that cannot fire trivially satisfies "must not fire". Results then land
-in `evals/evals/results/` rather than `evals/results/`, which is the visible
-tell.
+`make eval-claude` runs both. The harness's target must be the **plugin**
+directory, never a suite directory below it: pointed at a directory of cases,
+`claude plugin eval` resolves no plugin, so every case runs with no afriend
+skill loaded -- the positives all fail with "Skill called 0x" and the
+negatives all pass for the wrong reason, because a skill that cannot fire
+trivially satisfies "must not fire". The runner always targets its staged
+plugin, and the checker refuses a run that recorded no plugin.
 
 `expectations.json` names the skill each positive case must select. The script
 reads `aggregate-result.json`, which maps each case to the `tracePath` of
@@ -142,7 +158,7 @@ preview, and a `doctor` that the read-only sandbox stopped before it probed
 anything. Nothing was written, but a hidden binary is still a binary, and Codex
 0.154 no longer accepts the approval policy that would have refused it.
 
-`evals/codex/Dockerfile` builds an image holding Codex and nothing else that
+`codex/Dockerfile` builds an image holding Codex and nothing else that
 can call a model. Its base is pinned by digest; Codex defaults to latest, with
 an optional explicit version override. Each run starts a
 container with a read-only root filesystem, every capability dropped,
@@ -173,6 +189,7 @@ or the login is missing. Results and each run's event stream are kept under
 checks all of this against two real Codex runs and a fake `docker`, with no
 model call.
 
-`evals/evals.json` at the repository root is a different thing: a fixture the
-pytest suite checks for internal consistency. It never runs a model. These
-cases were derived from its activation-boundary prompts.
+`evals.json` is a different thing: the activation-boundary catalogue, with
+the skill and outcome each prompt should produce. The pytest suite checks it
+for internal consistency and never runs a model with it. The cases above were
+derived from its prompts.

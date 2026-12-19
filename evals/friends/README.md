@@ -1,6 +1,6 @@
 # Friend eval
 
-The activation evals in `plugins/afriend/evals/` ask whether a host selects
+The skill-selection evals in `evals/skill-selection/` ask whether a host selects
 the right afriend skill. This one asks whether the friends find real defects.
 
 It replays a review that already happened. Revision 2 of the project's design

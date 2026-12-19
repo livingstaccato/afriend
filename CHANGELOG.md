@@ -360,6 +360,17 @@ spec. The friend eval keeps the one revision it needs as
 `evals/friends/spec-v2.md`, checked against its recorded digest, and no longer
 reads git history.
 
+**The evals live in one place, and none ships in the plugin.** The
+skill-selection cases, `expectations.json`, the Codex image and the boundary
+catalogue moved from `plugins/afriend/evals/` and the top of `evals/` to
+`evals/skill-selection/`, beside the friend eval in `evals/friends/`. A
+marketplace install copies `plugins/afriend` whole, so it no longer carries
+eval cases. `claude plugin eval` reads cases from below the plugin it loads, so
+`make eval-claude` now runs `scripts/run_claude_skill_eval.py`, which stages a
+copy of the plugin with the cases beside it under the gitignored
+`evals/skill-selection/results/`, and the checker reads
+`evals/skill-selection/results/claude`.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over

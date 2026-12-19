@@ -321,14 +321,14 @@ def test_docs_index_links_only_to_existing_files():
 
 
 def test_evals_file_is_valid_and_has_cases():
-    data = json.loads((REPO / "evals" / "evals.json").read_text())
+    data = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())
     assert data["skill_name"] == "afriend"
     assert len(data["evals"]) >= 12
     assert all("prompt" in e and "expected_output" in e for e in data["evals"])
 
 
 def test_evals_cover_narrow_positive_and_negative_activation_boundaries():
-    evals = json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+    evals = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())["evals"]
     assert all(type(case.get("should_trigger")) is bool for case in evals)
     positives = [case for case in evals if case["should_trigger"]]
     negatives = [case for case in evals if not case["should_trigger"]]
@@ -354,7 +354,7 @@ def test_evals_cover_narrow_positive_and_negative_activation_boundaries():
 
 
 def test_evals_cover_guided_session_and_focused_current_workflows():
-    cases = json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+    cases = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())["evals"]
     outputs = " ".join(case["expected_output"].lower() for case in cases)
     prompts = " ".join(case["prompt"].lower() for case in cases)
 
@@ -373,7 +373,7 @@ def test_evals_cover_guided_session_and_focused_current_workflows():
 
 
 def test_positive_eval_inputs_resolve_and_direct_selector_matches_plugin_namespace():
-    evals = json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+    evals = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())["evals"]
     positives = [case for case in evals if case["should_trigger"]]
     manifest = json.loads(
         (REPO / "plugins" / "afriend" / ".codex-plugin" / "plugin.json").read_text()

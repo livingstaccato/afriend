@@ -16,12 +16,12 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 MAKEFILE = REPO / "Makefile"
-EVAL_READMES = ("plugins/afriend/evals/README.md", "evals/friends/README.md")
+EVAL_READMES = ("evals/skill-selection/README.md", "evals/friends/README.md")
 # What each target's recipe must run, as `make -n` prints it.
 EVAL_TARGETS = {
     "eval-claude": (
-        "claude plugin eval plugins/afriend --ablation none --keep-temp --no-publish --runs 2",
-        "scripts/check_eval_skill_selection.py plugins/afriend/evals/results",
+        "scripts/run_claude_skill_eval.py --runs 2 --ablation none --keep-temp --no-publish",
+        "scripts/check_eval_skill_selection.py evals/skill-selection/results/claude",
     ),
     "eval-codex-build": ("scripts/run_codex_skill_eval.py build",),
     "eval-codex-login": ("scripts/run_codex_skill_eval.py login",),

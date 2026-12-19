@@ -89,11 +89,12 @@ act-ci: ## Run the CI quality job locally via act (slow; pulls an image first ru
 	env -u DOCKER_HOST act -j quality --matrix python-version:3.13 --rm \
 		--container-options '--init --privileged'
 
-# See plugins/afriend/evals/README.md. The checker reads the newest run under
-# results/ and fails unless every expected case chose its skill in every run.
+# See evals/skill-selection/README.md. The runner stages the plugin with the
+# cases beside it; the checker reads the newest run and fails unless every
+# expected case chose its skill in every run.
 eval-claude: ## Live eval: which skill Claude Code selects, asserted per run
-	claude plugin eval plugins/afriend --ablation none --keep-temp --no-publish --runs $(EVAL_RUNS)
-	python3 scripts/check_eval_skill_selection.py plugins/afriend/evals/results
+	python3 scripts/run_claude_skill_eval.py --runs $(EVAL_RUNS) --ablation none --keep-temp --no-publish
+	python3 scripts/check_eval_skill_selection.py evals/skill-selection/results/claude
 
 # Codex runs in a container holding no other model CLI, logged in to its own
 # account: build and log in once, then run eval-codex.

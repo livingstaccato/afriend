@@ -121,7 +121,9 @@ def test_resume_routes_to_run_without_claim_resolution_inputs():
     assert "does not require a disposition or evidence" in resolve
     resume_eval = next(
         case
-        for case in json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+        for case in json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())[
+            "evals"
+        ]
         if case["prompt"].startswith("afriend resume")
     )
     assert resume_eval["skill"] == "review"

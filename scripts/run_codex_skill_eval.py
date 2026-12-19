@@ -11,7 +11,7 @@ reads `.../plugins/cache/afriend-local/afriend/<version>/skills/<name>/SKILL.md`
 so the first afriend skill file a run reads is the skill it selected, and a
 `no-activation` case must read none.
 
-Codex runs in a container built from evals/codex/Dockerfile:
+Codex runs in a container built from evals/skill-selection/codex/Dockerfile:
 
     scripts/run_codex_skill_eval.py build           # refresh the latest Codex
     scripts/run_codex_skill_eval.py login           # once: the eval's own Codex login
@@ -64,9 +64,10 @@ from types import FrameType
 import uuid
 
 REPO = Path(__file__).resolve().parents[1]
-EVALS = REPO / "plugins" / "afriend" / "evals"
-EXPECTATIONS = EVALS / "expectations.json"
-IMAGE_DIR = REPO / "evals" / "codex"
+SUITE = REPO / "evals" / "skill-selection"
+EVALS = SUITE / "cases"
+EXPECTATIONS = SUITE / "expectations.json"
+IMAGE_DIR = SUITE / "codex"
 CODEX_VERSION = "latest"
 IMAGE = f"afriend-codex-eval:{CODEX_VERSION}"
 VOLUME = "afriend-codex-eval-home"

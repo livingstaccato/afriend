@@ -565,7 +565,7 @@ make eval-codex     # Codex skill activation eval (containerized)
 make eval-friends   # End-to-end defect-finding eval
 ```
 
-See [plugins/afriend/evals/README.md](plugins/afriend/evals/README.md),
+See [evals/skill-selection/README.md](evals/skill-selection/README.md),
 [evals/friends/README.md](evals/friends/README.md), and [AGENTS.md](AGENTS.md).
 
 ---
