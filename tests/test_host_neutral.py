@@ -229,3 +229,143 @@ def test_host_only_report_records_the_downgrade_in_run_json_and_report(monkeypat
     assert rows and all(row["fresh_host_worker"] is True for row in rows)
     report = Path(run_dir / "report.md").read_text()
     assert f"host-only fallback: {host}" in report
+
+
+# --- A configured roster is a deliberate selection --------------------------
+#
+# The user-level roster names providers that are not installed here, and the
+# host's own provider is the one CLI on the machine. `run` keeps the roster
+# (it is the operator's choice) and refuses -- so doctor must not promise a
+# fallback, and the refusal must name the host's provider as the way out.
+
+UNAVAILABLE_ROSTER = """
+[[friend]]
+name = "codex-assumptions"
+cli  = "codex"
+lens = "assumptions"
+
+[[friend]]
+name = "pi-kimi-ops"
+cli  = "pi"
+lens = "ops"
+"""
+
+
+def _user_roster(monkeypatch, tmp_path, text):
+    config = tmp_path / "xdg"
+    (config / "afriend").mkdir(parents=True)
+    path = config / "afriend" / "roster.toml"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    return path
+
+
+def _doctor(monkeypatch, capsys, host):
+    import argparse
+
+    from afriend.commands import doctor as doctor_module
+
+    registry = adapters.load_adapters(ADAPTER_DIR)
+    monkeypatch.setattr(doctor_module, "load_adapters", lambda _path: registry)
+    monkeypatch.setattr(
+        doctor_module.providerconfig,
+        "load",
+        lambda *_a, **_k: ProviderPolicy(
+            {name: ProviderSetting(enabled=True) for name in registry}
+        ),
+    )
+    monkeypatch.setattr(
+        doctor_module.execresolve,
+        "safe_which",
+        lambda name: f"/usr/bin/{name}" if name == host else None,
+    )
+    monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
+    monkeypatch.setenv(MARKERS[host], "session")
+    code = doctor_module.cmd_doctor(argparse.Namespace(json=True, gc=False, out=None))
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("host", ["codex", "claude"])
+def test_doctor_does_not_promise_a_fallback_the_roster_will_not_take(
+    monkeypatch, capsys, tmp_path, host
+):
+    path = _user_roster(
+        monkeypatch,
+        tmp_path,
+        UNAVAILABLE_ROSTER.replace('"codex"', '"agy"').replace("codex-", "agy-"),
+    )
+
+    code, payload = _doctor(monkeypatch, capsys, host)
+
+    assert payload["host_only_fallback"] is None
+    assert f"names no {host} entry" in payload["host_only_fallback_blocked"]
+    assert str(path) in payload["host_only_fallback_blocked"]
+    assert f"--friend {host}:LENS --fresh-host-worker" in payload["host_only_fallback_blocked"]
+    assert code == 3
+
+
+def test_doctor_reports_the_fallback_when_the_roster_names_the_host(monkeypatch, capsys, tmp_path):
+    _user_roster(
+        monkeypatch,
+        tmp_path,
+        UNAVAILABLE_ROSTER + '\n[[friend]]\nname = "claude-red"\ncli  = "claude"\nlens = "red"\n',
+    )
+
+    code, payload = _doctor(monkeypatch, capsys, "claude")
+
+    assert payload["host_only_fallback"] == "claude"
+    assert payload["host_only_fallback_blocked"] is None
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("report", "--friend claude:assumptions --fresh-host-worker"),
+        ("crossexam", "--fresh-host-worker --qualification-policy distinct-sessions"),
+    ],
+)
+def test_a_roster_with_nothing_ready_names_the_hosts_provider(
+    monkeypatch, tmp_path, mode, expected
+):
+    path = _user_roster(monkeypatch, tmp_path, UNAVAILABLE_ROSTER)
+    registry = adapters.load_adapters(ADAPTER_DIR)
+    monkeypatch.setattr(
+        friends_module.providerconfig,
+        "load",
+        lambda *_a, **_k: ProviderPolicy(
+            {name: ProviderSetting(enabled=True) for name in registry}
+        ),
+    )
+    monkeypatch.setattr(
+        friends_module.execresolve,
+        "safe_which",
+        lambda name: "/usr/bin/claude" if name == "claude" else None,
+    )
+    monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
+    monkeypatch.setenv("CLAUDECODE", "1")
+
+    with pytest.raises(NoFriendsError) as excinfo:
+        friends_module.roster_for_run(_args(tmp_path, "claude", "--mode", mode), registry, None, [])
+    message = str(excinfo.value)
+
+    # The roster is kept, not silently replaced by the host...
+    assert "no usable friends from roster after readiness filtering" in message
+    # ...and the refusal says what would work on this machine.
+    assert "The host's own provider, claude, is ready" in message
+    assert expected in message
+    assert f"edit or remove {path}" in message
+
+
+def test_an_unready_friend_list_names_the_hosts_provider(monkeypatch, tmp_path):
+    registry = _only(monkeypatch, "claude")
+    args = _args(tmp_path, "claude", "--friend", "codex:ops")
+
+    with pytest.raises(NoFriendsError) as excinfo:
+        friends_module.roster_for_run(args, registry, None, [])
+    message = str(excinfo.value)
+
+    assert "explicit friend preflight failed" in message
+    assert "--friend claude:" in message
+    assert "--fresh-host-worker" in message
+    assert "name a ready provider with --friend" in message

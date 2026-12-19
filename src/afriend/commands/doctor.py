@@ -20,12 +20,14 @@ from .. import (
     http_transport,
     netpolicy,
     providerconfig,
+    rosterfile,
     sandbox,
     worktreeledger,
 )
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
 from ..claimschema import schema_path
+from ..errors import AfError
 from ..hostonly import host_would_be_ready
 from ..paths import ADAPTER_DIR
 from ..readiness import (
@@ -261,6 +263,32 @@ def _network(policy: providerconfig.ProviderPolicy) -> dict[str, Any]:
     }
 
 
+def _roster_blocks_host_only(host: str | None) -> str | None:
+    """Why a run would NOT take the host-only fallback doctor would report.
+
+    `run` reads the trusted user-level roster file on its own, and a roster
+    is a deliberate selection: it falls back to the host's provider only when
+    it names that provider. Reporting a fallback the configured roster will
+    not use is a promise `run` then breaks with exit 3.
+    """
+    if host is None:
+        return None
+    path = rosterfile.discover()
+    if path is None:
+        return None
+    try:
+        entries = rosterfile.load(path)
+    except (AfError, OSError) as exc:
+        return f"the roster file {path} could not be read ({exc}); fix or remove it"
+    if any(entry.get("cli") == host for entry in entries):
+        return None
+    return (
+        f"the roster file {path} names no {host} entry, so runs use that roster rather "
+        f"than the host's provider; pass --friend {host}:LENS --fresh-host-worker, or edit "
+        f"or remove {path}"
+    )
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
@@ -299,6 +327,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
         else None
     )
+    host_only_blocked = _roster_blocks_host_only(host_only)
+    if host_only_blocked is not None:
+        host_only = None
     network = _network(policy)
 
     if getattr(args, "json", False):
@@ -310,6 +341,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "gc_residue": residue,
                     "usable": usable,
                     "host_only_fallback": host_only,
+                    "host_only_fallback_blocked": host_only_blocked,
                     "network": network,
                 },
                 indent=2,
@@ -331,6 +363,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             for name, value in network["provider_ports"].items()
         )
         print(f"network: egress={network['egress']} ports={ports}{extra}")
+        if host_only_blocked is not None:
+            print(f"host-only: no fallback: {host_only_blocked}")
         if host_only is not None:
             print(
                 f"host-only: {host_only} is the only ready provider and it is the host; "

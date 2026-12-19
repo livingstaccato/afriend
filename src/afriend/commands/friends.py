@@ -24,7 +24,14 @@ from ..adapters import Adapter, FriendSpec, ModelSource, validate_roster_uniquen
 from ..authority import DENY_ALL, AuthorityPolicy, enforce
 from ..cliargs import _specs_from_flags
 from ..errors import NoFriendsError, UsageError
-from ..hostonly import HostOnlyError, fallback_note, judging_refusal, promote_to_fresh_workers
+from ..hostonly import (
+    HostOnlyError,
+    fallback_note,
+    host_provider_ready,
+    judging_refusal,
+    promote_to_fresh_workers,
+    selection_remedy,
+)
 from ..ids import validate_friend_name
 from ..presets import default_preset, effort_for, no_effort_note, unverifiable_note
 from ..prompt import available_lenses
@@ -524,6 +531,72 @@ def _apply_roster_overrides(
     return specs
 
 
+def _host_only_report(
+    exc: HostOnlyError,
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    provider_policy: providerconfig.ProviderPolicy,
+    host_provider: str | None,
+    authority_policy: AuthorityPolicy,
+    lenses: list[str],
+    invocation_model: str | None,
+    downgrades: list[str],
+) -> tuple[list[FriendSpec], str | None]:
+    """Report on a host-only machine: fresh host-provider workers, recorded.
+
+    Report applies no evidence rule, so the machine still gets a review: the
+    same selection with the host admitted, then promoted to fresh workers --
+    separate executions, never the invoking session -- and recorded as the
+    downgrade it is. Judging modes refuse, naming the ways out.
+    """
+    if args.mode not in DEGRADED_MODES:
+        raise NoFriendsError(judging_refusal(exc.host, args.mode, lenses)) from exc
+    admitted = argparse.Namespace(**{**vars(args), "include_self": True})
+    specs, roster_source = _select_roster_or_discovered_specs(
+        admitted,
+        registry,
+        provider_policy,
+        host_provider,
+        authority_policy,
+        lenses,
+        invocation_model,
+        downgrades,
+    )
+    downgrades.append(fallback_note(exc.host))
+    return promote_to_fresh_workers(specs, exc.host), roster_source
+
+
+def _with_selection_remedy(
+    exc: NoFriendsError,
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    provider_policy: providerconfig.ProviderPolicy,
+    authority_policy: AuthorityPolicy,
+    host: str | None,
+    lenses: list[str],
+    *,
+    source: str,
+    fix: str,
+) -> NoFriendsError:
+    """Name the host's provider when a deliberate selection has nothing ready.
+
+    A roster file or `--friend` list is the operator's choice and is never
+    silently replaced by the host -- but a refusal that does not say the
+    host's own provider would work leaves them guessing on a one-CLI machine.
+    """
+    if host is None or not host_provider_ready(
+        registry,
+        host,
+        provider_policy,
+        env=os.environ,
+        which=execresolve.safe_which,
+        authority_policy=authority_policy,
+    ):
+        return exc
+    remedy = selection_remedy(host, args.mode, lenses, source=source, fix=fix)
+    return NoFriendsError(f"{exc}. {remedy}")
+
+
 def resolve_friends(
     args: argparse.Namespace,
     registry: dict[str, Adapter],
@@ -586,15 +659,9 @@ def resolve_friends(
                 # --exclude-self asked for strict exclusion; honour it and
                 # refuse with the host-only detail rather than fall back.
                 raise
-            if args.mode not in DEGRADED_MODES:
-                raise NoFriendsError(judging_refusal(exc.host, args.mode, lenses)) from exc
-            # Report applies no evidence rule, so the host-only machine still
-            # gets a review: the same selection with the host admitted, then
-            # promoted to fresh workers -- separate executions, never the
-            # invoking session -- and recorded as the downgrade it is.
-            admitted = argparse.Namespace(**{**vars(args), "include_self": True})
-            specs, roster_source = _select_roster_or_discovered_specs(
-                admitted,
+            specs, roster_source = _host_only_report(
+                exc,
+                args,
                 registry,
                 provider_policy,
                 host_provider,
@@ -603,14 +670,40 @@ def resolve_friends(
                 invocation_model,
                 downgrades,
             )
-            specs = promote_to_fresh_workers(specs, exc.host)
-            downgrades.append(fallback_note(exc.host))
+        except NoFriendsError as exc:
+            roster_path = Path(args.roster) if args.roster else rosterfile.discover()
+            if roster_path is None:
+                raise
+            raise _with_selection_remedy(
+                exc,
+                args,
+                registry,
+                provider_policy,
+                authority_policy,
+                host,
+                lenses,
+                source=f"the roster file {roster_path}",
+                fix=f"edit or remove {roster_path} so it names a ready provider",
+            ) from exc
     if not specs:
         raise NoFriendsError(f"no usable friends for mode {args.mode!r}")
     if explicit:
-        specs = _preflight_explicit_specs(
-            specs, registry, provider_policy, authority_policy, invocation_model, downgrades
-        )
+        try:
+            specs = _preflight_explicit_specs(
+                specs, registry, provider_policy, authority_policy, invocation_model, downgrades
+            )
+        except NoFriendsError as exc:
+            raise _with_selection_remedy(
+                exc,
+                args,
+                registry,
+                provider_policy,
+                authority_policy,
+                host,
+                lenses,
+                source="the --friend list",
+                fix="name a ready provider with --friend",
+            ) from exc
     specs = _apply_roster_overrides(specs, args, registry, preset, downgrades)
 
     # Explicit --friend values bypass discovery, but not host-role audit.

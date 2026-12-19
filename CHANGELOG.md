@@ -16,7 +16,13 @@ execution with its shared provider family disclosed -- and records a
 and `loop` still refuse with exit 3 before a run directory exists, and the
 refusal now names the ways out for that host: another provider, two fresh host
 workers under `--qualification-policy distinct-sessions`, or `--mode report`.
-`afriend doctor` reports `host_only_fallback` and exits 0 on such a machine,
+`afriend doctor` reports `host_only_fallback` and exits 0 on such a machine
+-- unless the user-level roster file names no host entry, since a configured
+roster is a deliberate selection that `run` keeps; doctor then reports
+`host_only_fallback_blocked` with the reason and exits 3. When a roster file or
+`--friend` list has nothing ready but the host's provider is, the refusal now
+names `--friend HOST:LENS --fresh-host-worker` (or the `distinct-sessions` pair
+for judging modes) and the roster to fix.
 `afriend init` writes the host's provider instead of claiming no CLI is on
 PATH, and the guided setup preview describes the host the same way for every
 harness. Runs recorded before `effective_include_self` existed still resume

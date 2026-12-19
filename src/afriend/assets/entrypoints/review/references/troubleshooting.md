@@ -15,7 +15,11 @@ The host is the orchestrator. Every host is `host-excluded` by default;
 `independent=false`, and `--include-self` and `--exclude-self` are mutually
 exclusive overrides. If the host's provider is the only one ready, `doctor`
 reports `host_only_fallback` and exits 0, `report` runs a fresh worker of it as
-a recorded downgrade, and judging modes refuse naming the ways out. Disabled providers are not probed at all; use
+a recorded downgrade, and judging modes refuse naming the ways out. A
+user-level roster file is a deliberate selection and is kept: if it names no
+entry for the host's provider, there is no fallback, `doctor` reports
+`host_only_fallback_blocked` and exits 3, and the run's refusal names
+`--friend HOST:LENS --fresh-host-worker` and the roster file to fix. Disabled providers are not probed at all; use
 `afriend providers list`, `afriend providers enable NAME`, or a one-run
 `--enable-provider NAME` override when that exclusion was intentional but is
 no longer wanted. A reachable Ollama server without a configured model is

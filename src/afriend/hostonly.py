@@ -60,6 +60,32 @@ def host_would_be_ready(
     row = readiness.get(host)
     if row is None or row.state is not ReadinessState.HOST_EXCLUDED:
         return False
+    return host_provider_ready(
+        registry,
+        host,
+        provider_policy,
+        env=env,
+        which=which,
+        probe=probe,
+        enforce=enforce,
+        authority_policy=authority_policy,
+    )
+
+
+def host_provider_ready(
+    registry: Mapping[str, Adapter],
+    host: str | None,
+    provider_policy: ProviderPolicy,
+    *,
+    env: Mapping[str, str],
+    which: Callable[[str], str | None],
+    probe: Callable[[str], bool] | None = None,
+    enforce: Callable[[Adapter], object] | None = None,
+    authority_policy: AuthorityPolicy | None = None,
+) -> bool:
+    """Whether the host's own provider could run as a fresh worker here."""
+    if host is None or host not in registry:
+        return False
     rows = assess_all(
         {host: registry[host]},
         provider_policy,
@@ -134,4 +160,32 @@ def judging_refusal(host: str, mode: str, lenses: list[str], *, named: bool = Fa
         "independent friends, and the current harness never qualifies as one. Options: "
         f"install or enable a provider other than {host}; {sessions}; or use --mode "
         f"report, which runs one fresh {host} worker as a recorded downgrade."
+    )
+
+
+def selection_remedy(host: str, mode: str, lenses: list[str], *, source: str, fix: str) -> str:
+    """The way out when a deliberate selection has no ready member but the
+    host's own provider is ready.
+
+    A configured roster or an explicit `--friend` list is the operator's
+    choice, so it is never silently replaced by the host; the refusal names
+    the command that would use the host's provider instead.
+    """
+    first = lenses[0] if lenses else "LENS"
+    second = lenses[1] if len(lenses) > 1 else "LENS2"
+    if mode == "report":
+        command = (
+            f"`--host-provider {host} --friend {host}:{first} --fresh-host-worker` for one "
+            f"fresh {host} worker (a recorded downgrade: it shares the host's provider family)"
+        )
+    else:
+        command = (
+            f"`--host-provider {host} --friend {host}:{first} --friend {host}:{second} "
+            f"--fresh-host-worker --qualification-policy {SAME_PROVIDER_POLICY}` for two "
+            f"fresh {host} workers (weaker: both share the host's account, model and "
+            "failure mode)"
+        )
+    return (
+        f"The host's own provider, {host}, is ready but {source} does not use it. "
+        f"Options: {command}; or {fix}."
     )
