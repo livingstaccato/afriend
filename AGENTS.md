@@ -50,9 +50,10 @@ claim resolution; it requires neither disposition nor evidence.
   `taskkill`, and every adapter binary through a CWD-safe wrapper around
   `shutil.which` — plain `shutil.which`/bare-name `subprocess` calls search
   the current directory before `PATH` on Windows, which a hostile
-  repository checkout could otherwise exploit. `afriend runs prune` remains
-  POSIX-only for now — its deletion machinery uses `dir_fd` directly, not
-  through `secureio.py`.
+  repository checkout could otherwise exploit. `afriend runs prune` keeps
+  its own deletion machinery in `commands/runs.py` rather than going through
+  `secureio.py`: `dir_fd`-chained unlinks on POSIX, and on Windows a
+  name-based walk that never follows a symlink or NTFS junction.
 - `src/afriend/assets/` — canonical package data: runtime
   `adapters/`, `harnesses/`, `lenses/`, plus four `entrypoints/` skills.
 - `plugins/afriend/skills/` — the composite projection: focused

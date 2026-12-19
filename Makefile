@@ -5,7 +5,7 @@
 # are manual only: none is a prerequisite of `quality`, and CI runs none.
 EVAL_RUNS ?= 2
 # Outside any git repository: inside this checkout, friends would get
-# repository scope and could read the spec revision that holds the answers.
+# repository scope and could read the ground truth that holds the answers.
 FRIEND_EVAL_DIR ?= $(or $(TMPDIR),/tmp)/afriend-friend-eval
 # The run to score: `afriend run --out` holding exactly one run, or one run dir.
 FRIEND_EVAL_RUN ?= $(FRIEND_EVAL_DIR)/runs

@@ -190,10 +190,10 @@ and acted on only after an explicit yes. See
 **Every friend run records the tokens it used (#6).** A new `[usage]` table in
 each adapter says where that CLI's own output reports token counts, and the
 runner sums every matching event: claude's result object, codex's
-`turn.completed`, pi's `turn_end`, opencode's `step_finish` `part.tokens` and
-agy's `result.usage`, each read off a captured fixture. kimi, omp and ollama
-declare usage unavailable, with the reason, because no captured output of
-theirs carries counts. Each friend row in run.json and its `.meta` gets
+`turn.completed`, pi's and omp's `turn_end`, opencode's `step_finish`
+`part.tokens`, agy's `result.usage`, ollama's `prompt_eval_count` and
+`eval_count`, and the `usage.record` events in the session log kimi's stdout
+names, each read off a captured fixture. Each friend row in run.json and its `.meta` gets
 `usage` (`input_tokens`, `cache_read_tokens` as a subset of input,
 `output_tokens`, `total_tokens`) or `null` with `usage_unavailable`; a reported
 zero stays zero. A finished run's `token_usage` holds overall and per-friend
@@ -213,7 +213,8 @@ prompts. run.json now records `artifact_bytes` for the estimate to divide by.
 **Token usage now records reasoning tokens and turns (#8).** Where the CLI
 reports them: codex `reasoning_output_tokens`, pi `message.usage.reasoning` and
 one turn per `turn_end`, claude `usage.output_tokens_details.thinking_tokens` and
-`num_turns`, opencode `part.tokens.reasoning`. Both are additive keys on the
+`num_turns`, agy `thinking_tokens` and `num_turns`, opencode
+`part.tokens.reasoning`. Both are additive keys on the
 usage record, absent rather than zero when not reported, so runs written before
 them still load everywhere. report.md's Token usage table gains the two columns.
 
@@ -267,11 +268,6 @@ closed where they allow it:
 - opencode's effort is its model variant: `--model provider/model --effort
   high` sends `provider/model#high`. It needs an explicit model, and opencode
   refuses a variant the model lacks before any model call.
-- kimi's token usage is read from the `usage.record` events in its session
-  log, which its stdout names; omp's from `turn_end`'s `message.usage`;
-  ollama's from `prompt_eval_count` and `eval_count`. agy now also records
-  `thinking_tokens` and `num_turns`. Every shipped adapter reports usage, which
-  supersedes the "kimi, omp and ollama declare usage unavailable" note above.
 - Not possible with the installed versions, and recorded in each adapter: an
   output schema for pi 1.4.0, kimi 2.5.0 and `opencode run` 2.5.1 (opencode's
   server API has one, but `run` does not expose it), and an effort control for
@@ -335,9 +331,8 @@ friend's workspace and passed with `--agent-file`; its `Read`/`Grep`/`Glob`
 allowlist was measured to block writes but not reads, so kimi runs under OS
 confinement with a read-only working directory and a per-run `KIMI_CODE_HOME`
 seeded from the operator's `config.toml`, so nothing it writes reaches the
-config kimi's next launch reads. External tools stay `uncontrolled`
-(AGENTS.md and hooks have no per-invocation off switch), so a kimi friend
-needs `--allow-external-tools=kimi`. Auth failures are classified from the
+config kimi's next launch reads. Its external tools are denied by that private
+configuration, so it needs no grant (see above). Auth failures are classified from the
 CLI's own stderr. kimi has no stdin prompt path, so its prompt travels in argv
 and large prompts carry the E2BIG warning (and, on Windows, a warning at the
 32,767-character command line cap); it has no effort flag, and afriend
@@ -351,6 +346,10 @@ The sandbox grants the npm package root an executable script resolves inside
 CLI's own dependencies are readable without widening the grant past that one
 package. Layouts that hoist dependencies beside the package (bun or yarn
 global, pnpm's store, a local `npm i`) are not covered yet.
+
+**Packaging.** Both alias distributions ship the LICENSE, the package
+declares Windows support, and the package and plugin metadata name Tim
+Perkins as author and copyright holder.
 
 **Internal planning docs and the design spec removed.** The implementation
 plans, review records, verification reports, feature design specs and the

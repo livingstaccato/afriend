@@ -440,7 +440,8 @@ def test_an_unready_friend_list_names_the_hosts_provider(monkeypatch, tmp_path):
 #
 # Measured on agy 1.6.1: a command run by the agent sees
 # ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_TRAJECTORY_ID. Kimi Code 2.5.0
-# exports no variable of its own, so it stays `--host-provider kimi`.
+# exports no variable of its own, so hostprocess.py finds it among the parent
+# processes instead (Linux and macOS; Windows still needs `--host-provider kimi`).
 
 
 @pytest.mark.parametrize("marker", ["ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID"])

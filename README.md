@@ -507,7 +507,7 @@ terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 | Code | Meaning |
 |---|---|
 | `0` | Terminal states reached with nothing blocked |
-| `1` | `gate` has blocking claims, or every dispatched friend failed |
+| `1` | `gate` has blocking claims, or the run is incomplete: every dispatched friend failed, a friend's login failed, or a judging run left claims undecided |
 | `2` | Usage or validation error |
 | `3` | No usable friends found, or judging qualification policy not met (refused before a run directory) |
 | `10` | `--merge orchestrator` halted waiting for `RESPONSE.json` |
