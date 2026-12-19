@@ -38,8 +38,11 @@ def test_pi_confines_credentials_at_the_effective_state_directory(monkeypatch, t
     or retaining access to the default profile's credentials.
     """
     home = tmp_path / "home"
-    workdir = tmp_path / "work"
-    workdir.mkdir()
+    launch_dir = tmp_path / "operator"
+    launch_dir.mkdir()
+    workdir = tmp_path / "untrusted" / "work"
+    workdir.mkdir(parents=True)
+    monkeypatch.chdir(launch_dir)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     if redirect == "absolute":

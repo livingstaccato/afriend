@@ -44,6 +44,7 @@ def confinement_downgrades(
         if s.cli in registry and registry[s.cli].transport != "http" and s.cli != "fake"
     ]
     unconfined = [s for s in execs if registry[s.cli].needs_os_confinement]
+    self_confining = [s for s in execs if not registry[s.cli].needs_os_confinement]
     env_withheld: list[str] = []
     if execs:
         # Per friend, from the same inputs dispatch uses. A name counts as
@@ -74,6 +75,13 @@ def confinement_downgrades(
                 f"{', '.join(passed_to_some)}. They are NOT in this run's withheld "
                 "record."
             )
+    if self_confining:
+        downgrades.append(
+            "self-confining friend(s) ("
+            + ", ".join(s.name for s in self_confining)
+            + ") run without an OS filesystem sandbox (relying on the CLI's own "
+            "read-only tool restrictions; their environment is still filtered)."
+        )
     mechanism = sandbox.detect() if unconfined else None
     if unconfined and mechanism is None:
         # No mechanism, so these friends get no FILESYSTEM confinement. Their

@@ -28,7 +28,7 @@ def test_a_general_purpose_bin_does_not_grant_its_parent(tmp_path, monkeypatch):
     was confined."""
     home = tmp_path / "home"
     tool = _tool(home / "bin")
-    monkeypatch.setattr(sandbox.shutil, "which", lambda _binary: str(tool))
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(tool))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
 
     policy = sandbox.policy_for(tmp_path / "work", "tool", (), ())
@@ -44,7 +44,7 @@ def test_a_real_install_root_beside_bin_is_still_granted(tmp_path, monkeypatch):
     root = tmp_path / "home" / ".opencode"
     tool = _tool(root / "bin", "opencode")
     (root / "node_modules").mkdir(parents=True)
-    monkeypatch.setattr(sandbox.shutil, "which", lambda _binary: str(tool))
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(tool))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
 
     policy = sandbox.policy_for(tmp_path / "work", "opencode", (), ())
@@ -59,7 +59,7 @@ def test_the_home_directory_is_never_an_install_root(tmp_path, monkeypatch):
     home = tmp_path / "home"
     tool = _tool(home / "bin")
     (home / "lib").mkdir(parents=True)
-    monkeypatch.setattr(sandbox.shutil, "which", lambda _binary: str(tool))
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(tool))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
 
     policy = sandbox.policy_for(tmp_path / "work", "tool", (), ())
@@ -89,7 +89,7 @@ def test_an_npm_package_script_gets_its_package_root(tmp_path, monkeypatch):
     dependency in the package's own `node_modules/`."""
     home = tmp_path / "home"
     link, package_root, lib = _npm_global(home, "@moonshot-ai", "kimi-code")
-    monkeypatch.setattr(sandbox.shutil, "which", lambda _binary: str(link))
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(link))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
 
     policy = sandbox.policy_for(tmp_path / "work", "cli", (), ())
@@ -103,7 +103,7 @@ def test_an_npm_package_script_gets_its_package_root(tmp_path, monkeypatch):
 def test_an_unscoped_npm_package_script_gets_its_package_root(tmp_path, monkeypatch):
     home = tmp_path / "home"
     link, package_root, lib = _npm_global(home, None, "some-cli")
-    monkeypatch.setattr(sandbox.shutil, "which", lambda _binary: str(link))
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(link))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
 
     policy = sandbox.policy_for(tmp_path / "work", "cli", (), ())

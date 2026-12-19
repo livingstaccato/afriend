@@ -15,9 +15,11 @@ from afriend.paths import ADAPTER_DIR
 
 
 @pytest.mark.parametrize("parent_value", [None, "0", "1"])
-def test_filtered_windows_environment_forces_safe_interpreter_search(monkeypatch, parent_value):
+def test_filtered_windows_environment_forces_safe_interpreter_search(
+    monkeypatch, tmp_path, parent_value
+):
     monkeypatch.setattr(childenv, "sys", SimpleNamespace(platform="win32"), raising=False)
-    source = {"PATH": ".;trusted"}
+    source = {"PATH": os.pathsep.join((".", "relative", str(tmp_path)))}
     if parent_value is not None:
         source["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = parent_value
     result = childenv.build(operator_pass=("NoDefaultCurrentDirectoryInExePath",), environ=source)
@@ -25,7 +27,7 @@ def test_filtered_windows_environment_forces_safe_interpreter_search(monkeypatch
         k: v for k, v in result.items() if k.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH"
     }
     assert list(protection.values()) == ["1"]
-    assert result["PATH"] == ".;trusted"
+    assert result["PATH"] == str(tmp_path)
 
 
 def test_windows_capability_probe_protects_inherited_environment(monkeypatch, tmp_path):
@@ -43,7 +45,7 @@ def test_windows_capability_probe_protects_inherited_environment(monkeypatch, tm
     readiness.probe_deny_argv(adapter, str(tmp_path / "pi.cmd"))
     assert captured[0] is not None
     assert captured[0]["NoDefaultCurrentDirectoryInExePath"] == "1"
-    assert captured[0]["PROBE_CUSTOM_SETTING"] == "preserved"
+    assert "PROBE_CUSTOM_SETTING" not in captured[0]
 
 
 @pytest.fixture

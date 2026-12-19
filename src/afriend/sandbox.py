@@ -86,10 +86,10 @@ import contextlib
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import shutil
 import sys
 
-from .secureio import secure_write_text
+from . import execresolve
+from .secureio import secure_init_root, secure_write_text
 
 SANDBOX_EXEC = "sandbox-exec"
 BWRAP = "bwrap"
@@ -287,7 +287,7 @@ def detect(
     linux path from a Mac otherwise, and a mechanism that is only ever
     exercised on one developer's platform is not one anybody should trust.
     """
-    lookup = shutil.which if which is None else which
+    lookup = execresolve.safe_which if which is None else which
     system = sys.platform if platform is None else platform
     if system == "darwin":
         return SANDBOX_EXEC if lookup(SANDBOX_EXEC) else None  # type: ignore[operator]
@@ -334,13 +334,18 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         "; Bootstrap: without these a process aborts before main().",
         "(allow process*)",
         "(allow sysctl-read)",
-        "(allow mach-lookup)",
-        "(allow ipc-posix-shm)",
+        "(allow mach-lookup",
+        '    (global-name "com.apple.system.logger")',
+        '    (global-name "com.apple.system.opendirectoryd.libinfo")',
+        '    (global-name "com.apple.SystemConfiguration.configd")',
+        '    (global-name "com.apple.trustd.agent")',
+        '    (global-name "com.apple.SecurityServer")',
+        '    (global-name "com.apple.distributed_notifications@Uv3"))',
         "(allow signal (target self))",
         "(allow file-read-metadata)",
         "",
         "; The friend must reach its model (§12.3) -- but only outward.",
-        "(allow network*)",
+        '(allow network-outbound (remote ip "*:*"))',
         "; Loopback is not 'its model': a database on 127.0.0.1 or another",
         "; dev server is exfiltration with extra steps, and neither is needed",
         "; to talk to an API. SBPL takes the last matching rule, so this",
@@ -389,12 +394,17 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
 
     The network namespace is deliberately NOT unshared -- see §12.3.
     """
+    bwrap_bin = execresolve.safe_which(BWRAP) or BWRAP
     argv = [
-        BWRAP,
+        bwrap_bin,
         # Die with the runner. Without this a bwrap child survives its parent
         # and lands in the same orphan class spawn.py works to prevent.
         "--die-with-parent",
         "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--cap-drop",
+        "ALL",
         "--proc",
         "/proc",
         "--dev",
@@ -415,7 +425,7 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
         # here: the adapter declared it writable, so its existence is the
         # intent, and 0700 keeps it owner-only.
         with contextlib.suppress(OSError):
-            write_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            secure_init_root(write_path)
         # Cannot create (read-only parent, permissions). The --bind-try below
         # still tries, and a failure surfaces there rather than as a crash.
         argv += ["--bind-try", str(write_path), str(write_path)]
@@ -440,7 +450,8 @@ def wrap(
         if profile_path is None:
             raise ValueError("sandbox-exec needs a path to write its profile to")
         secure_write_text(profile_path, darwin_profile(policy))
-        return [SANDBOX_EXEC, "-f", str(profile_path), *argv]
+        sandbox_bin = execresolve.safe_which(SANDBOX_EXEC) or SANDBOX_EXEC
+        return [sandbox_bin, "-f", str(profile_path), *argv]
     if mechanism == BWRAP:
         return [*linux_argv(policy), *argv]
     raise ValueError(f"unknown sandbox mechanism: {mechanism!r}")
@@ -460,6 +471,7 @@ _INSTALL_SIBLINGS = ("lib", "lib64", "libexec", "share", "node_modules")
 # `~/.local/state/afriend` (every past run's prompts and raw output) plus
 # `~/.local/share/keyrings`. An installation belongs to one tool; these do not.
 _SHARED_XDG_ROOTS = (".local", ".config", ".cache")
+_DISALLOWED_INSTALL_ROOTS = ("/", "/usr", "/var", "/tmp", "/private/tmp")
 
 
 def _is_install_root(root: Path) -> bool:
@@ -468,17 +480,97 @@ def _is_install_root(root: Path) -> bool:
 
     The home directory is never one, whatever it contains: granting it back
     would undo the boundary's stated purpose, and a heuristic is not a good
-    enough reason to do that. Neither is a shared XDG root, for the same
-    reason -- the siblings that mark an installation are exactly what every
-    XDG hierarchy has, so the heuristic cannot tell them apart and must not
-    guess.
+    enough reason to do that. Neither is a shared XDG root or a system root,
+    for the same reason -- the siblings that mark an installation are exactly
+    what every XDG or system hierarchy has, so the heuristic cannot tell them
+    apart and must not guess.
     """
+    candidates: set[Path] = {root}
+    with contextlib.suppress(OSError):
+        candidates.add(root.resolve())
     home = Path.home()
-    if root == home:
-        return False
-    if any(root == home / shared for shared in _SHARED_XDG_ROOTS):
+    home_variants: set[Path] = {home}
+    with contextlib.suppress(OSError):
+        home_variants.add(home.resolve())
+    forbidden: set[Path] = set(home_variants)
+    for base in home_variants:
+        for shared in _SHARED_XDG_ROOTS:
+            shared_path = base / shared
+            forbidden.add(shared_path)
+            with contextlib.suppress(OSError):
+                forbidden.add(shared_path.resolve())
+    for sys_root in _DISALLOWED_INSTALL_ROOTS:
+        sys_path = Path(sys_root)
+        forbidden.add(sys_path)
+        with contextlib.suppress(OSError):
+            forbidden.add(sys_path.resolve())
+    if candidates & forbidden:
         return False
     return any((root / sibling).is_dir() for sibling in _INSTALL_SIBLINGS)
+
+
+def _is_broad_root(candidate: Path) -> bool:
+    """True when `candidate` is home, a shared XDG root, or a broad system root."""
+    home = Path.home()
+    resolved_home = home.resolve()
+    broad: set[Path] = {
+        home,
+        resolved_home,
+        Path("/"),
+        Path("/usr"),
+        Path("/var"),
+        Path("/tmp"),
+        Path("/private/tmp"),
+    }
+    for shared in _SHARED_XDG_ROOTS:
+        broad.add(home / shared)
+        broad.add((home / shared).resolve())
+    return candidate in broad or candidate.resolve() in broad
+
+
+def _binary_symlink_hops(executable: Path) -> list[Path]:
+    """Return read-only paths needed to traverse a multi-hop symlinked binary.
+
+    Package managers often chain a symlink in `~/.local/bin/<cli>` through a
+    mutable `current` symlink (e.g. `~/.codex/packages/standalone/current/bin/codex`)
+    into a versioned release directory. Granting only the first parent and the
+    final resolved parent leaves the intermediate `current` symlink absent inside
+    bwrap's mount namespace (`execvp: No such file or directory`). Walking each
+    symlink hop and granting intermediate symlink paths (never broad roots like
+    `$HOME` or `~/.local`) keeps chained binaries executable without widening
+    into sibling credential directories.
+    """
+    grants: list[Path] = []
+    cur = executable
+    for _ in range(40):
+        # Check prefix directory components for symlinks (outermost first).
+        restarted = False
+        parts = cur.parts
+        for idx in range(1, len(parts) - 1):
+            prefix = Path(*parts[: idx + 1])
+            if not prefix.is_symlink():
+                continue
+            if not _is_broad_root(prefix) and prefix not in grants:
+                grants.append(prefix)
+            target = prefix.readlink()
+            if not target.is_absolute():
+                target = prefix.parent / target
+            tail = Path(*parts[idx + 1 :])
+            cur = Path(os.path.normpath(str(target / tail)))
+            restarted = True
+            break
+        if restarted:
+            continue
+        if cur.is_symlink():
+            if not _is_broad_root(cur.parent) and cur.parent not in grants:
+                grants.append(cur.parent)
+            target = cur.readlink()
+            if not target.is_absolute():
+                target = cur.parent / target
+            cur = Path(os.path.normpath(str(target)))
+            continue
+        break
+    return grants
 
 
 def _node_package_root(executable: Path) -> Path | None:
@@ -532,11 +624,11 @@ def policy_for(
     """
     reads: list[Path] = []
     if binary:
-        found = shutil.which(binary)
+        found = execresolve.safe_which(binary)
         if found:
             unresolved = Path(found).parent
             resolved = Path(found).resolve().parent
-            for candidate in (unresolved, resolved):
+            for candidate in (unresolved, *_binary_symlink_hops(Path(found)), resolved):
                 if candidate not in reads:
                     reads.append(candidate)
             # The install root is one level above a `bin/` -- but only for the

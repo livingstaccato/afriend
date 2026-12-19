@@ -35,16 +35,17 @@ def _registry():
 def test_codex_opts_in_and_declares_what_it_needs():
     codex = _registry()["codex"]
     assert codex.sandbox_confine is True
-    # It writes session state and sqlite files under CODEX_HOME on every run
-    # and exits if it cannot, so read alone is not enough.
-    assert any("codex" in p for p in codex.sandbox_read)
-    assert any("codex" in p for p in codex.sandbox_write)
+    # Host ~/.codex is never mounted into the sandbox; dispatch seeds an
+    # ephemeral per-run CODEX_HOME inside private_root instead.
+    assert codex.sandbox_write == ()
+    assert all("codex" not in p for p in codex.sandbox_read)
+    assert all("codex" not in p for p in codex.sandbox_write)
 
 
 def test_codex_confined_startup_reads_only_its_state_and_global_skill_root():
     codex = _registry()["codex"]
 
-    assert "~/.codex" in codex.sandbox_read
+    assert "~/.codex" not in codex.sandbox_read
     assert "~/.agents/skills" in codex.sandbox_read
     assert all(path != "~/.agents" for path in codex.sandbox_read)
     assert all(path != "~" for path in codex.sandbox_read)

@@ -52,7 +52,11 @@ def test_pi_node_selection_uses_child_environment_and_follows_current_symlink(
     _executable(actual / "bin/node", "#!/bin/sh\nexit 0\n")
     current = tmp_path / "child-data/pi-node/current"
     current.symlink_to(actual, target_is_directory=True)
-    env = {"HOME": str(tmp_path / "child-home"), "XDG_DATA_HOME": "child-data", "PATH": ""}
+    env = {
+        "HOME": str(tmp_path / "child-home"),
+        "XDG_DATA_HOME": str(tmp_path / "child-data"),
+        "PATH": "",
+    }
     launcher = Path(__file__).parent / "fixtures/pi/managed-launcher.sh"
     reads = managedruntime.pi_node_reads(env, tmp_path, str(launcher))
     assert env["PATH"] == str(current / "bin")

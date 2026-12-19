@@ -13,8 +13,10 @@ operator's real index or working tree.
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
+from . import childenv
 from .errors import AfError
 from .execresolve import git_executable
 from .secureio import secure_copy, secure_mkdir
@@ -23,7 +25,25 @@ from .secureio import secure_copy, secure_mkdir
 # git clone, so this is defense in depth rather than a live hole -- but a
 # committed .husky/ plus a previously configured core.hooksPath would
 # otherwise execute repository-controlled code on every run.
-NO_HOOKS = ["-c", "core.hooksPath=/dev/null"]
+_DEVNULL_HOOKS = "NUL" if sys.platform == "win32" else "/dev/null"
+NO_HOOKS = ["-c", f"core.hooksPath={_DEVNULL_HOOKS}"]
+
+# Hardened config flags prepended to every git invocation on untrusted repos:
+# disable hooks, fsmonitor daemons, ext:: transport helpers, and clean/smudge
+# filters so inspecting or snapshotting a checkout cannot execute repo code.
+SAFE_GIT_CONFIG = [
+    *NO_HOOKS,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "filter.lfs.smudge=",
+    "-c",
+    "filter.lfs.clean=",
+    "-c",
+    "filter.lfs.process=",
+]
 
 # Snapshot identity depends on the frozen artifact's raw bytes on disk
 # exactly matching the git blob's bytes for that same path (see
@@ -53,8 +73,13 @@ SNAPSHOT_IDENTITY_EMAIL = "af-snapshot@localhost"
 
 
 def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    effective_env = childenv.protect_executable_search(os.environ if env is None else env)
     result = subprocess.run(
-        [git_executable(), *args], cwd=str(repo), capture_output=True, text=True, env=env
+        [git_executable(), *SAFE_GIT_CONFIG, *args],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        env=effective_env,
     )
     if result.returncode != 0:
         raise AfError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
@@ -68,10 +93,11 @@ def _resolve_head(repo: Path) -> str | None:
     silently being treated as an empty repo.
     """
     result = subprocess.run(
-        [git_executable(), "rev-parse", "--verify", "-q", "HEAD"],
+        [git_executable(), *SAFE_GIT_CONFIG, "rev-parse", "--verify", "-q", "HEAD"],
         cwd=str(repo),
         capture_output=True,
         text=True,
+        env=childenv.protect_executable_search(os.environ),
     )
     if result.returncode == 0:
         return result.stdout.strip()
@@ -96,10 +122,11 @@ def _require_repo_root(repo: Path) -> None:
     """
     resolved = repo.resolve()
     result = subprocess.run(
-        [git_executable(), "rev-parse", "--show-toplevel"],
+        [git_executable(), *SAFE_GIT_CONFIG, "rev-parse", "--show-toplevel"],
         cwd=str(repo),
         capture_output=True,
         text=True,
+        env=childenv.protect_executable_search(os.environ),
     )
     if result.returncode != 0:
         raise AfError(f"not a git repository: {repo}")
@@ -158,16 +185,17 @@ def snapshot_commit(repo: Path) -> str:
 def add_worktree(repo: Path, sha: str, dest: Path) -> Path:
     dest = Path(dest)
     secure_mkdir(dest, exist_ok=True, root=dest.parent)
-    _git(Path(repo), *NO_HOOKS, *NO_CRLF_CONVERSION, "worktree", "add", "--detach", str(dest), sha)
+    _git(Path(repo), *NO_CRLF_CONVERSION, "worktree", "add", "--detach", str(dest), sha)
     return dest
 
 
 def remove_worktree(repo: Path, dest: Path) -> None:
     subprocess.run(
-        [git_executable(), "worktree", "remove", "--force", str(dest)],
+        [git_executable(), *SAFE_GIT_CONFIG, "worktree", "remove", "--force", str(dest)],
         cwd=str(repo),
         capture_output=True,
         text=True,
+        env=childenv.protect_executable_search(os.environ),
     )
 
 

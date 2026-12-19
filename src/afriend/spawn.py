@@ -45,6 +45,8 @@ always back at a `stop_event` check within one `_POLL_INTERVAL_S`.
 
 import contextlib
 from dataclasses import dataclass
+import errno
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -81,6 +83,34 @@ else:
     from .procgroup import _terminate_group
 
     _CREATIONFLAGS = 0
+
+
+def _child_exited(process: subprocess.Popen[bytes]) -> bool:
+    """Return whether `process` has exited without reaping it when POSIX
+    `waitid(WNOWAIT)` is available.
+
+    Keeping our direct child as an unreaped zombie until `_terminate_group`
+    finishes prevents the OS from recycling its PID/PGID before we signal the
+    group.
+    """
+    if process.returncode is not None:
+        return True
+    if sys.platform != "win32" and hasattr(os, "waitid"):
+        try:
+            result = os.waitid(
+                os.P_PID,
+                process.pid,
+                os.WEXITED | os.WNOWAIT | os.WNOHANG,
+            )
+        except ChildProcessError:
+            return True
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSYS, errno.EPERM, errno.EINVAL):
+                raise
+            return process.poll() is not None
+        return result is not None
+    return process.poll() is not None
+
 
 # Wait windows for group escalation: this long for the group to exit after
 # SIGTERM, then (if anything is still alive) this long for it to actually
@@ -423,7 +453,7 @@ def run_process(
         timed_out = False
         aborted = False
         answered = False
-        while process.poll() is None:
+        while not _child_exited(process):
             if time.monotonic() >= deadline:
                 timed_out = True
                 break
@@ -496,6 +526,11 @@ def run_process(
                 orphans_suspected = True
         else:
             orphans_suspected = _terminate_group(process, pgid)
+            if process.returncode is None:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=KILL_GRACE_SECONDS)
+                if process.returncode is None:
+                    orphans_suspected = True
 
         for thread in started_threads:
             thread.join(timeout=_DRAIN_JOIN_S)
@@ -524,7 +559,7 @@ def run_process(
             orphans_suspected = True
             stop_event.set()
             for thread in started_threads:
-                thread.join(timeout=_DRAIN_JOIN_S)
+                thread.join(timeout=_DRAIN_JOIN_S + 2 * _POLL_INTERVAL_S)
         for thread in started_threads:
             if thread.is_alive():
                 # Should not happen given the design above (a selector-

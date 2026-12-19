@@ -15,7 +15,7 @@ import threading
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from . import childenv, execresolve, http_transport, kimihome, managedruntime, sandbox
+from . import childenv, cli_homes, execresolve, http_transport, kimihome, managedruntime, sandbox
 from .adapters import Adapter, Capability, FriendSpec, build_argv, place_extra_args
 from .authority import (
     DENY_ALL,
@@ -145,7 +145,7 @@ _AUTOLINK_SCHEME_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*)://")
 _AUTOLINK_WWW_RE = re.compile(r"(?i)\bwww\.")
 _ACTIVE_URI_SCHEME_RE = re.compile(r"(?i)\b(javascript|vbscript|data):")
 _ANSI_ESCAPE_RE = re.compile(
-    r"(?:\x1b\]|\x9d).*?(?:\x07|\x1b\\|\x9c)"
+    r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|\x1b[@-_]",
     re.DOTALL,
@@ -316,6 +316,7 @@ def _dispatch(
     child_env: dict[str, str] | None = None
     os_confined = False
     kimi_home: Path | None = None
+    codex_home: Path | None = None
     if spec.cli == "fake":
         # A spec with cli == "fake" only ever comes from
         # cliargs._specs_from_flags, which refuses to build one unless
@@ -416,6 +417,21 @@ def _dispatch(
             # Unconfined, the friend reads the operator's chosen home, anchored;
             # confinement below replaces it with a seeded private copy.
             child_env["KIMI_CODE_HOME"] = str(kimihome.source_home(os.environ))
+        if spec.cli == "codex" and "CODEX_HOME" in os.environ:
+            # Unconfined, the friend reads the operator's chosen home, anchored;
+            # confinement below replaces it with a seeded private copy.
+            child_env["CODEX_HOME"] = str(cli_homes.codex_source_home(os.environ))
+        if spec.cli == "pi" and child_env.get("PI_CODING_AGENT_DIR"):
+            raw_pi_dir = child_env["PI_CODING_AGENT_DIR"]
+            if (
+                raw_pi_dir != "~"
+                and not raw_pi_dir.startswith("~/")
+                and not raw_pi_dir.startswith("file://")
+                and not Path(raw_pi_dir).is_absolute()
+            ):
+                # Anchor relative PI_CODING_AGENT_DIR to the operator's launch
+                # directory, never the untrusted repository cwd.
+                child_env["PI_CODING_AGENT_DIR"] = str((Path.cwd() / raw_pi_dir).resolve())
         # A read-only mode of its own stops a friend WRITING and says
         # nothing about what it may READ, so a self-confining CLI can still
         # open ~/.ssh. `sandbox_confine` is how an adapter opts into OS
@@ -494,7 +510,7 @@ def _dispatch(
                         state_dir = url2pathname(urlsplit(state_dir).path)
                     state_path = Path(state_dir)
                     if not state_path.is_absolute():
-                        state_path = (cwd / state_path).resolve()
+                        state_path = (Path.cwd() / state_path).resolve()
                         child_env["PI_CODING_AGENT_DIR"] = str(state_path)
                     # Runtime grants preserve literal $ signs. A malformed
                     # directory endpoint must never become a subtree grant.
@@ -523,6 +539,10 @@ def _dispatch(
                     # Only the path here; the copy is made inside the cleanup
                     # scope below, so no setup failure can strand the keys.
                     kimi_home = private_root / "kimi-code"
+                elif spec.cli == "codex":
+                    # Same per-run isolation for Codex: avoid mounting ~/.codex
+                    # read-write into the sandbox.
+                    codex_home = private_root / "codex"
                 policy = sandbox.policy_for(
                     cwd,
                     adapter.binary,
@@ -564,6 +584,8 @@ def _dispatch(
                 child_env.update(private_env)
                 if kimi_home is not None:
                     child_env["KIMI_CODE_HOME"] = str(kimi_home)
+                if codex_home is not None:
+                    child_env["CODEX_HOME"] = str(codex_home)
                 # opencode v2.1.4 resolves its config from
                 # $XDG_CONFIG_HOME/opencode/, which private_env just
                 # redirected to an empty scratch dir -- hiding the Verda
@@ -610,9 +632,12 @@ def _dispatch(
             check_denied_values(extra_args)
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
+    cleanup_error = None
     try:
         if kimi_home is not None:
             kimihome.private_home(kimi_home.parent, kimihome.source_home(os.environ))
+        if codex_home is not None:
+            cli_homes.seed_codex_home(codex_home.parent, cli_homes.codex_source_home(os.environ))
         outcome = run_process(
             argv,
             stdin_text,
@@ -625,10 +650,22 @@ def _dispatch(
             env=child_env,
         )
     finally:
-        # The seeded home holds copied provider keys and tokens. Removed
-        # now, not with the round, so --keep never retains them.
+        # The seeded home holds copied provider keys and tokens, and anything
+        # in the sandbox could have copied them anywhere it may write -- which
+        # is the whole private root. Removed now, not with the round, so
+        # --keep never retains them; a failure is reported, never swallowed.
         if kimi_home is not None:
-            kimihome.remove(kimi_home)
+            try:
+                kimihome.remove(kimi_home.parent)
+            except OSError as exc:
+                cleanup_error = f"credential copy not removed: {kimi_home.parent}: {exc}"
+        if codex_home is not None:
+            try:
+                cli_homes.remove(codex_home.parent)
+            except OSError as exc:
+                cleanup_error = f"credential copy not removed: {codex_home.parent}: {exc}"
+    if cleanup_error is not None:
+        outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
         if marker is not None:

@@ -150,6 +150,19 @@ def private_dirs(private_root: Path) -> dict[str, str]:
     }
 
 
+_SCRUBBED_SEARCH_PATHS = frozenset({"PATH", "PYTHONPATH", "NODE_PATH"})
+
+
+def _scrub_search_path(value: str) -> str:
+    """Keep only absolute entries from a pathsep-delimited search path."""
+    kept: list[str] = []
+    for raw in value.split(os.pathsep):
+        entry = raw.strip('"') if sys.platform == "win32" else raw
+        if entry and Path(entry).is_absolute():
+            kept.append(raw)
+    return os.pathsep.join(kept)
+
+
 def protect_executable_search(environ: Mapping[str, str]) -> dict[str, str]:
     """Stop Windows batch launchers searching the untrusted working directory.
 
@@ -193,9 +206,20 @@ def build(
     """
     source = os.environ if environ is None else environ
     allowed = {name.upper() for name in (*BASE_PASS, *adapter_pass, *operator_pass)}
-    return protect_executable_search(
-        {name: value for name, value in source.items() if name.upper() in allowed}
-    )
+    filtered = {name: value for name, value in source.items() if name.upper() in allowed}
+    for key in list(filtered):
+        upper = key.upper()
+        if upper not in _SCRUBBED_SEARCH_PATHS:
+            continue
+        cleaned = _scrub_search_path(filtered[key])
+        if cleaned:
+            filtered[key] = cleaned
+        elif upper == "PATH" and sys.platform != "win32":
+            # Empty PATH is one implicit cwd entry to execvp, not an empty search.
+            filtered[key] = os.devnull
+        else:
+            del filtered[key]
+    return protect_executable_search(filtered)
 
 
 def withheld(

@@ -109,9 +109,13 @@ def test_bwrap_can_bind_a_workdir_readonly(policy):
 
 
 def test_network_is_allowed(policy):
-    """§12.3: a friend that cannot reach its model is not a friend. The limit
-    is stated rather than solved."""
-    assert "(allow network*)" in sandbox.darwin_profile(policy)
+    """§12.3: a friend that cannot reach its model is not a friend, but only
+    outbound network access is permitted (no bind/inbound, and loopback is
+    denied after it)."""
+    profile = sandbox.darwin_profile(policy)
+    assert '(allow network-outbound (remote ip "*:*"))' in profile
+    assert "(allow network*)" not in profile
+    assert '(deny network-outbound (remote ip "localhost:*"))' in profile
 
 
 @pytest.mark.posix_only(
@@ -365,7 +369,8 @@ def test_wrap_writes_the_profile_where_it_can_be_inspected(tmp_path):
     policy = sandbox.SandboxPolicy(workdir=tmp_path / "iso")
     argv = sandbox.wrap(["mycli"], sandbox.SANDBOX_EXEC, policy, profile)
     assert profile.is_file()
-    assert argv[:3] == [sandbox.SANDBOX_EXEC, "-f", str(profile)]
+    assert Path(argv[0]).name == sandbox.SANDBOX_EXEC
+    assert argv[1:3] == ["-f", str(profile)]
 
 
 # --- Does it actually contain anything? ------------------------------------
@@ -680,7 +685,8 @@ def test_a_confined_friend_gets_the_sandbox_prefix(tmp_path):
     _spec, _cap, outcome, _policy = dispatch._dispatch(
         _spec_for(), tmp_path, registry, None, prompt, tmp_path / "s.json"
     )
-    assert outcome.argv[0] in (sandbox.SANDBOX_EXEC, sandbox.BWRAP)
+    assert Path(outcome.argv[0]).name in (sandbox.SANDBOX_EXEC, sandbox.BWRAP)
+    assert Path(outcome.argv[0]).is_absolute()
     assert outcome.os_confined is True
-    if outcome.argv[0] == sandbox.SANDBOX_EXEC:
+    if Path(outcome.argv[0]).name == sandbox.SANDBOX_EXEC:
         assert prompt.with_suffix(".sandbox").is_file()

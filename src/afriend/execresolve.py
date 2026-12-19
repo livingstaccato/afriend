@@ -80,28 +80,58 @@ def _native_npm_executable(found: str) -> str:
 
 
 def safe_which(name: str) -> str | None:
-    """Like `shutil.which(name)`, but refuses a match that exists only
-    because Windows implicitly searched the current directory ahead of
-    `PATH`.
+    """Like `shutil.which(name)`, but refuses relative matches and never
+    lets Windows implicitly search the current directory ahead of `PATH`.
 
-    Keeps `shutil.which`'s PATH/PATHEXT and executable-mode checks, rejecting a
-    result whose containing directory is not one of the actual entries in
-    `PATH`. A `PATH` that genuinely includes `.` (a user's own choice) still
-    resolves normally: that directory is then a real entry, not merely the
-    implicit injection this function exists to refuse. An authorized npm
-    batch shim for a known native CLI is then resolved to its own executable
-    target, avoiding cmd.exe's extra argument parse.
+    On Windows, searching each cleaned, quote-stripped, absolute `PATH`
+    directory directly keeps `shutil.which`'s `PATHEXT` and executable-mode
+    checks while ensuring a dummy executable dropped into CWD by a hostile
+    repository neither wins resolution nor causes `safe_which` to return
+    `None`. An authorized npm batch shim for a known native CLI is then
+    resolved to its own executable target, avoiding cmd.exe's extra argument
+    parse.
     """
-    found = shutil.which(name)
-    if found is None or sys.platform != "win32":
+    if not name:
+        return None
+    if os.sep in name or (os.altsep is not None and os.altsep in name):
+        if not Path(name).is_absolute():
+            return None
+        found = shutil.which(name)
+        if found is None or not Path(found).is_absolute():
+            return None
+        return _native_npm_executable(found) if sys.platform == "win32" else found
+    if sys.platform != "win32":
+        found = shutil.which(name)
+        # A relative PATH entry yields a relative match: a file named relative to
+        # wherever afriend started, often the repository under review. Refused on
+        # every platform, not anchored -- anchoring only makes a planted
+        # executable absolute, and a bare-name fallback would search it again.
+        if found is None or not Path(found).is_absolute():
+            return None
         return found
-    directory = os.path.normcase(str(Path(found).resolve().parent))
-    path_entries = {
-        os.path.normcase(str(Path(entry).resolve()))
-        for entry in os.environ.get("PATH", "").split(os.pathsep)
-        if entry
-    }
-    return _native_npm_executable(found) if directory in path_entries else None
+    cleaned_entries: list[str] = []
+    path_entries: set[str] = set()
+    for raw in os.environ.get("PATH", "").split(os.pathsep):
+        entry = raw.strip('"')
+        if not entry or not Path(entry).is_absolute():
+            continue
+        cleaned_entries.append(entry)
+        try:
+            path_entries.add(os.path.normcase(str(Path(entry).resolve())))
+        except OSError:
+            path_entries.add(os.path.normcase(entry))
+    for entry in cleaned_entries:
+        candidate = shutil.which(str(Path(entry) / name))
+        if candidate is None or not Path(candidate).is_absolute():
+            continue
+        try:
+            resolved_dir = os.path.normcase(str(Path(candidate).resolve().parent))
+        except OSError:
+            continue
+        literal_dir = os.path.normcase(str(Path(candidate).parent))
+        if resolved_dir in path_entries or literal_dir in path_entries:
+            return _native_npm_executable(candidate)
+    return None
 
 
 # Node-script CLIs whose npm `.cmd` shim is replaced by a direct `node`
@@ -181,7 +211,7 @@ def _node_npm_launch(found: str) -> list[str] | None:
     # earlier on PATH is never what it would launch; shutil.which does not.
     if node is None or Path(node).suffix.lower() != ".exe":
         return None
-    return [str(Path(node).absolute()), str(script)]
+    return [node, str(script)]
 
 
 def launch_prefix(name: str) -> list[str] | None:
@@ -194,9 +224,6 @@ def launch_prefix(name: str) -> list[str] | None:
     found = safe_which(name)
     if found is None:
         return None
-    # A relative PATH entry yields a relative match, and Popen resolves that
-    # against the friend's cwd -- the repository under review. Anchor it now.
-    found = str(Path(found).absolute())
     if sys.platform == "win32":
         launch = _node_npm_launch(found)
         if launch is not None:
@@ -260,13 +287,15 @@ def taskkill_executable() -> str:
     `childenv.BASE_PASS`), and checking it directly avoids a bare-name
     search entirely rather than merely hardening one. Falls back to
     `safe_which` if `SystemRoot` is unset or the canonical path does not
-    exist, then to the bare name as a last resort so a call site still gets
-    a `FileNotFoundError` from `subprocess` (matching prior behavior)
-    rather than a confusing failure from this module instead.
+    exist, and raises `FileNotFoundError` rather than falling back to a bare
+    `"taskkill"` name that `CreateProcess` would search CWD for.
     """
     system_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR")
     if system_root:
         canonical = Path(system_root) / "System32" / "taskkill.exe"
         if canonical.is_file():
             return str(canonical)
-    return safe_which("taskkill") or "taskkill"
+    found = safe_which("taskkill")
+    if found is None:
+        raise FileNotFoundError("taskkill not found")
+    return found

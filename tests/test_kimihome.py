@@ -109,8 +109,9 @@ def test_dispatch_points_the_confined_friend_at_its_seeded_home(monkeypatch, tmp
     home = Path(seen["env"]["KIMI_CODE_HOME"])
     assert home != source and home.parent.name.endswith(".private")
     assert seen["config"] == (source / "config.toml").read_text()
-    # Copied keys never outlive the friend, even when worktrees are kept.
-    assert not home.exists()
+    # Copied keys never outlive the friend, even when worktrees are kept --
+    # nor any copy made elsewhere in the friend-writable private root.
+    assert not home.exists() and not home.parent.exists()
     profile = prompt.with_suffix(".sandbox").read_text()
     assert str(source) not in profile
 
@@ -240,3 +241,68 @@ def test_a_confined_kimi_can_read_a_node_outside_the_system_allowlist(monkeypatc
         authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
     )
     assert str(nvm / "node") in prompt.with_suffix(".sandbox").read_text()
+
+
+def test_a_stale_home_is_replaced_not_reused(tmp_path):
+    """Reuse would replay rejected tokens after the operator logged in again."""
+    source = operator_home(tmp_path)
+    stale = tmp_path / "private" / "kimi-code"
+    (stale / "credentials").mkdir(parents=True)
+    (stale / "credentials" / "old.json").write_text("rejected")
+    (stale / "planted.toml").write_text("x")
+    home = kimihome.private_home(tmp_path / "private", source)
+    assert sorted(p.name for p in home.iterdir()) == ["config.toml", "device_id"]
+
+
+def test_a_source_overlapping_the_private_home_is_refused_untouched(tmp_path):
+    source = tmp_path / "private" / "kimi-code"
+    source.mkdir(parents=True)
+    (source / "config.toml").write_text("keep me")
+    with pytest.raises(ValueError, match="overlaps"):
+        kimihome.private_home(tmp_path / "private", source)
+    assert (source / "config.toml").read_text() == "keep me"
+
+
+def test_links_inside_credentials_are_not_followed_into_the_copy(tmp_path):
+    source = operator_home(tmp_path)
+    (source / "credentials").mkdir()
+    secret = tmp_path / "secret"
+    secret.write_text("not a kimi file")
+    (source / "credentials" / "token.json").symlink_to(secret)
+    home = kimihome.private_home(tmp_path / "private", source)
+    assert (home / "credentials" / "token.json").is_symlink()
+
+
+def test_a_cleanup_failure_is_reported_with_the_leftover_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("KIMI_CODE_HOME", str(operator_home(tmp_path)))
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr(dispatch.execresolve, "safe_which", lambda _name: sys.executable)
+    monkeypatch.setattr(dispatch.execresolve, "launch_prefix", lambda _name: [sys.executable])
+    monkeypatch.setattr(sandbox, "detect", lambda: sandbox.SANDBOX_EXEC)
+    monkeypatch.setattr(
+        dispatch,
+        "run_process",
+        lambda argv, *_a, **_k: SpawnResult(
+            argv, 0, "", "", 0, False, NormalizeResult({"no_findings": True}, [], True), None, False
+        ),
+    )
+
+    def stuck(_home):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(dispatch.kimihome, "remove", stuck)
+    prompt = tmp_path / "review.prompt"
+    prompt.write_text("Review this contract.")
+    spec = FriendSpec("kimi-ops-0", "kimi", "ops", None, None, "doc", 5)
+    _spec, _cap, outcome, _policy = dispatch._dispatch(
+        spec,
+        workdir,
+        load_adapters(ADAPTER_DIR),
+        None,
+        prompt,
+        tmp_path / "s.json",
+        authority_policy=AuthorityPolicy.from_grants(["kimi"], ["kimi"]),
+    )
+    assert outcome.failure_reason.startswith("credential copy not removed: ")
+    assert "work.private" in outcome.failure_reason

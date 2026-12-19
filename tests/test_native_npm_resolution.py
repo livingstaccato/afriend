@@ -226,13 +226,15 @@ def test_a_path_node_js_is_not_taken_for_node(monkeypatch, tmp_path):
     assert execresolve.launch_prefix("kimi") == [str(shim)]
 
 
-def test_a_relative_path_match_is_anchored_before_launch(monkeypatch, tmp_path):
-    """Popen resolves a relative argv[0] against the friend's cwd, which is
-    the repository under review."""
+def test_a_relative_path_match_is_refused_not_anchored(monkeypatch, tmp_path):
+    """A relative PATH entry names a file relative to where afriend started,
+    often the repository under review; anchoring would only make a planted
+    executable absolute."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(execresolve, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(execresolve.shutil, "which", lambda _name: "bin/kimi")
-    assert execresolve.launch_prefix("kimi") == [str(tmp_path / "bin" / "kimi")]
+    assert execresolve.safe_which("kimi") is None
+    assert execresolve.launch_prefix("kimi") is None
 
 
 def test_readiness_reports_the_batch_launcher_refusal_before_dispatch(monkeypatch, tmp_path):
@@ -273,17 +275,13 @@ def test_assess_all_marks_a_batch_launched_kimi_unavailable(monkeypatch, tmp_pat
     assert rows["kimi"].where == str(shim)
 
 
-def test_a_relative_path_node_is_anchored_too(monkeypatch, tmp_path):
-    prefix, shim, _node, script = node_layout(tmp_path, sibling_node=False)
+def test_a_relative_path_node_is_refused_too(monkeypatch, tmp_path):
+    prefix, shim, _node, _script = node_layout(tmp_path, sibling_node=False)
     windows(monkeypatch, prefix, shim)
-    monkeypatch.chdir(tmp_path)
-    real_safe_which = execresolve.safe_which
+    real_which = execresolve.shutil.which
     monkeypatch.setattr(
-        execresolve,
-        "safe_which",
-        lambda name: "nodejs/node.exe" if name == "node" else real_safe_which(name),
+        execresolve.shutil,
+        "which",
+        lambda name: "nodejs/node.exe" if name == "node" else real_which(name),
     )
-    assert execresolve.launch_prefix("kimi") == [
-        str(tmp_path / "nodejs" / "node.exe"),
-        str(script.resolve()),
-    ]
+    assert execresolve.launch_prefix("kimi") == [str(shim)]
