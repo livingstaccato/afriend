@@ -7,14 +7,14 @@ import json
 from pathlib import Path
 import sys
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
 from ..ids import FRIEND_NAME_RE
 from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
-from ..ledger import Alias, Claim, Resolution, record_from_dict
+from ..ledger import Alias, Claim, Record, Resolution, record_from_dict
 from ..reviewcompleteness import from_friends
 from ..runstore import default_root, run_lock_is_held
 from ..secureio import secure_read_bytes, secure_regular_exists, secure_validate_directory
@@ -118,11 +118,11 @@ def _read_events(path: Path, *, root: Path) -> list[EventRecord]:
         raise UsageError(f"cannot read lifecycle events {path}: {exc}") from exc
 
 
-def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
-    """Read the ledger records status needs without constructing a Ledger.
+def read_ledger_records(path: Path, *, root: Path) -> list[Record]:
+    """Read every ledger record without constructing a Ledger.
 
     ``Ledger`` deliberately initializes its parent for writers, which is the
-    wrong abstraction here: a status command must not chmod or create any
+    wrong abstraction here: a read-only command must not chmod or create any
     caller-owned run artifact merely to inspect it.
     """
     try:
@@ -131,18 +131,25 @@ def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
         return []
     except OSError as exc:
         raise UsageError(f"cannot read ledger {path}: {exc}") from exc
-    records: list[Claim | Alias | Resolution] = []
+    records: list[Record] = []
     for line_no, raw in enumerate(payload.splitlines(), start=1):
         if not raw.strip():
             continue
         try:
             parsed = json.loads(raw)
-            record = record_from_dict(parsed)
+            records.append(record_from_dict(parsed))
         except (json.JSONDecodeError, UsageError, TypeError, ValueError) as exc:
             raise UsageError(f"{path}:{line_no}: invalid ledger record: {exc}") from exc
-        if isinstance(record, (Claim, Alias, Resolution)):
-            records.append(record)
     return records
+
+
+def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
+    """The ledger records status needs: verdicts play no part in it."""
+    return [
+        record
+        for record in read_ledger_records(path, root=root)
+        if isinstance(record, (Claim, Alias, Resolution))
+    ]
 
 
 def _claim_counts(records: Iterable[Claim | Alias | Resolution]) -> dict[str, object]:
@@ -184,6 +191,56 @@ def _claim_states(meta: dict[str, Any]) -> dict[str, str]:
     return dict(value)
 
 
+class RosterIdentity(NamedTuple):
+    """A validated roster entry and the ledger identity its claims carry."""
+
+    name: str
+    cli: str
+    lens: str
+    identity: str
+    entry: dict[str, Any]
+
+
+def roster_identities(meta: dict[str, Any]) -> list[RosterIdentity]:
+    """Validated roster entries, each with its ``cli/lens@model+effort`` identity.
+
+    A ledger ``origin`` names a friend by that identity or, in older ledgers,
+    by its roster name; both are matched against these. Entries whose name,
+    cli or lens fail the path-name validation are dropped, so a name taken
+    from here is safe to put in a path.
+    """
+    roster = meta.get("roster")
+    if not isinstance(roster, list):
+        return []
+    identities: list[RosterIdentity] = []
+    for entry in roster:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        cli = entry.get("cli")
+        lens = entry.get("lens")
+        model = entry.get("model")
+        effort = entry.get("effort")
+        if (
+            not isinstance(name, str)
+            or FRIEND_NAME_RE.fullmatch(name) is None
+            or not isinstance(cli, str)
+            or FRIEND_NAME_RE.fullmatch(cli) is None
+            or not isinstance(lens, str)
+            or FRIEND_NAME_RE.fullmatch(lens) is None
+            or (model is not None and not isinstance(model, str))
+            or (effort is not None and not isinstance(effort, str))
+        ):
+            continue
+        identity = f"{cli}/{lens}"
+        if model:
+            identity += f"@{model}"
+        if effort:
+            identity += f"+{effort}"
+        identities.append(RosterIdentity(name, cli, lens, identity, entry))
+    return identities
+
+
 def _evidence_paths(
     meta: dict[str, Any], claims: Iterable[Claim], *, run_dir: Path, root: Path
 ) -> list[str]:
@@ -194,41 +251,18 @@ def _evidence_paths(
     us map a ledger identity back to the corresponding parsed ``.json``
     artifact, if it exists, without opening any result content.
     """
-    roster = meta.get("roster")
-    if not isinstance(roster, list):
-        return []
+    friends = roster_identities(meta)
     paths: list[str] = []
     for claim in claims:
-        for entry in roster:
-            if not isinstance(entry, dict):
-                continue
-            name = entry.get("name")
-            cli = entry.get("cli")
-            lens = entry.get("lens")
-            model = entry.get("model")
-            effort = entry.get("effort")
-            if (
-                not isinstance(name, str)
-                or FRIEND_NAME_RE.fullmatch(name) is None
-                or not isinstance(cli, str)
-                or FRIEND_NAME_RE.fullmatch(cli) is None
-                or not isinstance(lens, str)
-                or FRIEND_NAME_RE.fullmatch(lens) is None
-                or (model is not None and not isinstance(model, str))
-                or (effort is not None and not isinstance(effort, str))
-            ):
-                continue
-            identity = f"{cli}/{lens}"
-            if model:
-                identity += f"@{model}"
-            if effort:
-                identity += f"+{effort}"
+        for friend in friends:
             # Older ledgers recorded the roster name rather than the current
             # cli/lens identity. Both are safe only after the roster name itself
-            # has passed the path-name validation above.
-            if identity not in claim.origin and name not in claim.origin:
+            # has passed the path-name validation in roster_identities.
+            if friend.identity not in claim.origin and friend.name not in claim.origin:
                 continue
-            path = _safe_regular_path(run_dir / f"round-{claim.round}" / f"{name}.json", root=root)
+            path = _safe_regular_path(
+                run_dir / f"round-{claim.round}" / f"{friend.name}.json", root=root
+            )
             if path is not None and path not in paths:
                 paths.append(path)
     return paths
@@ -265,6 +299,17 @@ def _contributing_claims(
     return [claim for claim_id, claim in claims.items() if claim_id in contributing_ids]
 
 
+def final_claims(claims: dict[str, Claim], aliased_ids: Iterable[str]) -> list[Claim]:
+    """The claims a reader acts on, in id order.
+
+    An aliased duplicate has folded into its canonical claim, and a superseded
+    claim has been replaced by its amended successor; neither is final.
+    """
+    excluded = set(aliased_ids)
+    excluded.update(claim.supersedes for claim in claims.values() if claim.supersedes is not None)
+    return [claims[claim_id] for claim_id in sorted(claims) if claim_id not in excluded]
+
+
 def _triage(
     records: Iterable[Claim | Alias | Resolution],
     meta: dict[str, Any],
@@ -274,31 +319,22 @@ def _triage(
 ) -> dict[str, object]:
     """Build a transcript-safe final-findings projection from ledger metadata."""
     claims: dict[str, Claim] = {}
-    aliased_ids: set[str] = set()
     aliases: list[Alias] = []
-    superseded: set[str] = set()
     resolutions: dict[str, Resolution] = {}
     claim_states = _claim_states(meta)
     for record in records:
         if isinstance(record, Claim):
             claims[record.id] = record
-            if record.supersedes is not None:
-                superseded.add(record.supersedes)
         elif isinstance(record, Alias):
-            aliased_ids.add(record.duplicate)
             aliases.append(record)
         else:
             resolutions[record.claim_id] = record
 
-    final_claims = [
-        claims[claim_id]
-        for claim_id in sorted(claims)
-        if claim_id not in aliased_ids and claim_id not in superseded
-    ]
+    final = final_claims(claims, (alias.duplicate for alias in aliases))
     findings: list[dict[str, object]] = []
     evidence_paths: list[str] = []
     unresolved_ids: list[str] = []
-    for claim in final_claims:
+    for claim in final:
         resolution = resolutions.get(claim.id)
         finding_paths = _evidence_paths(
             meta,
@@ -324,7 +360,7 @@ def _triage(
             if path not in evidence_paths:
                 evidence_paths.append(path)
     return {
-        "final_claim_ids": [claim.id for claim in final_claims],
+        "final_claim_ids": [claim.id for claim in final],
         "final_findings": findings,
         "unresolved_claim_ids": unresolved_ids,
         "unresolved_count": len(unresolved_ids),

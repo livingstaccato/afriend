@@ -364,7 +364,8 @@ def test_resumed_pre_feature_run_keeps_scope_mode_absent(tmp_path):
     assert "repository_scope_mode" not in persisted
     assert "repository_scope_audit" not in persisted
     assert len(persisted["snapshot_history"]) == 1
-    assert persisted["snapshot"] == persisted["snapshot_history"][0]
+    # The resume keeps the round the halted run recorded for its snapshot.
+    assert persisted["snapshot_history"][0] == {**persisted["snapshot"], "first_round": 1}
     assert persisted["snapshot"]["artifact_bound_to_snapshot"] is True
     assert persisted["snapshot"]["source_path"] == "spec.md"
     resumed_events = [json.loads(line) for line in events_path.read_text().splitlines()]

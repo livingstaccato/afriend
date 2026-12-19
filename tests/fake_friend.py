@@ -78,6 +78,40 @@ MODES = {
             }
         )
     ),
+    # One finding per severity, out of order, with one location that names no
+    # file: what an export has to sort and leave off the diff.
+    "severity_mix": lambda: print(
+        json.dumps(
+            {
+                "findings": [
+                    {
+                        "severity": "low",
+                        "claim": "the wording is vague",
+                        "location": "see the design notes",
+                        "evidence": "section 2",
+                        "failure_scenario": "a reader guesses",
+                        "suggested_fix": "be precise",
+                    },
+                    {
+                        "severity": "high",
+                        "claim": "the lock is never released",
+                        "location": "src/mix.py:3",
+                        "evidence": "src/mix.py:3",
+                        "failure_scenario": "a second run deadlocks",
+                        "suggested_fix": "release in finally",
+                    },
+                    {
+                        "severity": "medium",
+                        "claim": "the retry has no ceiling",
+                        "location": "src/mix.py:7-9",
+                        "evidence": "src/mix.py:8",
+                        "failure_scenario": "a flaky call loops forever",
+                        "suggested_fix": "cap the retries",
+                    },
+                ]
+            }
+        )
+    ),
     "empty": lambda: print(json.dumps({"findings": []})),
     # ~11 MiB of bytes that are never valid UTF-8. Under the 32 MiB raw-byte
     # ceiling, but the pump decodes with errors="replace", so each byte

@@ -148,6 +148,13 @@ def _require_repo_root(repo: Path, timeout_s: float | None = None) -> None:
 
 
 def snapshot_commit(repo: Path, timeout_s: float | None = None) -> str:
+    """Create the snapshot commit; see `snapshot_commit_with_base`."""
+    return snapshot_commit_with_base(repo, timeout_s)[0]
+
+
+def snapshot_commit_with_base(
+    repo: Path, timeout_s: float | None = None
+) -> tuple[str, str | None, bool]:
     """Create a commit object capturing tracked, staged, and untracked state.
 
     The working tree is never modified: a temporary index -- a fresh file in
@@ -161,6 +168,12 @@ def snapshot_commit(repo: Path, timeout_s: float | None = None) -> str:
     from the snapshot -- friends never see them.
 
     Each git call is bounded by `timeout_s` (gitproc's default when None).
+
+    Returns `(snapshot_commit, base_commit, base_dirty)`: `base_commit` is the
+    HEAD the snapshot was built on (None when HEAD is unborn) and `base_dirty`
+    is True when the snapshot's tree differs from HEAD's tree (always True when
+    HEAD is unborn), so a later reader can tell whether line numbers in the
+    snapshot still match the branch commit.
 
     Works even when `repo` has no commits yet (an unborn HEAD): the snapshot
     becomes a parentless root commit built from whatever untracked,
@@ -196,7 +209,11 @@ def snapshot_commit(repo: Path, timeout_s: float | None = None) -> str:
         _git(repo, *no_filters, *NO_CRLF_CONVERSION, "add", "-A", env=env, timeout_s=timeout_s)
         tree = _git(repo, *no_filters, "write-tree", env=env, timeout_s=timeout_s)
         parent = ["-p", head] if head is not None else []
-        return _git(
+        base_dirty = True
+        if head is not None:
+            head_tree = _git(repo, "rev-parse", f"{head}^{{tree}}", timeout_s=timeout_s)
+            base_dirty = tree != head_tree
+        commit = _git(
             repo,
             *no_filters,
             "commit-tree",
@@ -207,6 +224,7 @@ def snapshot_commit(repo: Path, timeout_s: float | None = None) -> str:
             env=env,
             timeout_s=timeout_s,
         )
+        return commit, head, base_dirty
 
 
 def add_worktree(

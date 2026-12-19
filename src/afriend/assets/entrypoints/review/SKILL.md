@@ -546,6 +546,50 @@ downgrade list in `run.json` says when this happened.
 run stopped early; claims still `contested` were mid-argument, not settled.
 Say the run was truncated before reporting anything as resolved.
 
+## Posting to a pull or merge request
+
+Putting a finished review on a pull or merge request is an **option you
+offer**, never something you do by default. It applies to every mode
+(`report`, `crossexam`, `gate`, `loop`) and the same way under every host.
+`afriend export <run-id-or-path>` prints the findings as JSON together with
+ready-to-post Markdown; it only reads the run. afriend does not talk to GitHub
+or GitLab: you post, with your own tools, and only if they are available and
+authenticated.
+
+**When it applies.** Only when the review ran in the context of a pull or merge
+request, which includes the user's own PR/MR and not just "review this PR":
+
+- the user referenced one (a URL, a number, "this PR", "my MR");
+- you are reviewing a PR/MR you fetched;
+- the reviewed changes are on a branch that has an
+  open pull or merge request for the reviewed branch, usually the user's
+  current branch. Look for it after the run with your own tools (`gh pr view`,
+  `glab mr view`), if they are available and authenticated. afriend never looks.
+
+If you cannot tell which PR/MR is meant (no tool, no authentication, several
+candidates), do not guess: skip the offer or ask which one. Outside a PR/MR
+context, never raise it. A plain artifact review does not mention posting.
+
+**What you do.** Present the findings as usual first. Then ask once, in plain
+words, whether the user wants them posted on that PR/MR as review comments: one
+summary comment plus comments on the lines they refer to. Name the PR/MR and
+say how many comments would go where (for example "the summary, plus 4 comments
+on lines in the diff"). Post only on an explicit yes for that PR/MR and that
+run. No answer, a no, or an unrelated reply means nothing is posted, and you do
+not ask again. A user who asks outright to post a named run's findings on a
+named PR/MR has already said yes; confirm only what is ambiguous. A later
+`/afriend:review` (Claude Code) or `$afriend:review` (Codex) on a past run
+starts from the same rule: nothing is posted until the user says so.
+
+**How.** Post the export's `summary_markdown` first, then each `inline` finding
+on its line, and check the base commit first: line numbers refer to the reviewed
+snapshot, so compare `snapshot.base_commit` and `base_dirty` with the PR/MR
+head before placing a line comment. An `inline` finding you cannot place has only
+a table row in the summary: post its `body_markdown` as a general comment. Never
+edit the comment bodies. The schema,
+the placement rules and the base-commit check are in
+`references/code-review-export.md`.
+
 ## Choosing lenses
 
 Each friend runs under one lens, a prose file in `lenses/` describing what to
@@ -594,5 +638,7 @@ known divergence, not something to paper over when you see it.
   and which are implemented
 - `references/ledger.md` — the claim/verdict/alias/resolution record types and
   how to read `claims.jsonl` directly
+- `references/code-review-export.md` — the `afriend export` document, and how
+  to post it to a pull or merge request once the user has said yes
 - `references/troubleshooting.md` — verified CLI invocation traps, what a
   failed friend usually means, and how to diagnose an empty report

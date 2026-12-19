@@ -23,7 +23,7 @@ def test_create_rejects_digest_that_does_not_match_artifact(monkeypatch, tmp_pat
     artifact = tmp_path / "artifact.bin"
     artifact.write_bytes(b"exact\x00bytes")
     create_commit = Mock(side_effect=AssertionError("snapshot created"))
-    monkeypatch.setattr(isolation, "snapshot_commit", create_commit)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", create_commit)
 
     with pytest.raises(UsageError, match=r"artifact hash.*does not match"):
         SnapshotIdentity.create(tmp_path, artifact, "sha256:" + "0" * 64)
@@ -69,15 +69,16 @@ def test_create_binds_the_snapshot_commit_blob_to_the_frozen_bytes(monkeypatch, 
     frozen = tmp_path / "frozen.md"
     frozen.write_bytes(source.read_bytes())
     digest = "sha256:" + hashlib.sha256(frozen.read_bytes()).hexdigest()
-    real_snapshot = isolation.snapshot_commit
+    real_snapshot = isolation.snapshot_commit_with_base
     captured: dict[str, str] = {}
 
     def mutate_before_snapshot(root):
         source.write_bytes(b"# raced bytes\n")
-        captured["commit"] = real_snapshot(root)
-        return captured["commit"]
+        result = real_snapshot(root)
+        captured["commit"] = result[0]
+        return result
 
-    monkeypatch.setattr(isolation, "snapshot_commit", mutate_before_snapshot)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", mutate_before_snapshot)
 
     with pytest.raises(UsageError, match=r"snapshot.*artifact.*does not match.*frozen"):
         SnapshotIdentity.create(repo, frozen, digest, source_artifact=source)
@@ -145,7 +146,7 @@ def test_create_skips_snapshot_if_automatic_source_now_resolves_outside_repo(mon
     frozen.write_bytes(outside.read_bytes())
     digest = "sha256:" + hashlib.sha256(frozen.read_bytes()).hexdigest()
     create_commit = Mock(side_effect=AssertionError("snapshot created"))
-    monkeypatch.setattr(isolation, "snapshot_commit", create_commit)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", create_commit)
 
     identity = SnapshotIdentity.create(repo, frozen, digest, source_artifact=source)
 
@@ -163,7 +164,7 @@ def test_create_rejects_non_path_repository_before_read_or_snapshot(
 ):
     artifact = tmp_path / "missing-artifact"
     create_commit = Mock(side_effect=AssertionError("snapshot created"))
-    monkeypatch.setattr(isolation, "snapshot_commit", create_commit)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", create_commit)
 
     with pytest.raises(UsageError, match=r"repo_root.*Path"):
         SnapshotIdentity.create(repo_root, artifact, "sha256:" + "0" * 64)
@@ -174,7 +175,7 @@ def test_create_rejects_non_path_repository_before_read_or_snapshot(
 @pytest.mark.parametrize("artifact", [None, "artifact", [], {}, 7, True])
 def test_create_rejects_non_path_artifact_before_snapshot(monkeypatch, tmp_path, artifact):
     create_commit = Mock(side_effect=AssertionError("snapshot created"))
-    monkeypatch.setattr(isolation, "snapshot_commit", create_commit)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", create_commit)
 
     with pytest.raises(UsageError, match=r"artifact.*Path"):
         SnapshotIdentity.create(tmp_path, artifact, "sha256:" + "0" * 64)
@@ -186,7 +187,7 @@ def test_create_rejects_non_path_artifact_before_snapshot(monkeypatch, tmp_path,
 def test_create_rejects_non_string_digest_before_read_or_snapshot(monkeypatch, tmp_path, digest):
     artifact = tmp_path / "missing-artifact"
     create_commit = Mock(side_effect=AssertionError("snapshot created"))
-    monkeypatch.setattr(isolation, "snapshot_commit", create_commit)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", create_commit)
 
     with pytest.raises(UsageError, match=r"artifact hash.*string"):
         SnapshotIdentity.create(tmp_path, artifact, digest)
@@ -203,7 +204,7 @@ def test_create_rejects_invalid_predecessor_before_read_or_snapshot(
 ):
     artifact = tmp_path / "missing-artifact"
     create_commit = Mock(side_effect=AssertionError("snapshot created"))
-    monkeypatch.setattr(isolation, "snapshot_commit", create_commit)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", create_commit)
 
     with pytest.raises(UsageError, match=r"predecessor.*commit or artifact hash"):
         SnapshotIdentity.create(

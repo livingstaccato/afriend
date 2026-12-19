@@ -657,3 +657,58 @@ def test_operator_docs_state_real_mode_defaults_and_runtime_expectations():
     assert "slowest selected friend" in combined
     assert "six minutes" not in combined
     assert "twenty minutes" not in combined
+
+
+def test_review_skill_offers_posting_only_in_pr_context():
+    """Posting findings to a pull or merge request is an offer, never a default.
+
+    The host agent learns that from the shipped skills, so the wording that
+    scopes it (the user's own open PR/MR included, one ask, an explicit yes,
+    nothing outside a PR/MR context) is pinned here. The reference documents
+    the export fields exactly as `afriend export` emits them.
+    """
+    skill = (AFRIEND / "SKILL.md").read_text()
+    reference = (AFRIEND / "references" / "code-review-export.md").read_text()
+    status = (ENTRYPOINTS / "status" / "SKILL.md").read_text()
+
+    for phrase in (
+        "afriend export",
+        "pull or merge request",
+        "open pull or merge request for the reviewed branch",
+        "only on an explicit yes",
+        "references/code-review-export.md",
+        "gh pr view",
+        "glab mr view",
+        "never raise it",
+    ):
+        assert phrase in skill, phrase
+    for field in (
+        "summary_markdown",
+        "body_markdown",
+        "placement",
+        "base_commit",
+        "base_dirty",
+        "snapshot_index",
+    ):
+        assert field in reference, field
+
+    # The summary carries a body only for `placement: summary` findings, so the
+    # reference must tell a host what to post for an inline one it cannot place.
+    flat = " ".join(reference.split())
+    assert "only a table row" in flat
+    assert "post its `body_markdown`" in flat.lower()
+    assert "raw friend text" in flat or "raw model or user text" in flat
+    assert "Git LFS" in reference
+    assert "document-scope" in reference
+
+    # The status skill carries the same offer, with the same gate.
+    assert "afriend export" in status
+    assert "only on an explicit yes" in status
+    assert "references/code-review-export.md" in status
+
+    # Host-neutral: both invocation forms, no host named as the orchestrator,
+    # and `crossexam` as the mode name (never "cross-exam").
+    for text in (skill, reference, status):
+        assert not re.search(r"cross-exam(?!ination)", text, re.IGNORECASE)
+    assert "/afriend:review" in skill and "$afriend:review" in skill
+    assert "Codex is" not in reference
