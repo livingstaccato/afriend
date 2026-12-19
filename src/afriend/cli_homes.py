@@ -7,6 +7,9 @@ files that affect future unconfined launches. Seeding a per-run copy inside
 the friend's private isolation root keeps credentials readable for the turn
 without granting host-persistent write access, and removing the private root
 in `finally` ensures copied credentials never outlive the dispatch.
+
+agy has no home variable of its own: it finds `.gemini` under `$HOME`, so a
+confined agy gets a private `$HOME` holding a narrow `.gemini` copy instead.
 """
 
 from collections.abc import Mapping
@@ -18,6 +21,20 @@ from urllib.request import url2pathname
 from . import kimihome
 
 CODEX_SEED_FILES = ("auth.json", "config.toml", "credentials.json")
+# Measured against installed agy 1.6.1 by running `agy models` with `HOME`
+# pointed at a scratch directory: empty, it reports "Please sign in"; seeded
+# with the oauth token and the 0-byte unified-session marker alone, it lists
+# models. settings.json carries the operator's agy settings. The two legacy
+# root-level files are what earlier agy releases read credentials from.
+# Deliberately NOT copied: conversations, history, brain, MCP and plugin
+# config -- state a friend has no need to see.
+AGY_SEED_FILES = (
+    "antigravity-cli/antigravity-oauth-token-unified",
+    "antigravity-cli/settings.json",
+    "antigravity-unified-session",
+    "gemini-credentials.json",
+    "oauth_creds.json",
+)
 OMP_SEED_FILES = ("agent.db", "agent.db-wal", "agent.db-shm", "config.yml", "models.yml")
 
 
@@ -85,6 +102,40 @@ def seed_omp_home(private_root: Path, source: Path) -> Path:
             if origin.is_file():
                 shutil.copyfile(origin, home / name)
                 (home / name).chmod(0o600)
+    except BaseException:
+        remove(home)
+        raise
+    return home
+
+
+def agy_source_home(environ: Mapping[str, str]) -> Path:
+    """Return the operator's agy state directory, `$HOME/.gemini`."""
+    raw = environ.get("HOME")
+    home = Path(raw).expanduser() if raw else Path.home()
+    return (home / ".gemini").absolute()
+
+
+def seed_agy_home(private_root: Path, source: Path) -> Path:
+    """Seed `<private_root>/agy-home/.gemini` from `source`; return the new `$HOME`."""
+    home = private_root / "agy-home"
+    resolved_source = source.resolve()
+    resolved_home = home.resolve()
+    if resolved_source == resolved_home or resolved_home in resolved_source.parents:
+        raise ValueError(f"agy source home {source} overlaps the friend's private home")
+    if home.exists() or home.is_symlink():
+        remove(home)
+    private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    home.mkdir(mode=0o700)
+    try:
+        gemini = home / ".gemini"
+        gemini.mkdir(mode=0o700)
+        for name in AGY_SEED_FILES:
+            origin = source / name
+            if origin.is_file():
+                target = gemini / name
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.copyfile(origin, target)
+                target.chmod(0o600)
     except BaseException:
         remove(home)
         raise

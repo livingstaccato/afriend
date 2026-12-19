@@ -89,17 +89,25 @@ sha256 = "947843c36fc8f9e3793a32dccb435037ff3be287d383b0a943f5965e493372ab"
 # reads -- both were measured, both succeeded -- so it runs under the OS
 # confinement every non-self-confining friend gets.
 #
-# The allowances are agy's own state directory. It reads its credentials
-# from there (gemini-credentials.json, oauth_creds.json, and the
-# antigravity-cli oauth token) and writes logs, conversation state and its
-# scratch directory on every run. Withholding them is what risks provoking a
-# re-authentication, which has cost a login before -- so this is granted
-# whole, exactly as codex is granted ~/.codex.
+# The operator's ~/.gemini is NOT mounted into the sandbox, neither read nor
+# write. agy keeps its credentials there (the antigravity-cli oauth token, the
+# unified-session marker, and on older releases gemini-credentials.json and
+# oauth_creds.json) and writes logs, conversation state and its scratch
+# directory there on every run -- so granting it writable, as this file once
+# did, let a prompt-injected friend rewrite config that every later unconfined
+# agy launch reads. agy has no home variable of its own, but it finds .gemini
+# under $HOME: measured against installed agy 1.6.1, `agy models` with HOME
+# pointed at an empty directory reports "Please sign in", and with only the
+# oauth token and unified-session marker copied there it lists models.
+#
+# So dispatch (providerruntime.AgyRuntime) seeds a per-run $HOME inside the
+# friend's private root with only those credentials and settings.json, points
+# HOME at it, and deletes it when the launch ends -- the same ephemeral-home
+# pattern codex, kimi and omp use. A token refresh during the turn lands in
+# the copy and is discarded; the operator's own token is left untouched.
 [sandbox]
 os_confine = true
 readonly_workdir = true
-read = ["~/.gemini"]
-write = ["~/.gemini"]
 
 [effort]
 low = ["--effort", "low"]

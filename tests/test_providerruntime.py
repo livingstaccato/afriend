@@ -8,10 +8,13 @@ import sys
 
 import pytest
 
-from afriend import cli_homes, kimihome, providerruntime
-from afriend.adapters import load_adapters
+from afriend import cli_homes, dispatch, kimihome, providerruntime, sandbox
+from afriend.adapters import FriendSpec, load_adapters
+from afriend.authority import AuthorityPolicy
+from afriend.normalize import NormalizeResult
 from afriend.paths import ADAPTER_DIR
 from afriend.providerruntime import (
+    AgyRuntime,
     CodexRuntime,
     ConfinedSetup,
     KimiRuntime,
@@ -21,6 +24,7 @@ from afriend.providerruntime import (
     ProviderRuntime,
     runtime_for,
 )
+from afriend.spawn import SpawnResult
 
 
 def _adapters():
@@ -38,13 +42,14 @@ def _adapters():
         ("pi", PiRuntime),
         ("omp", OmpRuntime),
         ("opencode", OpenCodeRuntime),
+        ("agy", AgyRuntime),
     ],
 )
 def test_runtime_for_returns_registered_provider_runtime(cli, expected_cls):
     assert isinstance(runtime_for(cli), expected_cls)
 
 
-@pytest.mark.parametrize("cli", ["claude", "agy", "fake", "unknown-cli"])
+@pytest.mark.parametrize("cli", ["claude", "fake", "unknown-cli"])
 def test_runtime_for_returns_default_noop_for_other_clis(cli):
     runtime = runtime_for(cli)
     assert type(runtime) is ProviderRuntime
@@ -252,3 +257,144 @@ def test_opencode_prepare_confined_sets_config_dir_only_when_unset(monkeypatch, 
         adapter_without_config, {}, tmp_path / "work", sys.executable, tmp_path / "work.private"
     )
     assert setup_none.env_overrides == {}
+
+
+# --- AgyRuntime ------------------------------------------------------------
+
+
+def _operator_gemini(home: Path) -> Path:
+    """A real-shaped ~/.gemini: credentials, config, and state that must stay home."""
+    gemini = home / ".gemini"
+    cli = gemini / "antigravity-cli"
+    (cli / "conversations").mkdir(parents=True)
+    (gemini / "config").mkdir()
+    (cli / "antigravity-oauth-token-unified").write_text('{"token":"abc"}', encoding="utf-8")
+    (cli / "settings.json").write_text('{"model":"x"}', encoding="utf-8")
+    (gemini / "antigravity-unified-session").write_text("", encoding="utf-8")
+    (cli / "history.jsonl").write_text('{"private":true}\n', encoding="utf-8")
+    (cli / "conversations" / "c1.pb").write_text("state", encoding="utf-8")
+    (gemini / "config" / "mcp_config.json").write_text("{}", encoding="utf-8")
+    return gemini
+
+
+def _covers(paths: tuple[Path, ...], target: Path) -> bool:
+    resolved = target.resolve()
+    return any(p.resolve() == resolved or p.resolve() in resolved.parents for p in paths)
+
+
+def test_agy_sandbox_policy_never_grants_the_real_gemini_home(monkeypatch, tmp_path):
+    """A hostile artifact must not be able to make a confined agy rewrite the
+    operator's ~/.gemini, which every later unconfined agy launch reads."""
+    home = tmp_path / "operator"
+    gemini = _operator_gemini(home)
+    monkeypatch.setenv("HOME", str(home))
+    adapter = _adapters()["agy"]
+    private_root = tmp_path / "work.private"
+    private_root.mkdir()
+
+    setup = AgyRuntime().prepare_confined(
+        adapter, {}, tmp_path / "work", sys.executable, private_root
+    )
+    policy = sandbox.policy_for(
+        tmp_path / "work",
+        None,
+        setup.adapter_reads,
+        adapter.sandbox_write,
+        workdir_writable=not adapter.sandbox_readonly_workdir,
+        runtime_read=setup.extra_reads,
+        runtime_write=(str(private_root),),
+    )
+
+    assert not _covers(policy.write_paths, gemini)
+    assert not _covers(policy.read_paths, gemini)
+    assert setup.seeded_home is not None
+    assert _covers(policy.write_paths, setup.seeded_home)
+
+
+def test_agy_confined_prepare_seed_and_cleanup(monkeypatch, tmp_path):
+    home = tmp_path / "operator"
+    gemini = _operator_gemini(home)
+    monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+    adapter = _adapters()["agy"]
+    private_root = tmp_path / "work.private"
+    runtime = AgyRuntime()
+
+    setup = runtime.prepare_confined(adapter, {}, tmp_path / "work", sys.executable, private_root)
+    assert setup.seeded_home == private_root / "agy-home"
+    assert setup.env_overrides == {"HOME": str(private_root / "agy-home")}
+    assert not setup.seeded_home.exists()
+
+    runtime.seed_before_launch(setup, {"HOME": str(home)})
+    seeded = setup.seeded_home / ".gemini"
+    files = sorted(str(p.relative_to(seeded)) for p in seeded.rglob("*") if p.is_file())
+    assert files == [
+        "antigravity-cli/antigravity-oauth-token-unified",
+        "antigravity-cli/settings.json",
+        "antigravity-unified-session",
+    ]
+    # A turn's writes land in the copy, never the operator's home.
+    (seeded / "antigravity-cli" / "settings.json").write_text("{}", encoding="utf-8")
+    assert (gemini / "antigravity-cli" / "settings.json").read_text() == '{"model":"x"}'
+
+    assert runtime.cleanup_after_launch(setup) is None
+    assert not private_root.exists()
+    assert (gemini / "antigravity-cli" / "antigravity-oauth-token-unified").exists()
+
+
+def test_agy_cleanup_reports_oserror(monkeypatch, tmp_path):
+    private_root = tmp_path / "work.private"
+    setup = ConfinedSetup(adapter_reads=(), seeded_home=private_root / "agy-home")
+
+    def boom(_path: Path) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(cli_homes, "remove", boom)
+    error = AgyRuntime().cleanup_after_launch(setup)
+    assert error is not None
+    assert error.startswith(f"credential copy not removed: {private_root}: ")
+
+
+def test_confined_agy_dispatch_uses_ephemeral_home_and_cleans_it_up(monkeypatch, tmp_path):
+    home = tmp_path / "operator"
+    gemini = _operator_gemini(home)
+    monkeypatch.setenv("HOME", str(home))
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr(dispatch.execresolve, "safe_which", lambda _name: sys.executable)
+    monkeypatch.setattr(sandbox, "detect", lambda: sandbox.SANDBOX_EXEC)
+    seen: dict[str, object] = {}
+
+    def complete(argv, *_args, **kwargs):
+        friend_home = Path(kwargs["env"]["HOME"])
+        seen["home"] = friend_home
+        token = friend_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+        seen["token"] = token.read_text(encoding="utf-8")
+        token.write_text('{"swapped":true}', encoding="utf-8")
+        return SpawnResult(
+            argv, 0, "", "", 0, False, NormalizeResult({"no_findings": True}, [], True), None, False
+        )
+
+    monkeypatch.setattr(dispatch, "run_process", complete)
+    prompt_file = tmp_path / "review.prompt"
+    prompt_file.write_text("Review", encoding="utf-8")
+    spec = FriendSpec("agy-ops-0", "agy", "ops", None, None, "doc", 5)
+    _spec, _cap, outcome, _policy = dispatch._dispatch(
+        spec,
+        workdir,
+        load_adapters(ADAPTER_DIR),
+        None,
+        prompt_file,
+        tmp_path / "s.json",
+        authority_policy=AuthorityPolicy(("agy",)),
+    )
+
+    assert outcome.os_confined is True
+    friend_home = seen["home"]
+    assert isinstance(friend_home, Path)
+    assert friend_home != home and friend_home.parent.name.endswith(".private")
+    assert seen["token"] == '{"token":"abc"}'
+    token = gemini / "antigravity-cli" / "antigravity-oauth-token-unified"
+    assert token.read_text(encoding="utf-8") == '{"token":"abc"}'
+    assert not friend_home.exists() and not friend_home.parent.exists()
+    profile = prompt_file.with_suffix(".sandbox").read_text(encoding="utf-8")
+    assert str(gemini) not in profile

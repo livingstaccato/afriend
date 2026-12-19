@@ -176,13 +176,15 @@ def test_agy_opts_in_because_none_of_its_own_flags_restrict_anything():
     assert "--mode" not in agy.readonly_argv
 
 
-def test_agy_keeps_its_own_state_directory_reachable():
-    """The failure mode this guards is specific: a confined agy that cannot
-    refresh its OAuth token re-authenticates, and that has cost a login."""
+def test_agy_never_mounts_the_operators_gemini_home():
+    """A writable ~/.gemini let a prompt-injected friend rewrite config that
+    later unconfined agy launches read. Its credentials now reach it through a
+    seeded per-run $HOME (providerruntime.AgyRuntime), so the real directory
+    is neither read nor written by the sandbox."""
     agy = _registry()["agy"]
 
-    assert "~/.gemini" in agy.sandbox_read
-    assert "~/.gemini" in agy.sandbox_write
+    assert all("gemini" not in path for path in agy.sandbox_read)
+    assert all("gemini" not in path for path in agy.sandbox_write)
     assert all(path != "~" for path in agy.sandbox_read)
 
 

@@ -317,6 +317,55 @@ class OmpRuntime(ProviderRuntime):
         return None
 
 
+class AgyRuntime(ProviderRuntime):
+    """Runtime quirks for `agy`: a seeded ephemeral `$HOME` holding `.gemini`.
+
+    agy keeps credentials, settings, logs and conversation state in
+    `$HOME/.gemini` and has no variable of its own to move it, so mounting the
+    operator's `~/.gemini` writable would let a prompt-injected friend rewrite
+    config every later unconfined agy launch reads. Confined, it instead gets
+    a private `$HOME` inside the friend's private root, seeded with only the
+    credentials and settings it needs and removed when the launch ends.
+    """
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        del child_env, cwd, executable
+        # Only the path here; the copy is made inside the cleanup scope.
+        agy_home = private_root / "agy-home"
+        return ConfinedSetup(
+            adapter_reads=adapter.sandbox_read,
+            env_overrides={"HOME": str(agy_home)},
+            seeded_home=agy_home,
+        )
+
+    def seed_before_launch(
+        self,
+        setup: ConfinedSetup,
+        host_env: Mapping[str, str],
+    ) -> None:
+        if setup.seeded_home is not None:
+            cli_homes.seed_agy_home(
+                setup.seeded_home.parent,
+                cli_homes.agy_source_home(host_env),
+            )
+
+    def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
+        if setup.seeded_home is None:
+            return None
+        try:
+            cli_homes.remove(setup.seeded_home.parent)
+        except OSError as exc:
+            return f"credential copy not removed: {setup.seeded_home.parent}: {exc}"
+        return None
+
+
 class OpenCodeRuntime(ProviderRuntime):
     """Runtime quirks for `opencode`: preserve config dir across XDG redirection."""
 
@@ -358,6 +407,7 @@ PROVIDER_RUNTIMES: Mapping[str, ProviderRuntime] = MappingProxyType(
         "pi": PiRuntime(),
         "omp": OmpRuntime(),
         "opencode": OpenCodeRuntime(),
+        "agy": AgyRuntime(),
     }
 )
 
