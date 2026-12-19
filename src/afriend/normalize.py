@@ -67,6 +67,9 @@ class NormalizeResult:
     payload: dict[str, Any] | None
     errors: list[str]
     succeeded: bool
+    # Set only when the payload was reshaped by `contract.salvage`: what was
+    # done, for the run's downgrade notes.
+    salvaged: str | None = None
 
 
 def drop_trailing_commas(text: str) -> str:
@@ -315,6 +318,31 @@ def _normalize_text(
 
 
 def normalize(
+    raw: str,
+    envelope: "Envelope | None" = None,
+    structured_output: bool = False,
+    contract: PayloadContract = CLAIM_CONTRACT,
+) -> NormalizeResult:
+    """`_normalize` and, when that fails, the contract's deterministic salvage.
+
+    Salvage reads the same answers `_normalize` did -- the unwrapped envelope
+    answers newest first, else the raw text -- and the first one it can
+    reshape wins, mirroring the precedence above. It runs only after a
+    failure, so a payload that already succeeded is never touched.
+    """
+    result = _normalize(raw, envelope, structured_output, contract)
+    if result.succeeded or contract.salvage is None:
+        return result
+    answers = unwrap_envelope_answers(raw, envelope) if envelope is not None else []
+    for answer in answers or [raw]:
+        salvaged = contract.salvage(answer)
+        if salvaged is not None:
+            payload, note = salvaged
+            return NormalizeResult(payload, [], True, salvaged=note)
+    return result
+
+
+def _normalize(
     raw: str,
     envelope: "Envelope | None" = None,
     structured_output: bool = False,

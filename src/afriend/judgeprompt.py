@@ -95,6 +95,18 @@ JUDGE_HEADER = (
     '"reasoning":"...","counter_evidence":null,"amended_claim":null}]}\n'
 )
 
+# The shape again, after the claims: it is the last thing a judge reads, and a
+# long artifact plus a claims block is where it gets forgotten. Real judges
+# have answered `{"verdict": [...]}` or a bare list; the claims above are JSON
+# data, so this sits outside them and names no claim.
+RESPONSE_FORMAT = (
+    "--- RESPONSE FORMAT ---\n"
+    'Reply with ONE JSON object whose top-level key is "verdicts": '
+    '{"verdicts":[...]}, holding one verdict object for each claim above. '
+    'Not a bare array, not {"verdict":[...]}, and not one object per claim. '
+    "Use the exact field names from the shape given at the start.\n"
+)
+
 # Marks the point past which nothing is an instruction. Stated for the
 # judge's benefit; the structural guarantee comes from JSON encoding, not
 # from this line -- see the module docstring.
@@ -186,6 +198,7 @@ def build_judge_prompt(
         + SLICE_PREAMBLE
         + "\n"
         + render_slice(claims, prior_verdicts, attributed)
-        + "\n"
+        + "\n\n"
+        + RESPONSE_FORMAT
     )
     return prompt, note

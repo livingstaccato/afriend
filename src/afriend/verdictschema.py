@@ -29,6 +29,7 @@ from .contracts import PayloadContract
 from .ids import CLAIM_ID_RE
 from .secureio import secure_write_text
 from .verdicts import DISPOSITIVE, VALID_VERDICTS
+from .verdictsalvage import reshape_verdicts
 
 CONFIDENCES = ("high", "medium", "low")
 
@@ -207,6 +208,14 @@ def verdict_tier(parsed: dict[str, Any], errors: list[str]) -> int:
     return 2
 
 
+def salvage_verdicts(text: str) -> tuple[dict[str, Any], str] | None:
+    """A reshaped payload, only if the unchanged validation accepts it."""
+    found = reshape_verdicts(text)
+    if found is None or not is_successful_payload(found[0]):
+        return None
+    return found
+
+
 VERDICT_CONTRACT = PayloadContract(
     name="verdicts",
     validate=validate_payload,
@@ -214,4 +223,5 @@ VERDICT_CONTRACT = PayloadContract(
     tier=verdict_tier,
     container_key="verdicts",
     empty_message="no verdicts returned; a judge with claims to judge must return one each",
+    salvage=salvage_verdicts,
 )

@@ -552,6 +552,8 @@ def _apply_round_results(
                         f"{spec.name} had {result.failure_reason}."
                     )
             continue
+        if result.result.salvaged is not None:
+            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.result.salvaged}")
         cast = _parse_verdicts(result.result.payload or {}, friend_key(spec), round_no)
         # §6.5's rewrite, applied before anything counts the verdict: an
         # unverifiable dispositive verdict is not dispositive.

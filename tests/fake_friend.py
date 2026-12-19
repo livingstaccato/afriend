@@ -188,7 +188,8 @@ def _claims_in_prompt() -> list:
     start = tail.find("[")
     if start < 0:
         return []
-    return json.loads(tail[start:].strip())
+    # The slice is followed by the response-format reminder, so read one value.
+    return json.JSONDecoder().raw_decode(tail[start:])[0]
 
 
 def _identity() -> str:
@@ -254,7 +255,7 @@ def _theme_finding(mode: str) -> None:
     )
 
 
-def _judge(verdict: str, assessment: str = "confirmed", **extra) -> None:
+def _judge(verdict: str, assessment: str = "confirmed", bare: bool = False, **extra) -> None:
     out = []
     for claim in _claims_in_prompt():
         entry = {
@@ -268,7 +269,7 @@ def _judge(verdict: str, assessment: str = "confirmed", **extra) -> None:
         }
         entry.update(extra)
         out.append(entry)
-    print(json.dumps({"verdicts": out}))
+    print(json.dumps(out if bare else {"verdicts": out}))
 
 
 # What each judging mode returns once it is handed someone else's claims.
@@ -278,6 +279,10 @@ _JUDGEMENTS = {
     "judge_theme_variant": lambda: _judge("upheld"),
     "judge_theme_new_late": lambda: _judge("upheld"),
     "judge_uphold": lambda: _judge("upheld"),
+    # The right verdict objects in the wrong container: a bare list, as a
+    # real judge once returned. Salvage must accept it and say so.
+    # (No shared prefix with judge_uphold.)
+    "judge_bare_list": lambda: _judge("upheld", bare=True),
     "judge_refute": lambda: _judge(
         "refuted", "disputed", counter_evidence="src/auth.py:38 already guards this"
     ),

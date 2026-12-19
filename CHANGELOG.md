@@ -25,6 +25,17 @@ and otherwise prints "no estimate yet". The scan reads at most the 50 most
 recent runs, skips anything unreadable or foreign, never blocks and never
 prompts. run.json now records `artifact_bytes` for the estimate to divide by.
 
+**A judge's verdicts in the wrong container are re-read instead of discarded
+(#8).** In a store of 408 runs, the main judging contract failure was "no
+'verdicts' array", mostly pi and kimi on Verda. The judge prompt now ends by
+restating that the reply is one `{"verdicts":[...]}` object. When a round still
+fails, a deterministic step re-reads the same answer, with no model call, and
+accepts only a lone JSON document (the whole answer or its single fenced
+block) that is a non-empty list of verdict objects, `{"verdict": [...]}` with no
+other key, or one verdict object. The objects are not edited, the unchanged
+verdict validation decides, and nothing is filled in. A salvaged round records
+a downgrade in run.json and report.md naming the judge and the shape.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own

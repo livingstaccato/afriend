@@ -49,3 +49,8 @@ class PayloadContract:
     # does not say so is failed (spec §7.3), and the message has to name the
     # marker that would have made it a success for this payload kind.
     empty_message: str
+    # An optional last resort for output the normal scan rejected: given one
+    # answer text, return a payload that already passed `validate` plus a note
+    # saying what was done to reach it, or None. It must be deterministic and
+    # must never add or alter a field -- see verdictsalvage.
+    salvage: Callable[[str], tuple[dict[str, Any], str] | None] | None = None
