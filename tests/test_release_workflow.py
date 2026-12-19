@@ -264,10 +264,13 @@ def test_wheel_asset_verifier_ignores_stale_intermediate_assets():
 def test_wheel_builds_never_share_the_checkouts_build_directory(script):
     """Two builds through <project>/build race under `pytest -n auto`: one
     deletes files the other is still packing. Every wheel is built into a
-    build directory of its own."""
+    build directory of its own, or from an sdist, which uv unpacks into a
+    private temporary directory."""
     text = (ROOT / "ci" / script).read_text(encoding="utf-8")
-    wheel_builds = [line for line in text.splitlines() if "uv build" in line and "--wheel" in line]
+    joined = text.replace("\\\n", " ")
+    wheel_builds = [line for line in joined.splitlines() if "uv build" in line and "--wheel" in line]
 
     assert wheel_builds
-    assert text.count("--build-base=") >= 1
+    for line in wheel_builds:
+        assert "--build-base=" in line or ".tar.gz" in line, line
     assert 'rm -rf "$repo/build"' not in text
