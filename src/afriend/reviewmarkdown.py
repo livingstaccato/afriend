@@ -15,13 +15,28 @@ _ZWJ = "\u200d"
 # A bare URL: a scheme (or a leading www.) up to the next whitespace or angle
 # bracket. Trailing punctuation, closing brackets and emphasis markers are not
 # part of it. Only alphanumerics and `/` block a match when they come right
-# before it: GFM also autolinks after `_`, `*`, `~` and `(`.
-_URL = re.compile(r"(?<![A-Za-z0-9/])(?:(?:https?|ftp)://|www\.)[^\s<>]+", re.IGNORECASE)
+# before it: GFM also autolinks after `_`, `*`, `~` and `(`. The schemes are
+# the ones GitHub or GitLab turn into links on sight, not just http(s); a
+# `mailto:`/`xmpp:` address is one too.
+_SCHEMES = r"https?|ftps?|sftp|ssh|git|irc[s6]?|file|ldaps?|rsync|smb|svn|wss?"
+_URL = re.compile(
+    rf"(?<![A-Za-z0-9/])(?:(?:{_SCHEMES})://|www\.|(?:mailto|xmpp):)[^\s<>]+", re.IGNORECASE
+)
 _URL_TRAILING = ".,;:!?'\")]}*_~"
-# Mentions (@user), GitHub/GitLab references (#12, !34), and GitLab's &epic,
-# ~label and %milestone references. `&` only before a digit, so the `&lt;` and
-# `&gt;` entities written by `_escape_plain` stay intact.
-_MENTION = re.compile(r"@(?=\w)|[#!&](?=\d)|[~%](?=[\w\"])")
+# An abbreviated commit id (7 to 40 hex digits) is linked to its commit by
+# both hosts, and so are `a...b` ranges of them. It becomes a code span too.
+_COMMIT = re.compile(r"(?<![A-Za-z0-9_])[0-9a-fA-F]{7,40}(?![A-Za-z0-9_])")
+_LINKABLE = re.compile(f"(?P<url>{_URL.pattern})|(?P<commit>{_COMMIT.pattern})", re.IGNORECASE)
+# Mentions (@user, which also breaks user@sha and owner/repo@sha), GitHub and
+# GitLab references (#12, !34, $12 snippets, owner/repo#12, group/project!34),
+# and GitLab's &epic, ~label and %milestone references. `&` only before a
+# digit, so the `&lt;` and `&gt;` entities written by `_escape_plain` stay
+# intact. `GH-12` and tracker keys such as `JIRA-123` get the joiner before
+# the number; `*iteration:` is GitLab's iteration reference.
+_MENTION = re.compile(
+    r"@(?=\w)|[#!&$](?=\d)|[~%](?=[\w\"])|\*(?=iteration:)"
+    r"|(?<![A-Za-z0-9_])(?:(?i:gh)|[A-Z][A-Z0-9_]*)-(?=\d)"
+)
 # A GitLab quick action is a line starting with `/` (after optional spaces).
 _QUICK_ACTION = re.compile(r"(\A|(?<=[\r\n]))([ \t]*)/")
 _LINE_BREAKS = re.compile(r"\r\n|\r|\n")
@@ -55,25 +70,25 @@ def _escape_plain(segment: str) -> str:
 def safe_text(value: str) -> str:
     """Make untrusted text inert when embedded in GitHub/GitLab Markdown.
 
-    Mentions and issue/MR references get a zero-width joiner, HTML is escaped,
-    `[` is escaped so no link or image can form, and bare URLs become code
-    spans. A line starting with `/` and GitLab `~label`/`%milestone`/`&epic`
-    references are neutralised so GitLab runs no quick action and links
-    nothing. Backslashes and backticks are escaped so model text cannot undo the
+    Mentions and issue/MR/snippet/epic references, `GH-12` and tracker keys get
+    a zero-width joiner, HTML is escaped, `[` is escaped so no link or image can
+    form, and bare URLs and commit ids become code spans. A line starting with
+    `/` and GitLab `~label`/`%milestone`/`&epic` references are neutralised so
+    GitLab runs no quick action and links nothing. Backslashes and backticks are escaped so model text cannot undo the
     escaping or open a code span across afriend's own template.
     """
     value = _QUICK_ACTION.sub(lambda match: f"{match.group(2)}{_ZWJ}/", value)
     parts: list[str] = []
     position = 0
-    for match in _URL.finditer(value):
-        url = match.group(0)
-        url = url[: len(url.rstrip(_URL_TRAILING))]
-        if not url:
+    for match in _LINKABLE.finditer(value):
+        token = match.group(0)
+        if match.group("url") is not None:
+            token = token[: len(token.rstrip(_URL_TRAILING))]
+        if not token:
             continue
-        end = match.start() + len(url)
         parts.append(_escape_plain(value[position : match.start()]))
-        parts.append(code_span(url))
-        position = end
+        parts.append(code_span(token))
+        position = match.start() + len(token)
     parts.append(_escape_plain(value[position:]))
     return "".join(parts)
 

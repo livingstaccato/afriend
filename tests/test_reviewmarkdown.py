@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from afriend.commands.plan import _code as plan_code
 from afriend.reviewmarkdown import code_span, safe_cell, safe_text, truncate
 
@@ -133,3 +135,57 @@ def test_gitlab_references_are_neutralised() -> None:
 def test_html_entities_from_escaping_are_untouched() -> None:
     assert safe_text("<b>") == "&lt;b&gt;"
     assert safe_text("a % b ~ c & d ~~ ~") == "a % b ~ c & d ~~ ~"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "group/project#12",
+        "group/sub/project#12",
+        "project!34",
+        "group/project!34",
+        "$12",
+        "group/project$12",
+        "&12",
+        "GH-12",
+        "gh-12 and JIRA-123",
+        "PROJ_X-9",
+        "owner/repo@0123456789abcdef0123456789abcdef01234567",
+        "user@0123456",
+        "0123456",
+        "0123456789abcdef0123456789abcdef01234567",
+        "DEADBEEF",
+        "abcdef1...1234567",
+        "[[_TOC_]]",
+        "*iteration:12",
+        '*iteration:"sprint 1"',
+        "ssh://git@host/x.git",
+        "git://host/x.git",
+        "irc://host/chan",
+        "mailto:a@example.com",
+        "xmpp:a@example.com",
+        "#12+",
+        "^alert#12",
+    ],
+)
+def test_every_scm_reference_form_is_inert(text: str) -> None:
+    out = safe_text(text)
+    # No reference form survives in the rendered text outside a code span.
+    bare = re.sub(r"`[^`]*`", "", out.replace("\\`", ""))
+    assert not re.search(r"(?<![\w])[0-9a-fA-F]{7,40}(?![\w])", bare), out
+    assert not re.search(r"[A-Z][A-Z0-9_]*-\d|[#!&$]\d|@\w", bare), out
+    assert not re.search(r"(?i)\bgh-\d", bare), out
+    assert not re.search(r"\*iteration:", bare), out
+    assert not re.search(r"(?<!\\)\[", bare), out
+    assert not re.search(r"(?i)\b(?:[a-z]+://|mailto:|xmpp:)", bare), out
+
+
+def test_ordinary_text_is_left_alone_by_the_new_rules() -> None:
+    for text in (
+        "costs 5$ and $x and $",
+        "utf-8, sha-256, x86-64, iso-8601",
+        "a 123456 count and 1,234,567",
+        "version 1.2.3 of foo-bar",
+        "a decade of facade work",
+    ):
+        assert safe_text(text) == text
