@@ -3,6 +3,14 @@
 The ledger is the durable record of what was claimed, who judged it, which
 claims were merged, and how anything was resolved. It is append-only so a run
 can be replayed and audited; nothing is ever rewritten in place.
+
+The one exception is a torn tail. An append that dies part-way (a crash, a
+kill, ENOSPC) can leave an unterminated fragment of its record at the end of
+the file. A failed append in this process truncates back to where it began;
+a fragment a dead process left behind is skipped by readers and, before the
+next append, moved aside to `<ledger>.torn` so the complete prefix stays
+readable. Only the FINAL, unterminated line gets that treatment: a malformed
+line anywhere else is still corruption and still an error.
 """
 
 from collections.abc import Iterator
@@ -13,6 +21,7 @@ import os
 from pathlib import Path
 from typing import Any, cast
 
+from . import filelock
 from .errors import UsageError
 from .outcomes import json_node_count
 from .secureio import secure_mkdir, secure_open_append, secure_open_read, secure_sync_directory
@@ -205,23 +214,97 @@ class Ledger:
         encoded, reason = self._encode_checked(record)
         if reason is not None or encoded is None:
             raise UsageError(f"refusing to append a ledger record: {reason}")
-        fd = secure_open_append(self.path, root=self.root)
+        # A sidecar lock rather than the ledger itself: on Windows the lock
+        # is a mandatory byte-range lock, which would fail a concurrent
+        # reader of the ledger's first byte.
+        lock_fd = secure_open_append(self._lock_path(), root=self.root)
         try:
-            # secure_open_append already applies FILE_MODE (0o600) itself on
-            # POSIX; this used to redo it here too, which is what crashed on
-            # Windows (no os.fchmod there) for a call that was always
-            # redundant.
-            view = memoryview(encoded)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise OSError("ledger append made no progress")
-                view = view[written:]
-            os.fsync(fd)
+            filelock.lock_exclusive(lock_fd)
+            fd = secure_open_append(self.path, root=self.root)
+            try:
+                # secure_open_append already applies FILE_MODE (0o600) itself
+                # on POSIX; this used to redo it here too, which is what
+                # crashed on Windows (no os.fchmod there) for a call that was
+                # always redundant.
+                prefix = self._settle_torn_tail(fd)
+                start = os.fstat(fd).st_size
+                try:
+                    _write_all(fd, prefix + encoded)
+                    os.fsync(fd)
+                except BaseException:
+                    # Never leave this append's partial record behind: the
+                    # next reader would otherwise see a torn tail.
+                    with contextlib.suppress(OSError):
+                        os.ftruncate(fd, start)
+                        os.fsync(fd)
+                    raise
+            finally:
+                os.close(fd)
         finally:
-            os.close(fd)
+            with contextlib.suppress(OSError):
+                filelock.unlock(lock_fd)
+            os.close(lock_fd)
         with contextlib.suppress(OSError):
             secure_sync_directory(self.path.parent, root=self.root)
+
+    def _lock_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".lock")
+
+    def quarantine_path(self) -> Path:
+        """Where a torn final fragment is moved before the next append."""
+        return self.path.with_name(self.path.name + ".torn")
+
+    def _settle_torn_tail(self, append_fd: int) -> bytes:
+        """Make the ledger end on a record boundary; call with the lock held.
+
+        Returns bytes to write ahead of the next record: a newline when the
+        unterminated final line is a complete record (or blank) that only
+        lost its terminator. A fragment that does not parse is a torn tail:
+        it is copied to `quarantine_path()` and truncated away.
+        """
+        read_fd = secure_open_read(self.path, root=self.root)
+        try:
+            offset, fragment = _unterminated_tail(read_fd, self.path)
+        finally:
+            os.close(read_fd)
+        if not fragment:
+            return b""
+        if not fragment.strip():
+            return b"\n"
+        try:
+            self._parse_line(fragment, 0)
+        except UsageError:
+            pass
+        else:
+            return b"\n"
+        quarantine_fd = secure_open_append(self.quarantine_path(), root=self.root)
+        try:
+            _write_all(quarantine_fd, fragment + b"\n")
+            os.fsync(quarantine_fd)
+        finally:
+            os.close(quarantine_fd)
+        os.ftruncate(append_fd, offset)
+        os.fsync(append_fd)
+        return b""
+
+    def _parse_line(self, raw: bytes, line_no: int) -> Record:
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise UsageError(f"{self.path}:{line_no}: ledger must be valid UTF-8") from exc
+        try:
+            payload = json.loads(line)
+        except (json.JSONDecodeError, RecursionError, ValueError) as exc:
+            detail = exc.msg if isinstance(exc, json.JSONDecodeError) else str(exc)
+            raise UsageError(f"{self.path}:{line_no}: malformed JSON: {detail}") from exc
+        try:
+            json_node_count(payload, f"ledger record {line_no}")
+        except (RecursionError, TypeError, ValueError) as exc:
+            raise UsageError(f"{self.path}:{line_no}: JSON bounds exceeded: {exc}") from exc
+        try:
+            return record_from_dict(payload)
+        except UsageError as exc:
+            raise UsageError(f"{self.path}:{line_no}: {exc}") from exc
 
     def records(self) -> Iterator[Record]:
         try:
@@ -236,26 +319,20 @@ class Ledger:
                 raise UsageError(
                     f"ledger {self.path} file exceeds the {MAX_LEDGER_BYTES}-byte limit"
                 )
-            for line_no, raw in enumerate(_bounded_lines(descriptor, self.path), start=1):
+            lines = _bounded_lines(descriptor, self.path)
+            for line_no, (raw, terminated) in enumerate(lines, start=1):
                 if not raw.strip():
                     continue
                 try:
-                    line = raw.decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    raise UsageError(f"{self.path}:{line_no}: ledger must be valid UTF-8") from exc
-                try:
-                    payload = json.loads(line)
-                except (json.JSONDecodeError, RecursionError, ValueError) as exc:
-                    detail = exc.msg if isinstance(exc, json.JSONDecodeError) else str(exc)
-                    raise UsageError(f"{self.path}:{line_no}: malformed JSON: {detail}") from exc
-                try:
-                    json_node_count(payload, f"ledger record {line_no}")
-                except (RecursionError, TypeError, ValueError) as exc:
-                    raise UsageError(f"{self.path}:{line_no}: JSON bounds exceeded: {exc}") from exc
-                try:
-                    yield record_from_dict(payload)
-                except UsageError as exc:
-                    raise UsageError(f"{self.path}:{line_no}: {exc}") from exc
+                    record = self._parse_line(raw, line_no)
+                except UsageError:
+                    if terminated:
+                        raise
+                    # An unterminated final line that does not parse is the
+                    # torn tail of an append that died part-way: the prefix
+                    # is intact, and the next append quarantines it.
+                    return
+                yield record
         except OSError as exc:
             raise UsageError(f"cannot read ledger {self.path}: {exc}") from exc
         finally:
@@ -273,8 +350,43 @@ class Ledger:
         return [r for r in self.records() if isinstance(r, Verdict) and r.claim_id == claim_id]
 
 
-def _bounded_lines(descriptor: int, path: Path) -> Iterator[bytes]:
-    """Yield bounded JSONL records without materializing the whole ledger."""
+def _write_all(descriptor: int, payload: bytes) -> None:
+    view = memoryview(payload)
+    while view:
+        written = os.write(descriptor, view)
+        if written <= 0:
+            raise OSError("ledger append made no progress")
+        view = view[written:]
+
+
+def _unterminated_tail(descriptor: int, path: Path) -> tuple[int, bytes]:
+    """Return the offset and bytes of an unterminated final line, if any."""
+    end = os.fstat(descriptor).st_size
+    fragment = b""
+    while end > 0:
+        start = max(0, end - _READ_CHUNK)
+        os.lseek(descriptor, start, os.SEEK_SET)
+        chunk = b""
+        while len(chunk) < end - start:
+            piece = os.read(descriptor, end - start - len(chunk))
+            if not piece:
+                raise OSError(f"ledger {path} shrank while its tail was read")
+            chunk += piece
+        newline = chunk.rfind(b"\n")
+        if newline >= 0:
+            return start + newline + 1, chunk[newline + 1 :] + fragment
+        fragment = chunk + fragment
+        if len(fragment) > MAX_LEDGER_LINE_BYTES:
+            raise UsageError(
+                f"ledger {path} ends in an unterminated line over the "
+                f"{MAX_LEDGER_LINE_BYTES}-byte limit"
+            )
+        end = start
+    return 0, fragment
+
+
+def _bounded_lines(descriptor: int, path: Path) -> Iterator[tuple[bytes, bool]]:
+    """Yield bounded JSONL records, each with whether a newline ended it."""
     pending = bytearray()
     total = 0
     line_no = 1
@@ -293,9 +405,9 @@ def _bounded_lines(descriptor: int, path: Path) -> Iterator[bytes]:
             pending.extend(segment)
             if newline < 0:
                 break
-            yield bytes(pending)
+            yield bytes(pending), True
             pending.clear()
             line_no += 1
             start = newline + 1
     if pending:
-        yield bytes(pending)
+        yield bytes(pending), False

@@ -186,7 +186,7 @@ def _read_discovery_records(path: Path, *, run_dir: Path) -> list[Record]:
         if os.fstat(descriptor).st_size > MAX_LEDGER_BYTES:
             raise UsageError(f"ledger {path} file exceeds the {MAX_LEDGER_BYTES}-byte limit")
         records: list[Record] = []
-        for line_no, raw in enumerate(_bounded_lines(descriptor, path), start=1):
+        for line_no, (raw, terminated) in enumerate(_bounded_lines(descriptor, path), start=1):
             if not raw.strip():
                 continue
             try:
@@ -200,10 +200,15 @@ def _read_discovery_records(path: Path, *, run_dir: Path) -> list[Record]:
                 RecursionError,
                 TypeError,
                 ValueError,
+                UsageError,
             ) as exc:
+                if not terminated:
+                    # The torn tail of an append that died part-way, which
+                    # Ledger.records() skips too: the prefix is intact.
+                    break
+                if isinstance(exc, UsageError):
+                    raise UsageError(f"{path}:{line_no}: {exc}") from exc
                 raise UsageError(f"{path}:{line_no}: invalid ledger record: {exc}") from exc
-            except UsageError as exc:
-                raise UsageError(f"{path}:{line_no}: {exc}") from exc
         return records
     except OSError as exc:
         raise UsageError(f"cannot read ledger {path}: {exc}") from exc
