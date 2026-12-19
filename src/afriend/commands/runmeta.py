@@ -74,6 +74,7 @@ def _base_meta(
     effective_include_self: bool | None = None,
     repository_scope_mode: str | None = "automatic",
     qualification: Qualification | None = None,
+    snapshot_first_rounds: list[int | None] | None = None,
 ) -> dict[str, Any]:
     """run.json's common fields.
 
@@ -139,7 +140,7 @@ def _base_meta(
         meta["effective_include_self"] = effective_include_self
     # The nested form is authoritative. The final two fields written by
     # record_snapshot remain for v0.2 readers such as `afriend resolve`.
-    record_snapshot(meta, snapshot, snapshot_history)
+    record_snapshot(meta, snapshot, snapshot_history, snapshot_first_rounds)
     return bounded_theme_metadata(meta)
 
 

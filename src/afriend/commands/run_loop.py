@@ -24,7 +24,7 @@ from ..reviewstate import ReviewState
 from ..rounds import partition_dispatchable
 from ..runmeta_contract import JUDGING_MODES, any_friend_succeeded
 from ..runstore import RunStore
-from ..snapshots import SnapshotIdentity
+from ..snapshots import SnapshotIdentity, history_first_rounds
 from ..themes import ThemeProposal
 from ..verdicts import next_streak, round_is_dry
 from ..verdictschema import schema_path as verdict_schema_path
@@ -124,6 +124,9 @@ class RunLoopState:
     loop_exhausted: bool = False
     current_iteration: int = 1
     current_base_round: int = 1
+    # The global round that first reviewed each snapshot_history entry, so a
+    # finding's round maps to the revision it reviewed (None: not recorded).
+    snapshot_first_rounds: list[int | None] = field(default_factory=list)
 
     def begin_iteration(self, iteration: int, base_round: int) -> None:
         """Reset per-iteration halt defaults and record current loop coordinates."""
@@ -154,6 +157,7 @@ class RunLoopState:
             effective_include_self=ctx.setup.resolved.effective_include_self,
             repository_scope_mode=ctx.repository_scope_mode,
             qualification=ctx.setup.resolved.qualification,
+            snapshot_first_rounds=self.snapshot_first_rounds,
         )
         if ctx.review_context is not None:
             meta["review_context"] = ctx.review_context
@@ -215,6 +219,11 @@ def _init_loop_state(
         rounds_reached=int(getattr(args, "_resume_rounds_run", 0)),
         current_iteration=first_iteration,
         current_base_round=(first_iteration - 1) * args.max_rounds + 1,
+        snapshot_first_rounds=(
+            history_first_rounds(resume_meta, snapshot_history)
+            if resume_meta is not None
+            else [1] * len(snapshot_history)
+        ),
     )
     return first_iteration, state
 
@@ -264,6 +273,7 @@ def _prepare_iteration_specs_and_revision(
     if revision.identity != state.snapshot:
         state.snapshot = revision.identity
         state.snapshot_history.append(state.snapshot)
+        state.snapshot_first_rounds.append(state.current_base_round)
     state.repo_root, state.specs = reconcile_snapshot_scope(
         ctx.artifact, state.snapshot, state.specs, state.downgrades
     )

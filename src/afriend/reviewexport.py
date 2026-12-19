@@ -24,6 +24,7 @@ from .ledger import Claim, Resolution
 from .locationparse import parse_location
 from .reviewstate import ReviewState
 from .secureio import secure_regular_exists
+from .snapshots import FIRST_ROUND
 from .verdicts import (
     CONTESTED,
     DEADLOCKED,
@@ -119,12 +120,36 @@ def _snapshot_entry(raw: object) -> dict[str, object] | None:
 
 
 def _snapshots(meta: dict[str, Any]) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
+    """The current snapshot, and each distinct revision reviewed, in order.
+
+    A history entry carries `first_round`, the first global round that
+    reviewed it, when the run recorded one; older runs did not.
+    """
     snapshot = _snapshot_entry(meta.get("snapshot"))
     history = meta.get("snapshot_history")
     if not isinstance(history, list):
-        return snapshot, [snapshot] if snapshot is not None else []
-    entries = [_snapshot_entry(raw) for raw in history]
-    return snapshot, [entry for entry in entries if entry is not None]
+        return snapshot, [{**snapshot, FIRST_ROUND: None}] if snapshot is not None else []
+    snapshots: list[dict[str, object]] = []
+    for raw in history:
+        entry = _snapshot_entry(raw)
+        if entry is not None:
+            first_round = raw.get(FIRST_ROUND)
+            valid = type(first_round) is int and first_round >= 1
+            snapshots.append({**entry, FIRST_ROUND: first_round if valid else None})
+    return snapshot, snapshots
+
+
+def _snapshot_index(round_no: int, snapshots: list[dict[str, object]]) -> int | None:
+    """The revision a round reviewed: the latest one first reviewed by then."""
+    first_rounds = [entry[FIRST_ROUND] for entry in snapshots]
+    if not first_rounds or not all(type(first) is int for first in first_rounds):
+        return None
+    reviewed = [
+        index
+        for index, first in enumerate(first_rounds)
+        if isinstance(first, int) and first <= round_no
+    ]
+    return reviewed[-1] if reviewed else None
 
 
 def _friend_rows(meta: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -260,6 +285,7 @@ def _finding(
     labels: dict[str, str],
     judging: bool,
     resolution: Resolution | None,
+    snapshots: list[dict[str, object]],
 ) -> dict[str, object]:
     friends, amended_by = _authors(claim, state, labels)
     location = parse_location(claim.location)
@@ -269,6 +295,7 @@ def _finding(
         "friends": friends,
         "amended_by": amended_by,
         "round": claim.round,
+        "snapshot_index": _snapshot_index(claim.round, snapshots),
         "lens": claim.lens,
         "severity": claim.severity,
         "state": claim_state,
@@ -314,6 +341,7 @@ def build_export(run_dir: Path, *, root: Path) -> dict[str, object]:
     claim_states = status._claim_states(meta)
     resolutions = {resolution.claim_id: resolution for resolution in state.resolutions}
     labels = _labels(meta)
+    snapshot, snapshots = _snapshots(meta)
     by_state: Counter[str] = Counter()
     by_severity: Counter[str] = Counter()
     findings: list[dict[str, object]] = []
@@ -331,10 +359,10 @@ def build_export(run_dir: Path, *, root: Path) -> dict[str, object]:
                 labels=labels,
                 judging=judging,
                 resolution=resolutions.get(claim.id),
+                snapshots=snapshots,
             )
         )
     findings.sort(key=_order)
-    snapshot, snapshots = _snapshots(meta)
     return {
         "schema": SCHEMA,
         "run": run_dir.name,

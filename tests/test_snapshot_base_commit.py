@@ -114,3 +114,45 @@ def test_create_records_base_fields(tmp_path):
     identity = SnapshotIdentity.create(repo, frozen, digest)
     assert identity.base_commit == _head(repo)
     assert identity.base_dirty is True  # spec.md is untracked
+
+
+# --- The round that first reviewed each revision ----------------------------
+
+
+def test_history_entries_record_their_first_round():
+    from afriend.snapshots import history_first_rounds, history_from_meta, record_snapshot
+
+    current = _identity("d" * 40, False)
+    meta: dict[str, object] = {}
+    record_snapshot(meta, current, [current], first_rounds=[1])
+    assert meta["snapshot_history"] == [{**current.to_dict(), "first_round": 1}]
+    assert "first_round" not in meta["snapshot"]
+    history = history_from_meta(meta, current)
+    assert history == [current]
+    assert history_first_rounds(meta, history) == [1]
+    # Rewriting the history without new values keeps the saved ones.
+    record_snapshot(meta, current, history)
+    assert meta["snapshot_history"][0]["first_round"] == 1
+
+
+def test_history_entries_without_first_round_still_load():
+    from afriend.snapshots import history_first_rounds, history_from_meta, record_snapshot
+
+    current = _identity(None, None)
+    meta: dict[str, object] = {}
+    record_snapshot(meta, current, [current])
+    assert "first_round" not in meta["snapshot_history"][0]
+    history = history_from_meta(meta, current)
+    assert history == [current]
+    assert history_first_rounds(meta, history) == [None]
+
+
+@pytest.mark.parametrize("value", ["1", 0, -2, True, 1.0])
+def test_a_malformed_first_round_is_refused(value):
+    from afriend.errors import UsageError
+    from afriend.snapshots import history_from_meta
+
+    current = _identity(None, None)
+    meta = {"snapshot_history": [{**current.to_dict(), "first_round": value}]}
+    with pytest.raises(UsageError, match="first_round"):
+        history_from_meta(meta, current)

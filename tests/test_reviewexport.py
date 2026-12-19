@@ -172,6 +172,7 @@ def test_report_mode_findings_are_reported_and_ordered(report_run):
     assert medium["round"] == 1
     assert medium["advisory"] is False
     assert medium["resolution"] is None
+    assert medium["snapshot_index"] is None  # doc scope: no snapshot to point at
 
 
 def test_export_writes_nothing_in_the_run_directory(report_run):
@@ -401,7 +402,8 @@ def test_snapshot_and_history(gate_run, tmp_path):
     assert len(snapshot["commit"]) == 40
     assert snapshot["base_commit"] == _git_head(repo)
     assert snapshot["base_dirty"] is False
-    assert export["snapshots"] == [snapshot]
+    assert export["snapshots"] == [{**snapshot, "first_round": 1}]
+    assert {f["snapshot_index"] for f in export["findings"]} == {0}
 
     loop_repo = _repo(tmp_path)
     artifact = loop_repo / "spec.md"
@@ -429,9 +431,55 @@ def test_snapshot_and_history(gate_run, tmp_path):
         entry["commit"] for entry in meta["snapshot_history"]
     ]
     assert loop["snapshots"][1]["base_dirty"] is True
-    assert loop["snapshot"] == loop["snapshots"][-1]
+    assert [s["first_round"] for s in loop["snapshots"]] == [1, 3]
+    assert loop["snapshot"] == {
+        key: value for key, value in loop["snapshots"][-1].items() if key != "first_round"
+    }
     assert loop["findings"]
     assert all(type(f["round"]) is int and f["round"] >= 1 for f in loop["findings"])
+
+
+def _expected_index(snapshots: list[dict], round_no: int) -> int:
+    return max(i for i, entry in enumerate(snapshots) if entry["first_round"] <= round_no)
+
+
+def test_snapshot_index_when_an_iteration_leaves_the_artifact_unchanged(tmp_path):
+    """The judge edits the artifact once, in iteration 1. Iteration 2 reviews
+    that revision and leaves it alone, so iteration 3 reviews it again: three
+    iterations, two revisions, and only `first_round` says which is which.
+    The second friend raises a new finding in iteration 3 (round 5), which
+    reviewed the revision first seen in round 3."""
+    loop_repo = _repo(tmp_path)
+    artifact = loop_repo / "spec.md"
+    result = run_af(
+        tmp_path,
+        artifact,
+        "--friend",
+        "fake:judge_edit_a:repo",
+        "--friend",
+        "fake:judge_theme_new_late_b:repo",
+        "--max-rounds",
+        "2",
+        "--max-loop-iterations",
+        "3",
+        mode="loop",
+        env_extra={"AF_TEST_EDIT_ARTIFACT": str(artifact)},
+    )
+    assert result.returncode in (0, 1, 11), result.stderr
+    run_dir = _only_run(tmp_path)
+    meta = _meta(run_dir)
+    assert meta["iterations_run"] == 3
+    assert [entry["first_round"] for entry in meta["snapshot_history"]] == [1, 3]
+    export = _export(run_dir)
+    snapshots = export["snapshots"]
+    assert len(snapshots) == 2 < meta["iterations_run"]
+    assert [s["first_round"] for s in snapshots] == [1, 3]
+    assert export["findings"]
+    for finding in export["findings"]:
+        assert finding["snapshot_index"] == _expected_index(snapshots, finding["round"])
+    assert {f["snapshot_index"] for f in export["findings"]} == {0, 1}
+    late = [f for f in export["findings"] if f["round"] == 5]
+    assert late and all(f["snapshot_index"] == 1 for f in late)
 
 
 def test_old_run_exports_with_nulls(gate_run, tmp_path):
@@ -441,6 +489,7 @@ def test_old_run_exports_with_nulls(gate_run, tmp_path):
     meta = _meta(copied)
     for entry in [meta["snapshot"], *meta["snapshot_history"]]:
         del entry["base_commit"], entry["base_dirty"]
+        entry.pop("first_round", None)
     del meta["claim_states"]
     for row in [*meta["friends"], *meta["roster"]]:
         row.pop("fresh_host_worker", None)
@@ -449,7 +498,9 @@ def test_old_run_exports_with_nulls(gate_run, tmp_path):
     assert export["snapshot"]["base_commit"] is None
     assert export["snapshot"]["base_dirty"] is None
     assert export["snapshot"]["commit"] == meta["snapshot"]["commit"]
+    assert [s["first_round"] for s in export["snapshots"]] == [None]
     assert export["findings"]
+    assert {f["snapshot_index"] for f in export["findings"]} == {None}
     assert {f["state"] for f in export["findings"]} == {"unassessed"}
     assert {f["placement"] for f in export["findings"]} == {"summary"}
     assert all(friend["host_family"] is False for friend in export["friends"])

@@ -299,7 +299,9 @@ def test_loop_successor_reconciles_scope_when_symlink_retargets_outside(monkeypa
     assert successor["repo_root"] is None
     assert successor["commit"] is None
     assert successor["tree"] is None
-    assert meta["snapshot"] == successor
+    # A history entry also records the first round that reviewed it.
+    assert first["first_round"] == 1
+    assert meta["snapshot"] == {k: v for k, v in successor.items() if k != "first_round"}
     assert meta["snapshot"]["commit"] is None
     assert {friend["declared_scope"] for friend in meta["friends"]} == {"doc"}
     assert {spec["scope"] for spec in meta["roster"]} == {"doc"}

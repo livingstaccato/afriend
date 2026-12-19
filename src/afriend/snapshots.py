@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 import dataclasses
 from dataclasses import dataclass
 import errno
@@ -467,6 +467,47 @@ def select_snapshot(
     return SnapshotIdentity.create(repo_root, frozen, digest, source_artifact=source_artifact)
 
 
+# A history entry may also say which global round first reviewed it. That is
+# a fact about the loop, not about the snapshot, so it stays out of
+# SnapshotIdentity; runs written before it existed simply lack it.
+FIRST_ROUND = "first_round"
+
+
+def _entry_first_round(entry: Mapping[str, object], index: int) -> int | None:
+    value = entry.get(FIRST_ROUND)
+    if value is None:
+        return None
+    if type(value) is not int or value < 1:
+        raise UsageError(
+            f"cannot resume: saved snapshot_history[{index}] {FIRST_ROUND} must be a "
+            "positive integer"
+        )
+    return value
+
+
+def _identity_fields(entry: Mapping[str, object]) -> dict[str, object]:
+    return {key: value for key, value in entry.items() if key != FIRST_ROUND}
+
+
+def history_first_rounds(
+    meta: Mapping[str, object], history: Iterable[SnapshotIdentity]
+) -> list[int | None]:
+    """The saved first round of each `history` entry, or None where unknown.
+
+    A saved value counts only when its entry is the same identity at the same
+    position, so a rewritten history never inherits another revision's round.
+    """
+    saved = meta.get("snapshot_history")
+    rounds: list[int | None] = []
+    for index, identity in enumerate(history):
+        entry = saved[index] if isinstance(saved, list) and index < len(saved) else None
+        if isinstance(entry, Mapping) and _identity_fields(entry) == identity.to_dict():
+            rounds.append(_entry_first_round(entry, index))
+        else:
+            rounds.append(None)
+    return rounds
+
+
 def history_from_meta(
     meta: Mapping[str, object], current: SnapshotIdentity
 ) -> list[SnapshotIdentity]:
@@ -482,7 +523,8 @@ def history_from_meta(
         if not isinstance(entry, Mapping):
             raise UsageError(f"cannot resume: saved snapshot_history[{index}] must be an object")
         try:
-            history.append(SnapshotIdentity._from_dict(entry))
+            _entry_first_round(entry, index)
+            history.append(SnapshotIdentity._from_dict(_identity_fields(entry)))
         except UsageError as exc:
             raise UsageError(
                 f"cannot resume: saved snapshot_history[{index}] is invalid: {exc}"
@@ -581,12 +623,28 @@ def record_snapshot(
     meta: MutableMapping[str, object],
     current: SnapshotIdentity,
     history: Iterable[SnapshotIdentity],
+    first_rounds: Sequence[int | None] | None = None,
 ) -> None:
-    """Write the snapshot and its history. The nested shape is the only one."""
+    """Write the snapshot and its history. The nested shape is the only one.
+
+    `first_rounds` gives each history entry's first reviewing round; without
+    it, the rounds already saved in `meta` for the same entries are kept.
+    """
     ordered = list(history)
     if not ordered:
         raise UsageError("cannot resume: saved snapshot_history must be a non-empty list")
     _validate_history_chain(ordered, current, repository_scope_mode(meta))
     validate_repository_scope(meta, current, ordered)
+    rounds = list(first_rounds) if first_rounds is not None else None
+    if rounds is None:
+        rounds = history_first_rounds(meta, ordered)
+    if len(rounds) != len(ordered):
+        raise ValueError("first_rounds must name one round per snapshot_history entry")
+    entries: list[dict[str, object]] = []
+    for identity, first_round in zip(ordered, rounds, strict=True):
+        entry = identity.to_dict()
+        if first_round is not None:
+            entry[FIRST_ROUND] = first_round
+        entries.append(entry)
     meta["snapshot"] = current.to_dict()
-    meta["snapshot_history"] = [identity.to_dict() for identity in ordered]
+    meta["snapshot_history"] = entries

@@ -452,7 +452,8 @@ def test_a_revised_artifact_reopens_what_the_earlier_text_settled(tmp_path):
     history = meta["snapshot_history"]
     assert len(history) == 2
     assert history[1]["predecessor"] == (history[0]["commit"] or history[0]["artifact_hash"])
-    assert meta["snapshot"] == history[-1]
+    assert [entry["first_round"] for entry in history] == [1, 3]
+    assert meta["snapshot"] == {k: v for k, v in history[-1].items() if k != "first_round"}
 
 
 def test_a_successor_deferred_to_the_next_iteration_says_so(tmp_path):
