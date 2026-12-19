@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Kimi Code: a repository's AGENTS.md and skills do not reach the model.**
+Measured on kimi 2.5.0 against a local stub endpoint that recorded each
+request: canary text in the repository's `AGENTS.md`, `.kimi-code/AGENTS.md`,
+nested `AGENTS.md`, `.agents/skills/` and `~/.agents/` appeared in the default
+agent's request and in none of the staged reviewer's, before or after a tool
+call. kimi fills `${agents_md}` and `${skills}` only where an agent file names
+them; a test now pins that the reviewer names no placeholder and no Skill tool.
+
 **OpenCode's system-wide configuration is masked, or refused.** OpenCode
 always loads `/etc/opencode` (macOS `/Library/Application Support/opencode`,
 Windows `C:\ProgramData\opencode`), and the private configuration did not

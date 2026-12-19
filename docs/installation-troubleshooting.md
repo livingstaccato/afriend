@@ -81,7 +81,10 @@ with `[[hooks]]` stripped and `KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's
 (`/etc/opencode`, macOS `/Library/Application Support/opencode`) is always
 loaded by OpenCode itself, so a confined friend gets it masked by the OS
 sandbox; on a machine with no OS sandbox, a non-empty one makes OpenCode
-uncontrolled again, and `afriend doctor` says so.
+uncontrolled again, and `afriend doctor` says so. Kimi Code's reviewer profile
+also keeps a repository's `AGENTS.md` and skills out of the model's
+instructions (measured on 2.5.0 with a recording stub endpoint); the friend
+can still read those files as part of what it reviews.
 
 To run an uncontrolled provider, grant it yourself:
 

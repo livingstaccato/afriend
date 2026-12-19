@@ -100,8 +100,18 @@ structured_output = true
 # seeded private home (kimihome.py: no mcp.json, no plugins/, no trust record)
 # minus every `[[hooks]]` table, and with KIMI_CODE_TRUST_WORKSPACE pinned to
 # 0 so the repository's MCP servers stay behind kimi's own trust gate.
-# AGENTS.md files and skills still load, but they are text: the reviewer
-# agent file's tool allowlist names no Skill tool and no MCP tool.
+#
+# AGENTS.md and skills do not reach the model either. Measured on kimi 2.5.0
+# on 2026-12-20 against a local stub OpenAI endpoint that recorded every
+# request (no model call): canary text in the repository's AGENTS.md,
+# .kimi-code/AGENTS.md, a nested sub/AGENTS.md, .agents/skills/,
+# .kimi-code/skills/, and ~/.agents/AGENTS.md and skills was in the request
+# of kimi's default agent, and in no request -- before or after a Read tool
+# call into sub/ -- of this adapter's `--agent-file` reviewer. kimi renders an
+# agent file's body as the whole system prompt, filling `${agents_md}` and
+# `${skills}` only where the body names them; the reviewer names neither and
+# lists no Skill tool (tests/test_kimi_adapter.py pins both). The friend can
+# still Read an AGENTS.md like any other repository file, as evidence.
 external_tools = "isolated-config"
 deny_external_tools_argv = []
 external_tool_sources = ["hooks", "MCP servers", "plugins"]

@@ -161,6 +161,17 @@ def test_kimi_reviewer_harness_matches_its_pinned_digest(registry):
         assert f"{absent}," not in text and f"{absent}]" not in text
 
 
+def test_kimi_reviewer_prompt_pulls_in_no_workspace_instructions(registry):
+    """kimi renders an agent file's body as the whole system prompt and fills
+    `${agents_md}` and `${skills}` only where the body names them -- measured
+    against a recording stub endpoint (kimi.toml). Naming either, or any
+    other placeholder, would put the reviewed repository's AGENTS.md or
+    skills in front of the model as instructions."""
+    (asset,) = registry["kimi"].workspace_assets
+    text = (assets_root() / asset.source).read_text(encoding="utf-8")
+    assert "${" not in text
+
+
 # --- envelope: captured stream-json ----------------------------------------
 
 
