@@ -27,25 +27,10 @@ MAX_FUNC_LINES = 150
 DIRS = ["src", "scripts", "ci"]
 FUNC_DIRS = ["src"]
 
-# Legacy files exceeding MAX_FILE_SLOC when the SLOC gate was introduced.
-# Entries may only shrink (or be removed once <= MAX_FILE_SLOC).
-FILE_SLOC_ALLOWLIST: dict[str, int] = {
-    "src/afriend/reviewcontext.py": 655,
-}
-
-# Legacy functions in src/ exceeding MAX_FUNC_LINES SLOC when the ratchet was
-# introduced. Entries may only shrink (or be removed once <= MAX_FUNC_LINES).
-FUNCTION_LINE_ALLOWLIST: dict[tuple[str, str], int] = {
-    ("src/afriend/adapters.py", "load_adapters"): 205,
-    ("src/afriend/cliargs.py", "build_parser"): 366,
-    ("src/afriend/commands/critique.py", "run_critique"): 173,
-    ("src/afriend/commands/friends.py", "resolve_friends"): 230,
-    ("src/afriend/commands/init.py", "_cmd_guided_init"): 194,
-    ("src/afriend/commands/resume.py", "resume_round_one"): 241,
-    ("src/afriend/readiness.py", "assess_all"): 166,
-    ("src/afriend/report.py", "render"): 201,
-    ("src/afriend/rounds.py", "dispatch_round"): 217,
-}
+# Allowlists are empty: every file under DIRS fits within MAX_FILE_SLOC and
+# every function under FUNC_DIRS fits within MAX_FUNC_LINES.
+FILE_SLOC_ALLOWLIST: dict[str, int] = {}
+FUNCTION_LINE_ALLOWLIST: dict[tuple[str, str], int] = {}
 
 _NON_CODE_TOKENS = frozenset(
     {

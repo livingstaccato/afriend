@@ -367,6 +367,248 @@ def capability_from_authority(adapter: Adapter, authority: AuthorityDecision) ->
     )
 
 
+def _validate_external_tool_fields(
+    path: Path,
+    external_tools: object,
+    deny_argv: object,
+    tool_sources: object,
+    probe_argv: object,
+    probe_markers: object,
+) -> tuple[str, list[str], list[str], list[str], list[str]]:
+    if not isinstance(external_tools, str) or external_tools not in {
+        "unknown",
+        "none",
+        "deny-argv",
+        "uncontrolled",
+    }:
+        raise UsageError(f"{path}: invalid external_tools declaration")
+    if not isinstance(deny_argv, list) or not all(isinstance(value, str) for value in deny_argv):
+        raise UsageError(f"{path}: deny_external_tools_argv must be a list of strings")
+    if not isinstance(tool_sources, list) or not all(
+        isinstance(value, str) and value for value in tool_sources
+    ):
+        raise UsageError(f"{path}: external_tool_sources must be a list of strings")
+    if not isinstance(probe_argv, list) or not all(isinstance(value, str) for value in probe_argv):
+        raise UsageError(f"{path}: deny_external_tools_probe_argv must be a list of strings")
+    if not isinstance(probe_markers, list) or not all(
+        isinstance(value, str) and value for value in probe_markers
+    ):
+        raise UsageError(f"{path}: deny_external_tools_probe_markers must be a list of strings")
+    return external_tools, deny_argv, tool_sources, probe_argv, probe_markers
+
+
+def _parse_stdin_template(path: Path, data: dict[str, Any]) -> str:
+    stdin_template = data.get("stdin_template", "")
+    if not isinstance(stdin_template, str):
+        raise UsageError(f"{path}: stdin_template must be a string")
+    if stdin_template:
+        # A template that never names the placeholder would send the CLI
+        # a well-formed message with no artifact in it. The friend would
+        # answer something, and the run would record a review that
+        # reviewed nothing -- so this is refused at load rather than
+        # discovered in a report.
+        if data.get("prompt_mode", "stdin") != "stdin":
+            raise UsageError(f"{path}: stdin_template requires prompt_mode = 'stdin'")
+        placed = stdin_template.count(PROMPT_PLACEHOLDER)
+        if placed != 1:
+            raise UsageError(
+                f"{path}: stdin_template must contain {PROMPT_PLACEHOLDER} exactly once, "
+                f"found {placed}"
+            )
+        probe = stdin_template.replace(PROMPT_PLACEHOLDER, json.dumps("probe"))
+        try:
+            json.loads(probe)
+        except ValueError as exc:
+            raise UsageError(
+                f"{path}: stdin_template must be valid JSON once the prompt is substituted: {exc}"
+            ) from exc
+    return stdin_template
+
+
+def _parse_confinement_flags(
+    path: Path,
+    data: dict[str, Any],
+    sandbox_data: dict[str, Any],
+    readonly_argv: list[str],
+) -> tuple[bool | None, bool | None, bool, bool]:
+    readonly = data.get("readonly")
+    self_confines = data.get("self_confines")
+    sandbox_confine = sandbox_data.get("os_confine", False)
+    readonly_workdir = sandbox_data.get("readonly_workdir", False)
+    if readonly is not None and not isinstance(readonly, bool):
+        raise UsageError(f"{path}: readonly must be a boolean")
+    if self_confines is not None and not isinstance(self_confines, bool):
+        raise UsageError(f"{path}: self_confines must be a boolean")
+    if not isinstance(sandbox_confine, bool):
+        raise UsageError(f"{path}: sandbox.os_confine must be a boolean")
+    if not isinstance(readonly_workdir, bool):
+        raise UsageError(f"{path}: sandbox.readonly_workdir must be a boolean")
+    # This is the sole route that permits an adapter's otherwise-denied
+    # `--sandbox danger-full-access`: the workdir is protected by the
+    # outer OS policy instead. Require every leg explicitly so a custom
+    # adapter cannot claim the exception while skipping that policy.
+    # A CLI's restriction flags must be VERIFIED, not assumed. These two
+    # properties used to fall back to `bool(readonly_argv)` when unset,
+    # so declaring flags was the same as declaring that they worked --
+    # and agy shipped four that restricted nothing, buying a real
+    # exemption from OS confinement with them. Nothing in the format
+    # asked whether anyone had checked, so nothing could tell those apart
+    # from claude's `--tools` allowlist, which does hold.
+    #
+    # Refused rather than defaulted, in either direction: defaulting to
+    # trusted rebuilds the hole, and defaulting to untrusted would
+    # silently confine a CLI whose credentials the sandbox cannot reach
+    # (claude's live in the macOS Keychain). Someone has to say.
+    if readonly_argv and (readonly is None or self_confines is None):
+        raise UsageError(
+            f"{path}: an adapter declaring readonly_argv must also declare "
+            "`readonly` and `self_confines`. Their presence is not evidence that "
+            "they work: state what was measured against the installed CLI."
+        )
+    if readonly_workdir and not (sandbox_confine and readonly is True and self_confines is False):
+        raise UsageError(
+            f"{path}: sandbox.readonly_workdir requires os_confine=true, "
+            "readonly=true, and self_confines=false"
+        )
+    return readonly, self_confines, sandbox_confine, readonly_workdir
+
+
+def _validate_external_tool_policy(
+    path: Path,
+    external_tools: str,
+    deny_argv: list[str],
+    probe_argv: list[str],
+    probe_markers: list[str],
+) -> None:
+    if external_tools == "deny-argv" and not deny_argv:
+        raise UsageError(f"{path}: external_tools='deny-argv' requires deny_external_tools_argv")
+    if external_tools == "deny-argv" and (not probe_argv or not probe_markers):
+        raise UsageError(
+            f"{path}: external_tools='deny-argv' requires a capability probe and markers"
+        )
+    if probe_argv:
+        _validate_capability_probe(path, probe_argv, probe_markers)
+    if external_tools != "deny-argv" and deny_argv:
+        raise UsageError(
+            f"{path}: deny_external_tools_argv is only valid with external_tools='deny-argv'"
+        )
+    if external_tools != "deny-argv" and (probe_argv or probe_markers):
+        raise UsageError(
+            f"{path}: deny capability probe is only valid with external_tools='deny-argv'"
+        )
+
+
+def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter:
+    raw_external_tools = data.get("external_tools", "unknown")
+    raw_deny_argv = data.get("deny_external_tools_argv", [])
+    raw_tool_sources = data.get("external_tool_sources", [])
+    raw_probe_argv = data.get("deny_external_tools_probe_argv", [])
+    raw_probe_markers = data.get("deny_external_tools_probe_markers", [])
+    sandbox_data = data.get("sandbox", {})
+    if not isinstance(sandbox_data, dict):
+        raise UsageError(f"{path}: sandbox must be a table")
+    access_failure_stderr = sandbox_data.get("access_failure_stderr", [])
+    readonly_argv = _string_list(path, "readonly_argv", data.get("readonly_argv", []))
+    sandbox_read = _string_list(path, "sandbox.read", sandbox_data.get("read", []), nonempty=True)
+    sandbox_write = _string_list(
+        path, "sandbox.write", sandbox_data.get("write", []), nonempty=True
+    )
+    base_argv = _string_list(path, "base_argv", data.get("base_argv", []))
+    doc_argv = _string_list(path, "doc_argv", data.get("doc_argv", []))
+    models_argv = _string_list(path, "models_argv", data.get("models_argv", []))
+    effort_levels = _string_table(path, "effort", data.get("effort", {}))
+    env_data = data.get("env", {})
+    if not isinstance(env_data, dict):
+        raise UsageError(f"{path}: env must be a table")
+    # The allowlist deciding what a confined child inherits.
+    # `pass = "AWS_SECRET_ACCESS_KEY"` became 21 single-character names:
+    # not a leak, but it silently withheld the variable someone meant.
+    env_pass = _string_list(path, "env.pass", env_data.get("pass", []), nonempty=True)
+    transport = data.get("transport", "exec")
+    if not isinstance(transport, str) or transport not in {"exec", "http"}:
+        raise UsageError(f"{path}: transport must be 'exec' or 'http'")
+    prompt_mode = data.get("prompt_mode", "stdin")
+    if not isinstance(prompt_mode, str) or prompt_mode not in {
+        "stdin",
+        "trailing-arg",
+        "flag-value",
+    }:
+        raise UsageError(f"{path}: prompt_mode must be 'stdin', 'trailing-arg', or 'flag-value'")
+    effort_kind = data.get("effort_kind", "none")
+    if not isinstance(effort_kind, str) or effort_kind not in {"native", "unverified", "none"}:
+        raise UsageError(f"{path}: effort_kind must be 'native', 'unverified', or 'none'")
+    schema_inline = data.get("schema_inline", False)
+    if not isinstance(schema_inline, bool):
+        raise UsageError(f"{path}: schema_inline must be a boolean")
+    structured_output = data.get("structured_output", False)
+    if not isinstance(structured_output, bool):
+        raise UsageError(f"{path}: structured_output must be a boolean")
+    default_model = _validate_default_model(path, data.get("default_model"))
+    workspace_assets = parse_workspace_assets(data.get("workspace_assets", []), transport=transport)
+    external_tools, deny_argv, tool_sources, probe_argv, probe_markers = (
+        _validate_external_tool_fields(
+            path,
+            raw_external_tools,
+            raw_deny_argv,
+            raw_tool_sources,
+            raw_probe_argv,
+            raw_probe_markers,
+        )
+    )
+    if not isinstance(access_failure_stderr, list) or not all(
+        isinstance(value, str) and value and "\n" not in value and "\r" not in value
+        for value in access_failure_stderr
+    ):
+        raise UsageError(f"{path}: sandbox access failure markers must be nonempty strings")
+    stdin_template = _parse_stdin_template(path, data)
+    models_format = data.get("models_format", "lines")
+    if models_format not in {"lines", "tsv", "columns", "json"}:
+        raise UsageError(f"{path}: models_format must be 'lines', 'tsv', 'columns' or 'json'")
+    readonly, self_confines, sandbox_confine, readonly_workdir = _parse_confinement_flags(
+        path, data, sandbox_data, readonly_argv
+    )
+    _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
+    return Adapter(
+        name=name,
+        binary=data.get("binary", ""),
+        base_argv=list(base_argv),
+        prompt_mode=prompt_mode,
+        prompt_flag=data.get("prompt_flag", ""),
+        stdin_template=stdin_template,
+        models_argv=tuple(models_argv),
+        models_format=models_format,
+        readonly_argv=list(readonly_argv),
+        schema_flag=data.get("schema_flag", ""),
+        schema_inline=schema_inline,
+        model_flag=data.get("model_flag", ""),
+        internal_timeout_flag=data.get("internal_timeout_flag", ""),
+        effort_kind=effort_kind,
+        effort=effort_levels,
+        transport=transport,
+        endpoint=data.get("endpoint", ""),
+        sandbox_read=tuple(sandbox_read),
+        sandbox_write=tuple(sandbox_write),
+        sandbox_access_failure_stderr=tuple(access_failure_stderr),
+        sandbox_confine=sandbox_confine,
+        readonly=readonly,
+        self_confines=self_confines,
+        sandbox_readonly_workdir=readonly_workdir,
+        auth=parse_auth(data.get("auth"), source=path, section="auth"),
+        quota=parse_auth(data.get("quota"), source=path, section="quota"),
+        env_pass=tuple(env_pass),
+        doc_argv=tuple(doc_argv),
+        structured_output=structured_output,
+        envelope=parse_envelope(data.get("envelope")),
+        external_tools=external_tools,
+        deny_external_tools_argv=tuple(deny_argv),
+        external_tool_sources=tuple(tool_sources),
+        deny_external_tools_probe_argv=tuple(probe_argv),
+        deny_external_tools_probe_markers=tuple(probe_markers),
+        workspace_assets=workspace_assets,
+        default_model=default_model,
+    )
+
+
 def load_adapters(directory: Path) -> dict[str, Adapter]:
     directory = Path(directory)
     if not directory.is_dir():
@@ -386,216 +628,7 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
                 f"duplicate adapter name {name!r}: declared in both {sources[name]} and {path}"
             )
         sources[name] = path
-        external_tools = data.get("external_tools", "unknown")
-        deny_argv = data.get("deny_external_tools_argv", [])
-        tool_sources = data.get("external_tool_sources", [])
-        probe_argv = data.get("deny_external_tools_probe_argv", [])
-        probe_markers = data.get("deny_external_tools_probe_markers", [])
-        sandbox_data = data.get("sandbox", {})
-        if not isinstance(sandbox_data, dict):
-            raise UsageError(f"{path}: sandbox must be a table")
-        access_failure_stderr = sandbox_data.get("access_failure_stderr", [])
-        readonly_argv = _string_list(path, "readonly_argv", data.get("readonly_argv", []))
-        sandbox_read = _string_list(
-            path, "sandbox.read", sandbox_data.get("read", []), nonempty=True
-        )
-        sandbox_write = _string_list(
-            path, "sandbox.write", sandbox_data.get("write", []), nonempty=True
-        )
-        base_argv = _string_list(path, "base_argv", data.get("base_argv", []))
-        doc_argv = _string_list(path, "doc_argv", data.get("doc_argv", []))
-        models_argv = _string_list(path, "models_argv", data.get("models_argv", []))
-        effort_levels = _string_table(path, "effort", data.get("effort", {}))
-        env_data = data.get("env", {})
-        if not isinstance(env_data, dict):
-            raise UsageError(f"{path}: env must be a table")
-        # The allowlist deciding what a confined child inherits.
-        # `pass = "AWS_SECRET_ACCESS_KEY"` became 21 single-character names:
-        # not a leak, but it silently withheld the variable someone meant.
-        env_pass = _string_list(path, "env.pass", env_data.get("pass", []), nonempty=True)
-        transport = data.get("transport", "exec")
-        if not isinstance(transport, str) or transport not in {"exec", "http"}:
-            raise UsageError(f"{path}: transport must be 'exec' or 'http'")
-        prompt_mode = data.get("prompt_mode", "stdin")
-        if not isinstance(prompt_mode, str) or prompt_mode not in {
-            "stdin",
-            "trailing-arg",
-            "flag-value",
-        }:
-            raise UsageError(
-                f"{path}: prompt_mode must be 'stdin', 'trailing-arg', or 'flag-value'"
-            )
-        effort_kind = data.get("effort_kind", "none")
-        if not isinstance(effort_kind, str) or effort_kind not in {
-            "native",
-            "unverified",
-            "none",
-        }:
-            raise UsageError(f"{path}: effort_kind must be 'native', 'unverified', or 'none'")
-        schema_inline = data.get("schema_inline", False)
-        if not isinstance(schema_inline, bool):
-            raise UsageError(f"{path}: schema_inline must be a boolean")
-        structured_output = data.get("structured_output", False)
-        if not isinstance(structured_output, bool):
-            raise UsageError(f"{path}: structured_output must be a boolean")
-        default_model = _validate_default_model(path, data.get("default_model"))
-        workspace_assets = parse_workspace_assets(
-            data.get("workspace_assets", []), transport=transport
-        )
-        if not isinstance(external_tools, str) or external_tools not in {
-            "unknown",
-            "none",
-            "deny-argv",
-            "uncontrolled",
-        }:
-            raise UsageError(f"{path}: invalid external_tools declaration")
-        if not isinstance(deny_argv, list) or not all(
-            isinstance(value, str) for value in deny_argv
-        ):
-            raise UsageError(f"{path}: deny_external_tools_argv must be a list of strings")
-        if not isinstance(tool_sources, list) or not all(
-            isinstance(value, str) and value for value in tool_sources
-        ):
-            raise UsageError(f"{path}: external_tool_sources must be a list of strings")
-        if not isinstance(probe_argv, list) or not all(
-            isinstance(value, str) for value in probe_argv
-        ):
-            raise UsageError(f"{path}: deny_external_tools_probe_argv must be a list of strings")
-        if not isinstance(probe_markers, list) or not all(
-            isinstance(value, str) and value for value in probe_markers
-        ):
-            raise UsageError(f"{path}: deny_external_tools_probe_markers must be a list of strings")
-        if not isinstance(access_failure_stderr, list) or not all(
-            isinstance(value, str) and value and "\n" not in value and "\r" not in value
-            for value in access_failure_stderr
-        ):
-            raise UsageError(f"{path}: sandbox access failure markers must be nonempty strings")
-        stdin_template = data.get("stdin_template", "")
-        if not isinstance(stdin_template, str):
-            raise UsageError(f"{path}: stdin_template must be a string")
-        if stdin_template:
-            # A template that never names the placeholder would send the CLI
-            # a well-formed message with no artifact in it. The friend would
-            # answer something, and the run would record a review that
-            # reviewed nothing -- so this is refused at load rather than
-            # discovered in a report.
-            if data.get("prompt_mode", "stdin") != "stdin":
-                raise UsageError(f"{path}: stdin_template requires prompt_mode = 'stdin'")
-            placed = stdin_template.count(PROMPT_PLACEHOLDER)
-            if placed != 1:
-                raise UsageError(
-                    f"{path}: stdin_template must contain {PROMPT_PLACEHOLDER} exactly once, "
-                    f"found {placed}"
-                )
-            probe = stdin_template.replace(PROMPT_PLACEHOLDER, json.dumps("probe"))
-            try:
-                json.loads(probe)
-            except ValueError as exc:
-                raise UsageError(
-                    f"{path}: stdin_template must be valid JSON once the prompt is "
-                    f"substituted: {exc}"
-                ) from exc
-        models_format = data.get("models_format", "lines")
-        if models_format not in {"lines", "tsv", "columns", "json"}:
-            raise UsageError(f"{path}: models_format must be 'lines', 'tsv', 'columns' or 'json'")
-        readonly = data.get("readonly")
-        self_confines = data.get("self_confines")
-        sandbox_confine = sandbox_data.get("os_confine", False)
-        readonly_workdir = sandbox_data.get("readonly_workdir", False)
-        if readonly is not None and not isinstance(readonly, bool):
-            raise UsageError(f"{path}: readonly must be a boolean")
-        if self_confines is not None and not isinstance(self_confines, bool):
-            raise UsageError(f"{path}: self_confines must be a boolean")
-        if not isinstance(sandbox_confine, bool):
-            raise UsageError(f"{path}: sandbox.os_confine must be a boolean")
-        if not isinstance(readonly_workdir, bool):
-            raise UsageError(f"{path}: sandbox.readonly_workdir must be a boolean")
-        # This is the sole route that permits an adapter's otherwise-denied
-        # `--sandbox danger-full-access`: the workdir is protected by the
-        # outer OS policy instead. Require every leg explicitly so a custom
-        # adapter cannot claim the exception while skipping that policy.
-        # A CLI's restriction flags must be VERIFIED, not assumed. These two
-        # properties used to fall back to `bool(readonly_argv)` when unset,
-        # so declaring flags was the same as declaring that they worked --
-        # and agy shipped four that restricted nothing, buying a real
-        # exemption from OS confinement with them. Nothing in the format
-        # asked whether anyone had checked, so nothing could tell those apart
-        # from claude's `--tools` allowlist, which does hold.
-        #
-        # Refused rather than defaulted, in either direction: defaulting to
-        # trusted rebuilds the hole, and defaulting to untrusted would
-        # silently confine a CLI whose credentials the sandbox cannot reach
-        # (claude's live in the macOS Keychain). Someone has to say.
-        if readonly_argv and (readonly is None or self_confines is None):
-            raise UsageError(
-                f"{path}: an adapter declaring readonly_argv must also declare "
-                "`readonly` and `self_confines`. Their presence is not evidence that "
-                "they work: state what was measured against the installed CLI."
-            )
-        if readonly_workdir and not (
-            sandbox_confine and readonly is True and self_confines is False
-        ):
-            raise UsageError(
-                f"{path}: sandbox.readonly_workdir requires os_confine=true, "
-                "readonly=true, and self_confines=false"
-            )
-        if external_tools == "deny-argv" and not deny_argv:
-            raise UsageError(
-                f"{path}: external_tools='deny-argv' requires deny_external_tools_argv"
-            )
-        if external_tools == "deny-argv" and (not probe_argv or not probe_markers):
-            raise UsageError(
-                f"{path}: external_tools='deny-argv' requires a capability probe and markers"
-            )
-        if probe_argv:
-            _validate_capability_probe(path, probe_argv, probe_markers)
-        if external_tools != "deny-argv" and deny_argv:
-            raise UsageError(
-                f"{path}: deny_external_tools_argv is only valid with external_tools='deny-argv'"
-            )
-        if external_tools != "deny-argv" and (probe_argv or probe_markers):
-            raise UsageError(
-                f"{path}: deny capability probe is only valid with external_tools='deny-argv'"
-            )
-        registry[name] = Adapter(
-            name=name,
-            binary=data.get("binary", ""),
-            base_argv=list(base_argv),
-            prompt_mode=prompt_mode,
-            prompt_flag=data.get("prompt_flag", ""),
-            stdin_template=stdin_template,
-            models_argv=tuple(models_argv),
-            models_format=models_format,
-            readonly_argv=list(readonly_argv),
-            schema_flag=data.get("schema_flag", ""),
-            schema_inline=schema_inline,
-            model_flag=data.get("model_flag", ""),
-            internal_timeout_flag=data.get("internal_timeout_flag", ""),
-            effort_kind=effort_kind,
-            effort=effort_levels,
-            transport=transport,
-            endpoint=data.get("endpoint", ""),
-            sandbox_read=tuple(sandbox_read),
-            sandbox_write=tuple(sandbox_write),
-            sandbox_access_failure_stderr=tuple(access_failure_stderr),
-            sandbox_confine=sandbox_confine,
-            readonly=readonly,
-            self_confines=self_confines,
-            sandbox_readonly_workdir=readonly_workdir,
-            auth=parse_auth(data.get("auth"), source=path, section="auth"),
-            quota=parse_auth(data.get("quota"), source=path, section="quota"),
-            env_pass=tuple(env_pass),
-            doc_argv=tuple(doc_argv),
-            structured_output=structured_output,
-            envelope=parse_envelope(data.get("envelope")),
-            external_tools=external_tools,
-            deny_external_tools_argv=tuple(deny_argv),
-            external_tool_sources=tuple(tool_sources),
-            deny_external_tools_probe_argv=tuple(probe_argv),
-            deny_external_tools_probe_markers=tuple(probe_markers),
-            workspace_assets=workspace_assets,
-            default_model=default_model,
-        )
+        registry[name] = _parse_adapter_table(path, name, data)
     return registry
 
 

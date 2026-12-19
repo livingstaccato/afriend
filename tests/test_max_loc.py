@@ -22,6 +22,8 @@ def test_caps_and_exempt_directories():
     assert module.DIRS == ["src", "scripts", "ci"]
     assert "tests" not in module.DIRS
     assert module.FUNC_DIRS == ["src"]
+    assert module.FILE_SLOC_ALLOWLIST == {}
+    assert module.FUNCTION_LINE_ALLOWLIST == {}
 
 
 def test_sloc_excludes_comments_docstrings_and_blank_lines(tmp_path):

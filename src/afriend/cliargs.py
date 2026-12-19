@@ -114,12 +114,7 @@ class _AfArgumentParser(argparse.ArgumentParser):
         return parsed
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = _AfArgumentParser(prog="afriend")
-    parser.add_argument("--version", action="version", version=f"afriend {__version__}")
-    sub = parser.add_subparsers(dest="command")
-
-    run_p = sub.add_parser("run")
+def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
     # Optional: `--resume` names a run directory that already knows its
     # artifact, so requiring one again would invite passing a different
     # file than the run actually reviewed.
@@ -224,6 +219,9 @@ def build_parser() -> argparse.ArgumentParser:
         action=_ExplicitProfileSettingAction,
         help="fail the run (exit 12) if fewer than N friends produce a usable answer",
     )
+
+
+def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
     # §12.4: worktrees and the run directory are removed at run end unless
     # asked otherwise. Keeping them is how you inspect what a friend saw.
     run_p.add_argument("--keep", action="store_true", help="keep friend worktrees for inspection")
@@ -330,10 +328,16 @@ def build_parser() -> argparse.ArgumentParser:
         action=_ExplicitProfileSettingAction,
     )
 
+
+def _configure_run_parser(run_p: argparse.ArgumentParser) -> None:
+    _add_run_selection_args(run_p)
+    _add_run_execution_args(run_p)
+
+
+def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
     # §7.5. Appends a Resolution to a finished run's ledger and re-reports
     # the gate. Separate from `run` because resolving happens after a human
     # has gone and changed something, which may be days later.
-    resolve_p = sub.add_parser("resolve")
     resolve_p.add_argument("run_id", help="run directory name, or a path to one")
     discovery = resolve_p.add_mutually_exclusive_group()
     discovery.add_argument("--list", action="store_true", help="list unresolved canonical claims")
@@ -350,8 +354,9 @@ def build_parser() -> argparse.ArgumentParser:
     resolve_p.add_argument("--author", default=None, help="defaults to $USER")
     resolve_p.add_argument("--out", default=None, help="run root, if not the default")
 
+
+def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
     # §17. Writes a roster from what is actually installed; asks nothing.
-    init_p = sub.add_parser("init")
     init_p.add_argument("--force", action="store_true", help="overwrite an existing roster")
     init_p.add_argument("--out", default=None, help="write somewhere other than the default")
     init_p.add_argument(
@@ -442,14 +447,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="print a guided setup preview as JSON",
     )
 
-    doctor_p = sub.add_parser("doctor")
+
+def _configure_doctor_parser(doctor_p: argparse.ArgumentParser) -> None:
     doctor_p.add_argument("--json", action="store_true", help="machine-readable output")
     doctor_p.add_argument(
         "--gc", action="store_true", help="remove run directories left by abandoned runs"
     )
     doctor_p.add_argument("--out", default=None, help="run root, if not the default")
 
-    status_p = sub.add_parser("status")
+
+def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
     status_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
     status_p.add_argument("--out", default=None, help="run root, if not the default")
     status_p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -457,11 +464,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--watch", action="store_true", help="follow lifecycle events until finished"
     )
 
-    plan_p = sub.add_parser("plan")
+
+def _configure_plan_parser(plan_p: argparse.ArgumentParser) -> None:
     plan_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
     plan_p.add_argument("--out", default=None, help="run root, if not the default")
 
-    runs_p = sub.add_parser("runs")
+
+def _configure_runs_parser(runs_p: argparse.ArgumentParser) -> None:
     runs_sub = runs_p.add_subparsers(dest="runs_command", required=True)
     runs_list_p = runs_sub.add_parser("list")
     runs_list_p.add_argument("--out", default=None, help="run root, if not the default")
@@ -474,7 +483,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--confirm", action="store_true", help="remove selected terminal runs"
     )
 
-    providers_p = sub.add_parser("providers")
+
+def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     provider_sub = providers_p.add_subparsers(dest="provider_command", required=True)
     list_p = provider_sub.add_parser("list")
     list_p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -488,7 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
     set_model_p.add_argument("name", metavar="NAME")
     set_model_p.add_argument("model", metavar="MODEL")
 
-    profiles_p = sub.add_parser("profiles")
+
+def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
     profiles_sub = profiles_p.add_subparsers(dest="profiles_command", required=True)
     list_profiles_p = profiles_sub.add_parser("list")
     list_profiles_p.add_argument("--json", action="store_true")
@@ -516,7 +527,8 @@ def build_parser() -> argparse.ArgumentParser:
     profiles_sub.add_parser("delete").add_argument("name", metavar="NAME")
     profiles_sub.add_parser("set-default").add_argument("name", metavar="NAME")
 
-    context_p = sub.add_parser("context")
+
+def _configure_context_parser(context_p: argparse.ArgumentParser) -> None:
     context_sub = context_p.add_subparsers(dest="context_command", required=True)
     context_show = context_sub.add_parser("show")
     context_show.add_argument("--json", action="store_true", help="machine-readable output")
@@ -547,6 +559,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--range", dest="ranges", action="append", default=[], metavar="BASE..HEAD"
     )
     context_compose.add_argument("--json", action="store_true", help="machine-readable output")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _AfArgumentParser(prog="afriend")
+    parser.add_argument("--version", action="version", version=f"afriend {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    _configure_run_parser(sub.add_parser("run"))
+    _configure_resolve_parser(sub.add_parser("resolve"))
+    _configure_init_parser(sub.add_parser("init"))
+    _configure_doctor_parser(sub.add_parser("doctor"))
+    _configure_status_parser(sub.add_parser("status"))
+    _configure_plan_parser(sub.add_parser("plan"))
+    _configure_runs_parser(sub.add_parser("runs"))
+    _configure_providers_parser(sub.add_parser("providers"))
+    _configure_profiles_parser(sub.add_parser("profiles"))
+    _configure_context_parser(sub.add_parser("context"))
     return parser
 
 

@@ -77,8 +77,8 @@ MUTATIONS = [
     (
         "stdin template: placeholder count not enforced",
         "src/afriend/adapters.py",
-        "            if placed != 1:",
-        "            if placed > 99:",
+        "        if placed != 1:",
+        "        if placed > 99:",
         ["tests/test_stdin_template.py"],
     ),
     (
