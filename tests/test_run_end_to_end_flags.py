@@ -143,7 +143,7 @@ def test_doctor_reports_disabled_uncontrolled_provider_without_enforcing_or_buil
     monkeypatch.setattr(
         doctor_module.providerconfig,
         "load",
-        lambda _registry: ProviderPolicy({provider: ProviderSetting(enabled=False)}),
+        lambda *_args, **_kwargs: ProviderPolicy({provider: ProviderSetting(enabled=False)}),
     )
     monkeypatch.setattr(
         doctor_module,
@@ -162,10 +162,13 @@ def test_doctor_reports_disabled_uncontrolled_provider_without_enforcing_or_buil
 
     # Only the PROVIDER's executable is off limits: doctor also reports which
     # sandbox would confine a friend, which looks up bwrap/sandbox-exec.
+    real_which = doctor_module.execresolve.safe_which
+
     def _which(binary):
         if binary == adapter.binary:
             raise AssertionError("disabled provider reached executable probe")
-        return None
+        # git's lookup is cached per process; a faked None would leak.
+        return real_which(binary) if binary == "git" else None
 
     monkeypatch.setattr(doctor_module.execresolve, "safe_which", _which)
 

@@ -28,6 +28,7 @@ from .. import (
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
 from ..claimschema import schema_path
+from ..cliargs import build_parser
 from ..errors import AfError
 from ..hostonly import host_would_be_ready
 from ..paths import ADAPTER_DIR
@@ -39,6 +40,8 @@ from ..readiness import (
     effective_host_inclusion,
 )
 from ..runstore import default_root
+from .friends import roster_for_run
+from .runmeta import _resolve_fresh_profile
 
 _DECLARATION_ONLY_STATES = frozenset({ReadinessState.DISABLED, ReadinessState.HOST_EXCLUDED})
 
@@ -258,6 +261,46 @@ def _roster_blocks_host_only(host: str | None) -> str | None:
     )
 
 
+def _run_check(registry: dict[str, Adapter]) -> dict[str, Any]:
+    """What a plain `afriend run ARTIFACT` would do with its roster here.
+
+    The SAME resolution `run` performs -- default profile and mode, the
+    user-level roster file, enable/disable defaults, host exclusion and the
+    host-only fallback, standing external-tool grants, and qualification --
+    stopped before anything is dispatched. Doctor's exit status follows it,
+    so doctor cannot call a machine usable that `run` would refuse (a roster
+    file naming only unavailable providers, beside some other ready one, used
+    to get exit 0 from doctor and exit 3 from run).
+    """
+    args = build_parser().parse_args(["run", "doctor-roster-check.md"])
+    downgrades: list[str] = []
+    try:
+        _resolve_fresh_profile(args)
+        authority_policy = grants.effective_policy(args, registry)
+        resolved, specs = roster_for_run(args, registry, None, downgrades, authority_policy)
+    except AfError as exc:
+        return {
+            "ok": False,
+            "exit_code": exc.exit_code,
+            "mode": getattr(args, "mode", None),
+            "profile": getattr(args, "profile", None),
+            "roster_source": None,
+            "friends": [],
+            "refusal": str(exc),
+            "downgrades": downgrades,
+        }
+    return {
+        "ok": True,
+        "exit_code": 0,
+        "mode": args.mode,
+        "profile": args.profile,
+        "roster_source": resolved.source,
+        "friends": [spec.name for spec in specs],
+        "refusal": None,
+        "downgrades": downgrades,
+    }
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
@@ -301,6 +344,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if host_only_blocked is not None:
         host_only = None
     network = _network(policy)
+    run_check = _run_check(registry)
 
     if getattr(args, "json", False):
         print(
@@ -313,6 +357,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "host_only_fallback": host_only,
                     "host_only_fallback_blocked": host_only_blocked,
                     "network": network,
+                    "run_check": run_check,
                 },
                 indent=2,
                 sort_keys=True,
@@ -343,9 +388,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 "and judging modes need another provider or two fresh host workers under "
                 "--qualification-policy distinct-sessions"
             )
+        where = f"mode {run_check['mode']}, profile {run_check['profile']}"
+        if run_check["ok"]:
+            source = run_check["roster_source"] or "discovery"
+            print(
+                f"run: a plain `afriend run` here would dispatch "
+                f"{', '.join(run_check['friends'])} ({where}, roster from {source})"
+            )
+        else:
+            print(f"run: a plain `afriend run` here would refuse ({where}): {run_check['refusal']}")
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
         for item in residue:
             print(f"worktree not released (kept for a later --gc): {item}", file=sys.stderr)
 
-    return 0 if usable or host_only is not None else 3
+    # The readiness table is per provider; the exit status is the run's own.
+    return int(run_check["exit_code"])

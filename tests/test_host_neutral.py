@@ -260,7 +260,7 @@ def _user_roster(monkeypatch, tmp_path, text):
     return path
 
 
-def _doctor(monkeypatch, capsys, host):
+def _doctor(monkeypatch, capsys, host, also_ready=()):
     import argparse
 
     from afriend.commands import doctor as doctor_module
@@ -274,10 +274,20 @@ def _doctor(monkeypatch, capsys, host):
             {name: ProviderSetting(enabled=True) for name in registry}
         ),
     )
+    real_which = doctor_module.execresolve.safe_which
+    # Only adapter binaries are faked. `git` resolves for real: its lookup is
+    # cached for the process, so a None seen here would break every later
+    # test in this worker that runs git.
     monkeypatch.setattr(
         doctor_module.execresolve,
         "safe_which",
-        lambda name: f"/usr/bin/{name}" if name == host else None,
+        lambda name: (
+            f"/usr/bin/{name}"
+            if name in (host, *also_ready)
+            else real_which(name)
+            if name == "git"
+            else None
+        ),
     )
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
     monkeypatch.setenv(MARKERS[host], "session")
@@ -292,7 +302,7 @@ def test_doctor_does_not_promise_a_fallback_the_roster_will_not_take(
     path = _user_roster(
         monkeypatch,
         tmp_path,
-        UNAVAILABLE_ROSTER.replace('"codex"', '"agy"').replace("codex-", "agy-"),
+        UNAVAILABLE_ROSTER.replace('"codex"', '"omp"').replace("codex-", "omp-"),
     )
 
     code, payload = _doctor(monkeypatch, capsys, host)
@@ -315,6 +325,55 @@ def test_doctor_reports_the_fallback_when_the_roster_names_the_host(monkeypatch,
 
     assert payload["host_only_fallback"] == "claude"
     assert payload["host_only_fallback_blocked"] is None
+    assert code == 0
+
+
+def test_doctor_exit_follows_the_roster_not_any_ready_provider(monkeypatch, capsys, tmp_path):
+    """A roster naming only unavailable providers, beside some OTHER ready
+    non-host provider: `run` keeps the roster and exits 3, so doctor must too
+    -- it used to count omp as usable and exit 0.
+    """
+    roster_text = UNAVAILABLE_ROSTER.replace('"codex"', '"opencode"').replace("codex-", "oc-")
+    _user_roster(monkeypatch, tmp_path, roster_text)
+
+    code, payload = _doctor(monkeypatch, capsys, "claude", also_ready=("omp",))
+
+    assert payload["usable"] >= 1
+    assert payload["run_check"]["ok"] is False
+    assert payload["run_check"]["exit_code"] == 3
+    assert "no usable friends from roster" in payload["run_check"]["refusal"]
+    assert code == 3
+
+
+def test_doctor_refuses_a_roster_naming_an_ungranted_uncontrolled_provider(
+    monkeypatch, capsys, tmp_path
+):
+    """`run` refuses a roster entry whose external tools cannot be denied
+    before it probes readiness (exit 2); doctor reports that same refusal.
+    """
+    _user_roster(
+        monkeypatch, tmp_path, '[[friend]]\nname = "agy-red"\ncli  = "agy"\nlens = "red"\n'
+    )
+
+    code, payload = _doctor(monkeypatch, capsys, "claude", also_ready=("omp", "agy"))
+
+    assert payload["run_check"]["exit_code"] == 2
+    assert "afriend providers allow-external-tools agy" in payload["run_check"]["refusal"]
+    assert code == 2
+
+
+def test_doctor_names_the_friends_a_plain_run_would_dispatch(monkeypatch, capsys, tmp_path):
+    _user_roster(
+        monkeypatch,
+        tmp_path,
+        UNAVAILABLE_ROSTER + '\n[[friend]]\nname = "omp-red"\ncli  = "omp"\nlens = "red"\n',
+    )
+
+    code, payload = _doctor(monkeypatch, capsys, "claude", also_ready=("omp",))
+
+    assert payload["run_check"]["ok"] is True
+    assert payload["run_check"]["friends"] == ["omp-red"]
+    assert payload["run_check"]["roster_source"].endswith("roster.toml")
     assert code == 0
 
 

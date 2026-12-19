@@ -439,8 +439,13 @@ It lists every known provider and its effective readiness state: `ready`,
 `reachable-unconfigured`, `unavailable`, `disabled`, `host-excluded`, or
 `policy-blocked`. Disabled providers are not probed. For each provider it also
 reports whether schema and read-only enforcement are available and whether
-effort can be verified. `doctor` exits `0` if at least one provider is ready;
-it exits `3` if no provider is ready.
+effort can be verified, and the external-tool grant with its source. Its exit
+status is not a count of ready providers: doctor resolves the roster a plain
+`afriend run` would use here (the user's roster file, default review profile,
+provider defaults, host exclusion and host-only fallback, standing grants) and
+exits with the code that run would -- `0` when it would dispatch, `3` when no
+usable friend remains, `2` when it would refuse a usage or authority error. A
+`run:` line (`run_check` in `--json`) names the friends or the refusal.
 
 To inspect a named run without dispatching or changing anything, use:
 
