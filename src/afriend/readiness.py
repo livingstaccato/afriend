@@ -16,7 +16,7 @@ from .adapters import Adapter
 from .authority import AuthorityPolicy, ExternalToolPolicy, enforce as enforce_authority
 from .errors import UsageError
 from .procio import _pump_output
-from .providerconfig import ProviderPolicy
+from .providerconfig import ProviderPolicy, ProviderSetting
 from .workspaceassets import validate_workspace_assets
 
 # Ordered by specificity: real Claude Code sets CLAUDE_CODE_SESSION; oh-my-pi
@@ -280,6 +280,200 @@ def _batch_launcher_refusal(adapter: Adapter, which: Callable[[str], str | None]
     return None
 
 
+def _check_provider_selection(
+    name: str,
+    adapter: Adapter,
+    setting: ProviderSetting,
+    *,
+    declared_where: str,
+    environ: Mapping[str, str],
+    which: Callable[[str], str | None],
+    include_self: bool,
+    host: str | None,
+) -> FriendReadiness | None:
+    if not setting.enabled:
+        return _row(
+            name,
+            ReadinessState.DISABLED,
+            "disabled by provider policy",
+            declared_where,
+            setting.model,
+        )
+    if adapter.transport == "http" and environ.get(NO_HTTP_DISCOVERY_ENV):
+        return _row(
+            name,
+            ReadinessState.DISABLED,
+            f"disabled by {NO_HTTP_DISCOVERY_ENV}",
+            adapter.endpoint,
+            setting.model,
+        )
+    if not include_self and name == host:
+        where = declared_where
+        if adapter.transport != "http" and adapter.binary:
+            where = which(adapter.binary) or declared_where
+        return _row(
+            name,
+            ReadinessState.HOST_EXCLUDED,
+            "excluded because it is the detected host provider; reversible per"
+            " run: --include-self adds it as advisory host review, and an explicit"
+            " --friend NAME:LENS with --fresh-host-worker makes it an independent"
+            " fresh worker",
+            where,
+            setting.model,
+        )
+    return None
+
+
+def _ready_reason(
+    adapter: Adapter,
+    confinement_mechanism: Callable[[], str | None],
+) -> str:
+    reason = "endpoint is reachable" if adapter.transport == "http" else "executable is available"
+    if (
+        adapter.transport != "http"
+        and adapter.needs_os_confinement
+        and confinement_mechanism() is None
+    ):
+        # Still READY: the executable is there, and
+        # --allow-unsandboxed-friend runs it. Qualified, not withheld.
+        #
+        # Two legs, because dispatch has two. It refuses on
+        # `not is_self_confining` (dispatch.py's mechanism-is-None
+        # branch), NOT on `needs_os_confinement` -- which is also true
+        # for a friend that has a working read-only mode AND opted into
+        # OS confinement anyway, the combination claude.toml's comment
+        # weighs and the loader permits. That friend is not refused: it
+        # falls back to its own flags and loses READ protection only.
+        # Predicting a refusal for it would be this release's own defect
+        # -- one statement, two predicates -- in the row that reports it.
+        if adapter.is_self_confining:
+            reason += (
+                "; it opts into OS confinement and no OS sandbox is available here, so "
+                "runs fall back to its own read-only mode without read protection"
+            )
+        else:
+            reason += (
+                "; it requires OS confinement and no OS sandbox is available here, so "
+                "runs are refused without --allow-unsandboxed-friend"
+            )
+    return reason
+
+
+def _assess_single_provider(
+    name: str,
+    adapter: Adapter,
+    setting: ProviderSetting,
+    *,
+    environ: Mapping[str, str],
+    which: Callable[[str], str | None],
+    probe_fn: Callable[[str], bool],
+    include_self: bool,
+    host: str | None,
+    enforce: Callable[[Adapter], object] | None,
+    authority_policy: AuthorityPolicy | None,
+    selection_policy: bool,
+    capability_probe: Callable[[Adapter, str], DenyProbeResult] | None,
+    confinement_mechanism: Callable[[], str | None],
+) -> FriendReadiness:
+    declared_where = adapter.endpoint if adapter.transport == "http" else adapter.binary
+    if selection_policy:
+        selection_row = _check_provider_selection(
+            name,
+            adapter,
+            setting,
+            declared_where=declared_where,
+            environ=environ,
+            which=which,
+            include_self=include_self,
+            host=host,
+        )
+        if selection_row is not None:
+            return selection_row
+
+    # Authority is decidable from the repository-controlled adapter
+    # declaration alone. Refuse before testing an executable or endpoint:
+    # a provider the policy forbids must never be contacted as a probe.
+    try:
+        validate_workspace_assets(
+            adapter.workspace_assets,
+            transport=adapter.transport,
+        )
+        if authority_policy is not None:
+            enforce_authority(adapter, authority_policy.for_provider(name))
+    except UsageError as exc:
+        return _row(
+            name,
+            ReadinessState.POLICY_BLOCKED,
+            str(exc),
+            declared_where,
+            setting.model,
+        )
+
+    if adapter.transport == "http":
+        endpoint = adapter.endpoint
+        if not endpoint or not probe_fn(endpoint):
+            return _row(
+                name,
+                ReadinessState.UNAVAILABLE,
+                "endpoint is unreachable",
+                endpoint,
+                setting.model,
+            )
+        where = endpoint
+    else:
+        executable = which(adapter.binary) if adapter.binary else None
+        if not executable:
+            binary = adapter.binary or name
+            return _row(
+                name,
+                ReadinessState.UNAVAILABLE,
+                f"executable {binary!r} was not found",
+                "",
+                setting.model,
+            )
+        where = executable
+        refusal = _batch_launcher_refusal(adapter, which)
+        if refusal is not None:
+            return _row(name, ReadinessState.UNAVAILABLE, refusal, where, setting.model)
+
+    if (
+        authority_policy is not None
+        and authority_policy.for_provider(name) is ExternalToolPolicy.DENY
+        and adapter.external_tools == "deny-argv"
+    ):
+        probe_deny = probe_deny_argv if capability_probe is None else capability_probe
+        capability = probe_deny(adapter, where)
+        if not capability.supported:
+            return _row(
+                name,
+                ReadinessState.POLICY_BLOCKED,
+                capability.reason,
+                where,
+                setting.model,
+            )
+    if enforce is not None:
+        try:
+            enforce(adapter)
+        except UsageError as exc:
+            return _row(
+                name,
+                ReadinessState.POLICY_BLOCKED,
+                str(exc),
+                where,
+                setting.model,
+            )
+    if adapter.transport == "http" and setting.model is None:
+        return _row(
+            name,
+            ReadinessState.REACHABLE_UNCONFIGURED,
+            "endpoint is reachable but no model is configured",
+            where,
+            None,
+        )
+    reason = _ready_reason(adapter, confinement_mechanism)
+    return _row(name, ReadinessState.READY, reason, where, setting.model)
+
+
 def assess_all(
     registry: Mapping[str, Adapter],
     provider_policy: ProviderPolicy,
@@ -320,7 +514,6 @@ def assess_all(
     environ = os.environ if env is None else env
     probe_fn = http_transport.probe if probe is None else probe
     host = detect_host(environ, host_provider=host_provider) if selection_policy else None
-    rows: dict[str, FriendReadiness] = {}
     # Readiness had no notion of confinement at all, so a friend dispatch
     # will refuse for want of a sandbox still reported an unqualified
     # "ready" and doctor exited 0 -- an upgrade could turn every run of a
@@ -341,159 +534,21 @@ def assess_all(
             mechanism_probed = True
         return mechanism
 
-    for name, adapter in sorted(registry.items()):
-        setting = provider_policy.setting(name)
-        declared_where = adapter.endpoint if adapter.transport == "http" else adapter.binary
-        if selection_policy and not setting.enabled:
-            rows[name] = _row(
-                name,
-                ReadinessState.DISABLED,
-                "disabled by provider policy",
-                declared_where,
-                setting.model,
-            )
-            continue
-        if selection_policy and adapter.transport == "http" and environ.get(NO_HTTP_DISCOVERY_ENV):
-            rows[name] = _row(
-                name,
-                ReadinessState.DISABLED,
-                f"disabled by {NO_HTTP_DISCOVERY_ENV}",
-                adapter.endpoint,
-                setting.model,
-            )
-            continue
-        if selection_policy and not include_self and name == host:
-            where = declared_where
-            if adapter.transport != "http" and adapter.binary:
-                where = which(adapter.binary) or declared_where
-            rows[name] = _row(
-                name,
-                ReadinessState.HOST_EXCLUDED,
-                "excluded because it is the detected host provider; reversible per"
-                " run: --include-self adds it as advisory host review, and an explicit"
-                " --friend NAME:LENS with --fresh-host-worker makes it an independent"
-                " fresh worker",
-                where,
-                setting.model,
-            )
-            continue
-
-        # Authority is decidable from the repository-controlled adapter
-        # declaration alone. Refuse before testing an executable or endpoint:
-        # a provider the policy forbids must never be contacted as a probe.
-        try:
-            validate_workspace_assets(
-                adapter.workspace_assets,
-                transport=adapter.transport,
-            )
-            if authority_policy is not None:
-                enforce_authority(adapter, authority_policy.for_provider(name))
-        except UsageError as exc:
-            rows[name] = _row(
-                name,
-                ReadinessState.POLICY_BLOCKED,
-                str(exc),
-                declared_where,
-                setting.model,
-            )
-            continue
-
-        if adapter.transport == "http":
-            endpoint = adapter.endpoint
-            if not endpoint or not probe_fn(endpoint):
-                rows[name] = _row(
-                    name,
-                    ReadinessState.UNAVAILABLE,
-                    "endpoint is unreachable",
-                    endpoint,
-                    setting.model,
-                )
-                continue
-            where = endpoint
-        else:
-            executable = which(adapter.binary) if adapter.binary else None
-            if not executable:
-                binary = adapter.binary or name
-                rows[name] = _row(
-                    name,
-                    ReadinessState.UNAVAILABLE,
-                    f"executable {binary!r} was not found",
-                    "",
-                    setting.model,
-                )
-                continue
-            where = executable
-            refusal = _batch_launcher_refusal(adapter, which)
-            if refusal is not None:
-                rows[name] = _row(name, ReadinessState.UNAVAILABLE, refusal, where, setting.model)
-                continue
-
-        if (
-            authority_policy is not None
-            and authority_policy.for_provider(name) is ExternalToolPolicy.DENY
-            and adapter.external_tools == "deny-argv"
-        ):
-            probe_deny = probe_deny_argv if capability_probe is None else capability_probe
-            capability = probe_deny(adapter, where)
-            if not capability.supported:
-                rows[name] = _row(
-                    name,
-                    ReadinessState.POLICY_BLOCKED,
-                    capability.reason,
-                    where,
-                    setting.model,
-                )
-                continue
-        if enforce is not None:
-            try:
-                enforce(adapter)
-            except UsageError as exc:
-                rows[name] = _row(
-                    name,
-                    ReadinessState.POLICY_BLOCKED,
-                    str(exc),
-                    where,
-                    setting.model,
-                )
-                continue
-        if adapter.transport == "http" and setting.model is None:
-            rows[name] = _row(
-                name,
-                ReadinessState.REACHABLE_UNCONFIGURED,
-                "endpoint is reachable but no model is configured",
-                where,
-                None,
-            )
-            continue
-        reason = (
-            "endpoint is reachable" if adapter.transport == "http" else "executable is available"
+    return {
+        name: _assess_single_provider(
+            name,
+            adapter,
+            provider_policy.setting(name),
+            environ=environ,
+            which=which,
+            probe_fn=probe_fn,
+            include_self=include_self,
+            host=host,
+            enforce=enforce,
+            authority_policy=authority_policy,
+            selection_policy=selection_policy,
+            capability_probe=capability_probe,
+            confinement_mechanism=confinement_mechanism,
         )
-        if (
-            adapter.transport != "http"
-            and adapter.needs_os_confinement
-            and confinement_mechanism() is None
-        ):
-            # Still READY: the executable is there, and
-            # --allow-unsandboxed-friend runs it. Qualified, not withheld.
-            #
-            # Two legs, because dispatch has two. It refuses on
-            # `not is_self_confining` (dispatch.py's mechanism-is-None
-            # branch), NOT on `needs_os_confinement` -- which is also true
-            # for a friend that has a working read-only mode AND opted into
-            # OS confinement anyway, the combination claude.toml's comment
-            # weighs and the loader permits. That friend is not refused: it
-            # falls back to its own flags and loses READ protection only.
-            # Predicting a refusal for it would be this release's own defect
-            # -- one statement, two predicates -- in the row that reports it.
-            if adapter.is_self_confining:
-                reason += (
-                    "; it opts into OS confinement and no OS sandbox is available here, so "
-                    "runs fall back to its own read-only mode without read protection"
-                )
-            else:
-                reason += (
-                    "; it requires OS confinement and no OS sandbox is available here, so "
-                    "runs are refused without --allow-unsandboxed-friend"
-                )
-        rows[name] = _row(name, ReadinessState.READY, reason, where, setting.model)
-    return rows
+        for name, adapter in sorted(registry.items())
+    }

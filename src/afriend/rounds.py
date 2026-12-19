@@ -202,6 +202,308 @@ def _isolation_root(store: RunStore, round_no: int, keep: bool) -> Iterator[Path
         yield Path(path)
 
 
+def _prepare_isolation_dirs(
+    specs: Sequence[FriendSpec],
+    iso_root: Path,
+    cwd_for: dict[str, Path],
+    *,
+    artifact: Path,
+    repo_root: Path | None,
+    snapshot_sha: str | None,
+    abort_event: threading.Event,
+) -> None:
+    """Populate `cwd_for` with one private working directory per friend."""
+    for spec in specs:
+        if abort_event.is_set():
+            break
+        dest = iso_root / spec.name
+        if spec.scope == "repo":
+            # A spec only reaches scope="repo" when repo_root was not
+            # None (the caller downgrades to "doc" otherwise), and
+            # any repo-scope spec is exactly what makes the caller
+            # take a snapshot -- both are non-None by construction.
+            assert repo_root is not None
+            assert snapshot_sha is not None
+            isolation.add_worktree(repo_root, snapshot_sha, dest)
+        else:
+            isolation.doc_scope_dir(dest, artifact)
+        cwd_for[spec.name] = dest
+
+
+def _cleanup_worktrees(
+    specs: Sequence[FriendSpec],
+    cwd_for: dict[str, Path],
+    repo_root: Path | None,
+    keep: bool,
+) -> None:
+    """Remove any git worktrees created for this round unless `--keep` was set."""
+    if keep:
+        return
+    for spec in specs:
+        if spec.scope == "repo" and spec.name in cwd_for:
+            assert repo_root is not None
+            with contextlib.suppress(OSError):
+                isolation.remove_worktree(repo_root, cwd_for[spec.name])
+
+
+def _execute_friend(
+    spec: FriendSpec,
+    *,
+    cwd: Path,
+    prompt_path: Path,
+    round_no: int,
+    registry: dict[str, Adapter],
+    fake_cmd: list[str] | None,
+    schema_file: Path,
+    abort_event: threading.Event,
+    contract: PayloadContract,
+    allow_unsandboxed: bool,
+    extra_args: list[str] | None,
+    pass_env: tuple[str, ...],
+    authority_policy: AuthorityPolicy,
+    report: Progress,
+) -> _DispatchAttempt | None:
+    """Run one friend inside its isolated directory and return an auditable attempt."""
+    # spawn.run_process already turns most process-launch failures
+    # (missing binary, E2BIG, ENOEXEC, ...) into a SpawnResult
+    # rather than raising. This is the second, broader layer:
+    # ANYTHING else that goes wrong for one friend must produce
+    # an auditable attempt instead of losing every other friend's
+    # (possibly already-succeeded) result. A deliberate AfError
+    # is also returned separately as a stop condition.
+    # Futures are submitted together, but submission is not a
+    # dispatch attempt. A stop from an earlier worker may reach
+    # this queued future before it starts; returning no result
+    # lets the caller prune the prompt as genuinely unused.
+    if abort_event.is_set():
+        return None
+    report.friend_dispatched(
+        spec.name,
+        spec.timeout,
+        provider=spec.cli,
+        lens=spec.lens,
+        round_no=round_no,
+    )
+    result: RoundResult
+    asset_audit: tuple[WorkspaceAssetAudit, ...] = ()
+    try:
+        if spec.cli != "fake" and registry[spec.cli].workspace_assets:
+            adapter = registry[spec.cli]
+            provider_policy = authority_policy.for_provider(spec.cli)
+            authority = enforce(adapter, provider_policy)
+            capability = capability_from_authority(adapter, authority)
+            try:
+                asset_audit = stage_workspace_assets(adapter.workspace_assets, cwd)
+            except WorkspaceAssetStagingError as exc:
+                capability = replace(capability, workspace_assets=exc.audits)
+                outcome = replace(_exception_outcome([], exc), failure_reason=str(exc))
+                result = spec, capability, outcome, provider_policy
+                report.friend_finished(spec.name, _outcome_word(outcome, contract), succeeded=False)
+                return _DispatchAttempt(result)
+        result = _dispatch(
+            spec,
+            cwd,
+            registry,
+            fake_cmd,
+            prompt_path,
+            schema_file,
+            abort_event,
+            contract,
+            allow_unsandboxed,
+            extra_args,
+            pass_env,
+            authority_policy,
+        )
+        if asset_audit:
+            result = (
+                result[0],
+                replace(result[1], workspace_assets=asset_audit),
+                result[2],
+                result[3],
+            )
+    except AfError as exc:
+        # The process may have been refused before spawn, but
+        # this worker crossed the reliable dispatch boundary and
+        # consumed its prompt. Because _dispatch raised instead
+        # of returning its adapter-local decision, the synthetic
+        # row carries None and audits the policy as unknown rather
+        # than deriving a potentially different value here.
+        # Return both that failed row and the deliberate stop so
+        # callers can persist partial evidence before terminalizing.
+        abort_event.set()
+        result = (
+            spec,
+            replace(_UNKNOWN_CAPABILITY, workspace_assets=asset_audit),
+            replace(_exception_outcome([], exc), failure_reason=str(exc)),
+            None,
+        )
+        report.friend_finished(spec.name, _outcome_word(result[2], contract), succeeded=False)
+        return _DispatchAttempt(result, exc)
+    except Exception as exc:
+        report.friend_finished(spec.name, f"failed: {exc.__class__.__name__}", succeeded=False)
+        return _DispatchAttempt(
+            (
+                spec,
+                replace(_UNKNOWN_CAPABILITY, workspace_assets=asset_audit),
+                _exception_outcome([], exc),
+                None,
+            )
+        )
+    except BaseException as exc:
+        # KeyboardInterrupt can be delivered while a worker is
+        # evaluating adapter/setup code. It has the same audit
+        # requirement as AfError: retain the attempted prompt and
+        # a friend row, stop peers, and surface the interruption.
+        abort_event.set()
+        result = (
+            spec,
+            replace(_UNKNOWN_CAPABILITY, workspace_assets=asset_audit),
+            _exception_outcome([], exc),
+            None,
+        )
+        report.friend_finished(spec.name, _outcome_word(result[2], contract), succeeded=False)
+        return _DispatchAttempt(result, exc)
+    report.friend_finished(
+        spec.name,
+        _outcome_word(result[2], contract),
+        succeeded=(
+            result[2].failure_reason is None
+            and result[2].result.succeeded
+            and result[2].result.payload is not None
+        ),
+    )
+    return _DispatchAttempt(result)
+
+
+def _run_pool(
+    dispatch_specs: list[FriendSpec],
+    worker: Callable[[FriendSpec], _DispatchAttempt | None],
+    *,
+    round_no: int,
+    kind: str,
+    max_concurrency: int,
+    abort_event: threading.Event,
+    on_pool: Callable[[concurrent.futures.ThreadPoolExecutor | None], None],
+    contract: PayloadContract,
+    report: Progress,
+) -> tuple[list[RoundResult], BaseException | None]:
+    """Execute workers in a bounded thread pool with cancellation and recovery."""
+    results: list[RoundResult] = []
+    # Bounded: see ceilings.DEFAULT_MAX_CONCURRENCY. Futures are read
+    # in `dispatch_specs` order, so aggregation remains stable.
+    workers = max(1, min(max_concurrency, len(dispatch_specs)))
+    # Announced here rather than on entry: the friends named are the
+    # ones that actually got an isolation directory, and a repeat-
+    # disabled friend has already been partitioned by the caller. A header
+    # listing friends that are not going to run would be the first
+    # thing a reader had to learn to discount.
+    report.round_started(round_no, kind, [s.name for s in dispatch_specs])
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    on_pool(pool)
+    futures: list[concurrent.futures.Future[_DispatchAttempt | None]] = []
+    round_error: BaseException | None = None
+    try:
+        # Append immediately after each successful submit. If the
+        # next submit itself is interrupted, already-started futures
+        # remain reachable for the recovery path below.
+        for spec in dispatch_specs:
+            if abort_event.is_set():
+                break
+            futures.append(pool.submit(worker, spec))
+        pending: set[concurrent.futures.Future[_DispatchAttempt | None]] = set(futures)
+        shutdown_requested = False
+        while pending:
+            if abort_event.is_set() and not shutdown_requested:
+                pool.shutdown(wait=False, cancel_futures=True)
+                shutdown_requested = True
+            _done, pending = concurrent.futures.wait(
+                pending,
+                timeout=0.05,
+                return_when=concurrent.futures.FIRST_COMPLETED,
+            )
+        for future in futures:
+            if future.cancelled():
+                continue
+            attempt = future.result()
+            if attempt is None:
+                continue
+            results.append(attempt.result)
+            if round_error is None and attempt.error is not None:
+                round_error = attempt.error
+        pool.shutdown(wait=True, cancel_futures=abort_event.is_set())
+    except BaseException as exc:
+        # A main-thread interruption can arrive between future
+        # results. Stop queued work and let abort-aware in-flight
+        # transports drain before recovering their audit records.
+        abort_event.set()
+        round_error = round_error or exc
+        pool.shutdown(wait=True, cancel_futures=True)
+        # A main-thread interruption can occur after workers have
+        # already completed. Recover every finished attempt once the
+        # abort has drained in-flight transports; prompt existence is
+        # never used as a guess for whether dispatch happened.
+        recorded = {spec.name for spec, _capability, _outcome, _policy in results}
+        for future in futures:
+            if future.cancelled() or not future.done():
+                continue
+            try:
+                attempt = future.result()
+            except BaseException:
+                continue
+            if attempt is not None and attempt.result[0].name not in recorded:
+                results.append(attempt.result)
+                recorded.add(attempt.result[0].name)
+    finally:
+        on_pool(None)
+        # In a `finally` because the heartbeat thread must stop even
+        # when the round raises. A background thread left naming
+        # friends that are no longer running would interleave with
+        # the error being reported.
+        report.round_finished(
+            round_no,
+            _round_summary(results, contract),
+            status=(
+                "interrupted" if (round_error is not None or abort_event.is_set()) else "completed"
+            ),
+        )
+    return results, round_error
+
+
+def _classify_round_outcomes(
+    results: Sequence[RoundResult],
+    registry: dict[str, Adapter],
+    tracker: RepeatTracker | None,
+) -> tuple[str | None, tuple[str, ...]]:
+    """Update repeat tracking and extract auth-abort / quota-downgrade notes."""
+    auth_abort: str | None = None
+    quota_notes: list[str] = []
+    for spec, _capability, outcome, _policy in results:
+        # Repeat tracking is optional; classifying a failure is not. Nesting
+        # the verdicts under `tracker is not None` made a caller that passed
+        # no tracker silently produce no quota notes and no auth abort -- a
+        # roster that shrank without saying so, which is the outcome this
+        # whole path exists to prevent.
+        if tracker is not None:
+            tracker.record(spec.name, outcome)
+        # §7.2: an auth failure is deterministic, so every remaining round
+        # and iteration would fail identically -- the caller should stop
+        # scheduling more of them. Every result in this round is still
+        # recorded and returned, though: this loop used to `raise` on the
+        # first AUTH hit, which both discarded every OTHER friend's result
+        # in this round and skipped `tracker.record` for every spec after it
+        # in iteration order. Only the first auth message is kept -- one is
+        # enough to tell the operator what to fix. Raised only on a DECLARED
+        # marker -- an unrecognised failure is never guessed into an abort,
+        # because a false auth classification ends the whole run.
+        adapter = registry.get(spec.cli)
+        verdict = classify(outcome, adapter)
+        if auth_abort is None and spec.independent and verdict == AUTH:
+            auth_abort = auth_abort_message(spec.name, adapter)
+        elif verdict == QUOTA:
+            quota_notes.append(quota_downgrade(spec.name, adapter, _quota_alternatives(adapter)))
+    return auth_abort, tuple(quota_notes)
+
+
 def dispatch_round(
     specs: list[FriendSpec],
     round_no: int,
@@ -257,7 +559,6 @@ def dispatch_round(
     to conceptually, but no file is written here -- see persist_result.
     """
     report = reporter if reporter is not None else disabled()
-    results: list[RoundResult] = []
     # §12.4: isolation is torn down at run end unless --keep. A
     # TemporaryDirectory would remove the tree regardless, leaving a "kept"
     # worktree registered at a path that no longer exists -- worse than not
@@ -267,266 +568,55 @@ def dispatch_round(
     with _isolation_root(store, round_no, keep) as iso_root:
         cwd_for: dict[str, Path] = {}
         try:
-            for spec in specs:
-                if abort_event.is_set():
-                    break
-                dest = iso_root / spec.name
-                if spec.scope == "repo":
-                    # A spec only reaches scope="repo" when repo_root was not
-                    # None (the caller downgrades to "doc" otherwise), and
-                    # any repo-scope spec is exactly what makes the caller
-                    # take a snapshot -- both are non-None by construction.
-                    assert repo_root is not None
-                    assert snapshot_sha is not None
-                    isolation.add_worktree(repo_root, snapshot_sha, dest)
-                else:
-                    isolation.doc_scope_dir(dest, artifact)
-                cwd_for[spec.name] = dest
-
-            def _run_one(spec: FriendSpec) -> _DispatchAttempt | None:
-                # spawn.run_process already turns most process-launch failures
-                # (missing binary, E2BIG, ENOEXEC, ...) into a SpawnResult
-                # rather than raising. This is the second, broader layer:
-                # ANYTHING else that goes wrong for one friend must produce
-                # an auditable attempt instead of losing every other friend's
-                # (possibly already-succeeded) result. A deliberate AfError
-                # is also returned separately as a stop condition.
-                # Futures are submitted together, but submission is not a
-                # dispatch attempt. A stop from an earlier worker may reach
-                # this queued future before it starts; returning no result
-                # lets the caller prune the prompt as genuinely unused.
-                if abort_event.is_set():
-                    return None
-                report.friend_dispatched(
-                    spec.name,
-                    spec.timeout,
-                    provider=spec.cli,
-                    lens=spec.lens,
-                    round_no=round_no,
-                )
-                result: RoundResult
-                try:
-                    asset_audit: tuple[WorkspaceAssetAudit, ...] = ()
-                    if spec.cli != "fake" and registry[spec.cli].workspace_assets:
-                        adapter = registry[spec.cli]
-                        provider_policy = authority_policy.for_provider(spec.cli)
-                        authority = enforce(adapter, provider_policy)
-                        capability = capability_from_authority(adapter, authority)
-                        try:
-                            asset_audit = stage_workspace_assets(
-                                adapter.workspace_assets, cwd_for[spec.name]
-                            )
-                        except WorkspaceAssetStagingError as exc:
-                            capability = replace(capability, workspace_assets=exc.audits)
-                            outcome = replace(_exception_outcome([], exc), failure_reason=str(exc))
-                            result = spec, capability, outcome, provider_policy
-                            report.friend_finished(
-                                spec.name, _outcome_word(outcome, contract), succeeded=False
-                            )
-                            return _DispatchAttempt(result)
-                    result = _dispatch(
-                        spec,
-                        cwd_for[spec.name],
-                        registry,
-                        fake_cmd,
-                        prompt_for[spec.name],
-                        schema_file,
-                        abort_event,
-                        contract,
-                        allow_unsandboxed,
-                        extra_args,
-                        pass_env,
-                        authority_policy,
-                    )
-                    if asset_audit:
-                        result = (
-                            result[0],
-                            replace(result[1], workspace_assets=asset_audit),
-                            result[2],
-                            result[3],
-                        )
-                except AfError as exc:
-                    # The process may have been refused before spawn, but
-                    # this worker crossed the reliable dispatch boundary and
-                    # consumed its prompt. Because _dispatch raised instead
-                    # of returning its adapter-local decision, the synthetic
-                    # row carries None and audits the policy as unknown rather
-                    # than deriving a potentially different value here.
-                    # Return both that failed row and the deliberate stop so
-                    # callers can persist partial evidence before terminalizing.
-                    abort_event.set()
-                    result = (
-                        spec,
-                        replace(_UNKNOWN_CAPABILITY, workspace_assets=asset_audit),
-                        replace(_exception_outcome([], exc), failure_reason=str(exc)),
-                        None,
-                    )
-                    report.friend_finished(
-                        spec.name, _outcome_word(result[2], contract), succeeded=False
-                    )
-                    return _DispatchAttempt(result, exc)
-                except Exception as exc:
-                    report.friend_finished(
-                        spec.name, f"failed: {exc.__class__.__name__}", succeeded=False
-                    )
-                    return _DispatchAttempt(
-                        (
-                            spec,
-                            replace(_UNKNOWN_CAPABILITY, workspace_assets=asset_audit),
-                            _exception_outcome([], exc),
-                            None,
-                        )
-                    )
-                except BaseException as exc:
-                    # KeyboardInterrupt can be delivered while a worker is
-                    # evaluating adapter/setup code. It has the same audit
-                    # requirement as AfError: retain the attempted prompt and
-                    # a friend row, stop peers, and surface the interruption.
-                    abort_event.set()
-                    result = (
-                        spec,
-                        replace(_UNKNOWN_CAPABILITY, workspace_assets=asset_audit),
-                        _exception_outcome([], exc),
-                        None,
-                    )
-                    report.friend_finished(
-                        spec.name, _outcome_word(result[2], contract), succeeded=False
-                    )
-                    return _DispatchAttempt(result, exc)
-                report.friend_finished(
-                    spec.name,
-                    _outcome_word(result[2], contract),
-                    succeeded=(
-                        result[2].failure_reason is None
-                        and result[2].result.succeeded
-                        and result[2].result.payload is not None
-                    ),
-                )
-                return _DispatchAttempt(result)
-
+            _prepare_isolation_dirs(
+                specs,
+                iso_root,
+                cwd_for,
+                artifact=artifact,
+                repo_root=repo_root,
+                snapshot_sha=snapshot_sha,
+                abort_event=abort_event,
+            )
             # Only specs that actually got an isolation directory are
-            # dispatched -- _run_one would otherwise KeyError looking up
+            # dispatched -- _execute_friend would otherwise KeyError looking up
             # cwd_for for a spec whose setup never happened.
             dispatch_specs = [s for s in specs if s.name in cwd_for]
             if not dispatch_specs:
                 return DispatchRoundOutcome([])
-            # Bounded: see ceilings.DEFAULT_MAX_CONCURRENCY. Futures are read
-            # in `dispatch_specs` order, so aggregation remains stable.
-            workers = max(1, min(max_concurrency, len(dispatch_specs)))
-            # Announced here rather than on entry: the friends named are the
-            # ones that actually got an isolation directory, and a repeat-
-            # disabled friend has already been partitioned by the caller. A header
-            # listing friends that are not going to run would be the first
-            # thing a reader had to learn to discount.
-            report.round_started(round_no, kind, [s.name for s in dispatch_specs])
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
-            on_pool(pool)
-            futures: list[concurrent.futures.Future[_DispatchAttempt | None]] = []
-            round_error: BaseException | None = None
-            try:
-                # Append immediately after each successful submit. If the
-                # next submit itself is interrupted, already-started futures
-                # remain reachable for the recovery path below.
-                for spec in dispatch_specs:
-                    if abort_event.is_set():
-                        break
-                    futures.append(pool.submit(_run_one, spec))
-                pending: set[concurrent.futures.Future[_DispatchAttempt | None]] = set(futures)
-                shutdown_requested = False
-                while pending:
-                    if abort_event.is_set() and not shutdown_requested:
-                        pool.shutdown(wait=False, cancel_futures=True)
-                        shutdown_requested = True
-                    _done, pending = concurrent.futures.wait(
-                        pending,
-                        timeout=0.05,
-                        return_when=concurrent.futures.FIRST_COMPLETED,
-                    )
-                for future in futures:
-                    if future.cancelled():
-                        continue
-                    attempt = future.result()
-                    if attempt is None:
-                        continue
-                    results.append(attempt.result)
-                    if round_error is None and attempt.error is not None:
-                        round_error = attempt.error
-                pool.shutdown(wait=True, cancel_futures=abort_event.is_set())
-            except BaseException as exc:
-                # A main-thread interruption can arrive between future
-                # results. Stop queued work and let abort-aware in-flight
-                # transports drain before recovering their audit records.
-                abort_event.set()
-                round_error = round_error or exc
-                pool.shutdown(wait=True, cancel_futures=True)
-                # A main-thread interruption can occur after workers have
-                # already completed. Recover every finished attempt once the
-                # abort has drained in-flight transports; prompt existence is
-                # never used as a guess for whether dispatch happened.
-                recorded = {spec.name for spec, _capability, _outcome, _policy in results}
-                for future in futures:
-                    if future.cancelled() or not future.done():
-                        continue
-                    try:
-                        attempt = future.result()
-                    except BaseException:
-                        continue
-                    if attempt is not None and attempt.result[0].name not in recorded:
-                        results.append(attempt.result)
-                        recorded.add(attempt.result[0].name)
-            finally:
-                on_pool(None)
-                # In a `finally` because the heartbeat thread must stop even
-                # when the round raises. A background thread left naming
-                # friends that are no longer running would interleave with
-                # the error being reported.
-                report.round_finished(
-                    round_no,
-                    _round_summary(results, contract),
-                    status=(
-                        "interrupted"
-                        if (round_error is not None or abort_event.is_set())
-                        else "completed"
-                    ),
-                )
+            results, round_error = _run_pool(
+                dispatch_specs,
+                lambda spec: _execute_friend(
+                    spec,
+                    cwd=cwd_for[spec.name],
+                    prompt_path=prompt_for[spec.name],
+                    round_no=round_no,
+                    registry=registry,
+                    fake_cmd=fake_cmd,
+                    schema_file=schema_file,
+                    abort_event=abort_event,
+                    contract=contract,
+                    allow_unsandboxed=allow_unsandboxed,
+                    extra_args=extra_args,
+                    pass_env=pass_env,
+                    authority_policy=authority_policy,
+                    report=report,
+                ),
+                round_no=round_no,
+                kind=kind,
+                max_concurrency=max_concurrency,
+                abort_event=abort_event,
+                on_pool=on_pool,
+                contract=contract,
+                report=report,
+            )
         finally:
-            if not keep:
-                for spec in specs:
-                    if spec.scope == "repo" and spec.name in cwd_for:
-                        assert repo_root is not None
-                        with contextlib.suppress(OSError):
-                            isolation.remove_worktree(repo_root, cwd_for[spec.name])
+            _cleanup_worktrees(specs, cwd_for, repo_root, keep)
             # doc_scope_dir entries need no explicit cleanup: they all live
             # under iso_root, which the TemporaryDirectory context manager
             # removes on exit independent of whether dispatch raised.
 
-    auth_abort: str | None = None
-    quota_notes: list[str] = []
-    for spec, _capability, outcome, _policy in results:
-        # Repeat tracking is optional; classifying a failure is not. Nesting
-        # the verdicts under `tracker is not None` made a caller that passed
-        # no tracker silently produce no quota notes and no auth abort -- a
-        # roster that shrank without saying so, which is the outcome this
-        # whole path exists to prevent.
-        if tracker is not None:
-            tracker.record(spec.name, outcome)
-        # §7.2: an auth failure is deterministic, so every remaining round
-        # and iteration would fail identically -- the caller should stop
-        # scheduling more of them. Every result in this round is still
-        # recorded and returned, though: this loop used to `raise` on the
-        # first AUTH hit, which both discarded every OTHER friend's result
-        # in this round and skipped `tracker.record` for every spec after it
-        # in iteration order. Only the first auth message is kept -- one is
-        # enough to tell the operator what to fix. Raised only on a DECLARED
-        # marker -- an unrecognised failure is never guessed into an abort,
-        # because a false auth classification ends the whole run.
-        adapter = registry.get(spec.cli)
-        verdict = classify(outcome, adapter)
-        if auth_abort is None and spec.independent and verdict == AUTH:
-            auth_abort = auth_abort_message(spec.name, adapter)
-        elif verdict == QUOTA:
-            quota_notes.append(quota_downgrade(spec.name, adapter, _quota_alternatives(adapter)))
-    return DispatchRoundOutcome(results, auth_abort, round_error, tuple(quota_notes))
+    auth_abort, quota_notes = _classify_round_outcomes(results, registry, tracker)
+    return DispatchRoundOutcome(results, auth_abort, round_error, quota_notes)
 
 
 def _quota_alternatives(adapter: "Adapter | None") -> list[str]:

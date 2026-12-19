@@ -15,11 +15,13 @@ is one someone edited by hand.
 import argparse
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import Any
 
 from .. import execresolve, providerconfig, reviewprofiles, sandbox, sessionconfig
 from ..adapters import Adapter, load_adapters
@@ -299,10 +301,18 @@ def _prospective_provider_policy(
     return providerconfig.ProviderPolicy(settings)
 
 
-def _cmd_guided_init(args: argparse.Namespace) -> int:
-    """Preview or persist only explicitly selected, local setup defaults."""
-    registry = load_adapters(ADAPTER_DIR)
-    known = set(registry)
+@dataclass(frozen=True)
+class _GuidedPlan:
+    default_profile: str | None
+    review_context_changes: dict[str, Any]
+    enabled: set[str]
+    disabled: set[str]
+    ollama_model: str | None
+    provider_changes: dict[str, dict[str, object]]
+    changes: dict[str, object]
+
+
+def _build_guided_plan(args: argparse.Namespace, known: set[str]) -> _GuidedPlan:
     default_profile = getattr(args, "default_profile", None)
     review_context_changes = {
         name: value
@@ -369,83 +379,88 @@ def _cmd_guided_init(args: argparse.Namespace) -> int:
         changes["review_context"] = review_context_changes
     if provider_changes:
         changes["providers"] = provider_changes
-
-    current_policy = providerconfig.load(known)
-    prospective_policy = _prospective_provider_policy(
-        current_policy,
+    return _GuidedPlan(
+        default_profile=default_profile,
+        review_context_changes=review_context_changes,
         enabled=enabled,
         disabled=disabled,
         ollama_model=ollama_model,
+        provider_changes=provider_changes,
+        changes=changes,
     )
 
-    applying = bool(getattr(args, "apply", False))
-    target = _roster_target(args) if applying else None
-    files_before: dict[Path, bool] = {}
-    if default_profile is not None or review_context_changes:
-        session_path = sessionconfig.config_path()
-        files_before[session_path] = session_path.exists()
-    if provider_changes:
-        provider_path = providerconfig.config_path()
-        files_before[provider_path] = provider_path.exists()
-    if target is not None:
-        files_before[target] = target.exists()
 
-    if applying:
-        # Discovery happens first: an empty or otherwise invalid roster is a
-        # refusal before any preference document can be changed.
-        roster_contents, _ = _render_roster(
-            args,
-            registry=registry,
-            policy=prospective_policy,
-        )
-        assert target is not None
-        with _staged_roster(target, roster_contents) as staged:
-            # Parse every configuration document needed by this transaction
-            # before changing either file. A malformed pre-existing config is
-            # therefore a safe refusal, never a reason to apply only the
-            # earlier half.
-            if default_profile is not None or review_context_changes:
-                sessionconfig.load(reviewprofiles.names())
-            if provider_changes:
-                providerconfig.load(known)
-            if review_context_changes:
-                sessionconfig.set_review_context(**review_context_changes)
-            if default_profile is not None:
-                sessionconfig.set_default(default_profile, known=reviewprofiles.names())
-            for name in sorted(enabled):
-                providerconfig.set_enabled(name, True, known=known)
-            for name in sorted(disabled):
-                providerconfig.set_enabled(name, False, known=known)
-            if ollama_model is not None:
-                providerconfig.set_model("ollama", ollama_model, known=known)
+def _apply_guided_changes(
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    known: set[str],
+    plan: _GuidedPlan,
+    target: Path,
+    prospective_policy: providerconfig.ProviderPolicy,
+) -> None:
+    # Discovery happens first: an empty or otherwise invalid roster is a
+    # refusal before any preference document can be changed.
+    roster_contents, _ = _render_roster(
+        args,
+        registry=registry,
+        policy=prospective_policy,
+    )
+    with _staged_roster(target, roster_contents) as staged:
+        # Parse every configuration document needed by this transaction
+        # before changing either file. A malformed pre-existing config is
+        # therefore a safe refusal, never a reason to apply only the
+        # earlier half.
+        if plan.default_profile is not None or plan.review_context_changes:
+            sessionconfig.load(reviewprofiles.names())
+        if plan.provider_changes:
+            providerconfig.load(known)
+        if plan.review_context_changes:
+            sessionconfig.set_review_context(**plan.review_context_changes)
+        if plan.default_profile is not None:
+            sessionconfig.set_default(plan.default_profile, known=reviewprofiles.names())
+        for name in sorted(plan.enabled):
+            providerconfig.set_enabled(name, True, known=known)
+        for name in sorted(plan.disabled):
+            providerconfig.set_enabled(name, False, known=known)
+        if plan.ollama_model is not None:
+            providerconfig.set_model("ollama", plan.ollama_model, known=known)
 
-            # The roster is staged before any setter runs, so discovery or
-            # staging failure cannot persist setup. The two existing config
-            # APIs atomically replace their individual files, but cannot make
-            # a cross-file transaction with this final rename: an OS failure
-            # during a later config write or this rename may leave already
-            # committed selected settings without a new roster. We do not
-            # roll back by overwriting a concurrent user edit.
-            try:
-                staged.replace(target)
-                _fsync_directory(target.parent)
-            except OSError as exc:
-                raise UsageError(f"{target}: cannot finalize roster: {exc}") from exc
+        # The roster is staged before any setter runs, so discovery or
+        # staging failure cannot persist setup. The two existing config
+        # APIs atomically replace their individual files, but cannot make
+        # a cross-file transaction with this final rename: an OS failure
+        # during a later config write or this rename may leave already
+        # committed selected settings without a new roster. We do not
+        # roll back by overwriting a concurrent user edit.
+        try:
+            staged.replace(target)
+            _fsync_directory(target.parent)
+        except OSError as exc:
+            raise UsageError(f"{target}: cannot finalize roster: {exc}") from exc
 
+
+def _build_guided_payload(
+    registry: dict[str, Adapter],
+    known: set[str],
+    plan: _GuidedPlan,
+    *,
+    applying: bool,
+    files_before: dict[Path, bool],
+) -> tuple[dict[str, object], list[str], list[str]]:
     policy = providerconfig.load(known)
     current_session = sessionconfig.load()
-    profiles = []
+    profiles: list[dict[str, str]] = []
     for name in sorted({*reviewprofiles.names(), *current_session.profiles}):
         resolved_profile = reviewprofiles.resolve(name, current_session.profiles)
         assert resolved_profile is not None
         profiles.append({"name": name, "mode": resolved_profile.mode})
     host = _guided_host_role()
     providers = _guided_provider_rows(registry, policy)
-    payload = {
+    payload: dict[str, object] = {
         "schema_version": _GUIDED_SETUP_SCHEMA_VERSION,
         "guided": True,
         "apply": applying,
-        "changes": changes,
+        "changes": plan.changes,
         "external_tools": "denied",
         "profiles": profiles,
         "host": host,
@@ -459,16 +474,26 @@ def _cmd_guided_init(args: argparse.Namespace) -> int:
                 (changed if existed else created).append(str(path))
         payload["created_files"] = sorted(created)
         payload["changed_files"] = sorted(changed)
-    if getattr(args, "json", False):
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0
+    return payload, created, changed
 
+
+def _print_guided_summary(
+    payload: dict[str, object],
+    plan: _GuidedPlan,
+    created: list[str],
+    changed: list[str],
+) -> None:
+    profiles = payload["profiles"]
+    host = payload["host"]
+    providers = payload["providers"]
+    assert isinstance(profiles, list)
+    assert isinstance(providers, list)
     phase = "applied" if payload["apply"] else "preview"
     print(f"guided setup {phase}:", file=sys.stderr)
     print(f"  schema version: {_GUIDED_SETUP_SCHEMA_VERSION}", file=sys.stderr)
     profile_text = ", ".join(f"{item['name']} ({item['mode']})" for item in profiles)
     print(f"  profiles: {profile_text}", file=sys.stderr)
-    if host is not None:
+    if isinstance(host, dict):
         print(
             f"  host: {host['provider']} ({host['role']}; advisory={host['advisory']}; "
             f"independent={host['independent']})",
@@ -481,26 +506,23 @@ def _cmd_guided_init(args: argparse.Namespace) -> int:
             f"(enabled={row['enabled']}; discovered={row['discovered']})",
             file=sys.stderr,
         )
-    if default_profile is not None:
-        print(f"  default profile: {default_profile}", file=sys.stderr)
-    if "enabled" in review_context_changes:
-        print(f"  review context enabled: {review_context_changes['enabled']}", file=sys.stderr)
-    if "sources" in review_context_changes:
-        print(f"  review context sources: {review_context_changes['sources']}", file=sys.stderr)
-    if "automatic_combine" in review_context_changes:
-        print(
-            f"  review context automatic combine: {review_context_changes['automatic_combine']}",
-            file=sys.stderr,
-        )
-    if "ambiguity" in review_context_changes:
-        print(f"  review context ambiguity: {review_context_changes['ambiguity']}", file=sys.stderr)
-    for name in sorted(enabled):
+    if plan.default_profile is not None:
+        print(f"  default profile: {plan.default_profile}", file=sys.stderr)
+    for key, label in (
+        ("enabled", "review context enabled"),
+        ("sources", "review context sources"),
+        ("automatic_combine", "review context automatic combine"),
+        ("ambiguity", "review context ambiguity"),
+    ):
+        if key in plan.review_context_changes:
+            print(f"  {label}: {plan.review_context_changes[key]}", file=sys.stderr)
+    for name in sorted(plan.enabled):
         print(f"  enable provider: {name}", file=sys.stderr)
-    for name in sorted(disabled):
+    for name in sorted(plan.disabled):
         print(f"  disable provider: {name}", file=sys.stderr)
-    if ollama_model is not None:
-        print(f"  Ollama model: {ollama_model}", file=sys.stderr)
-    if not changes:
+    if plan.ollama_model is not None:
+        print(f"  Ollama model: {plan.ollama_model}", file=sys.stderr)
+    if not plan.changes:
         print("  no configuration changes selected", file=sys.stderr)
     print(
         "  external tools remain denied; no external tools were enabled or used",
@@ -516,6 +538,50 @@ def _cmd_guided_init(args: argparse.Namespace) -> int:
         for output_path in changed:
             print(f"  changed: {output_path}", file=sys.stderr)
         print("  first review: afriend run <artifact>", file=sys.stderr)
+
+
+def _cmd_guided_init(args: argparse.Namespace) -> int:
+    """Preview or persist only explicitly selected, local setup defaults."""
+    registry = load_adapters(ADAPTER_DIR)
+    known = set(registry)
+    plan = _build_guided_plan(args, known)
+
+    current_policy = providerconfig.load(known)
+    prospective_policy = _prospective_provider_policy(
+        current_policy,
+        enabled=plan.enabled,
+        disabled=plan.disabled,
+        ollama_model=plan.ollama_model,
+    )
+
+    applying = bool(getattr(args, "apply", False))
+    target = _roster_target(args) if applying else None
+    files_before: dict[Path, bool] = {}
+    if plan.default_profile is not None or plan.review_context_changes:
+        session_path = sessionconfig.config_path()
+        files_before[session_path] = session_path.exists()
+    if plan.provider_changes:
+        provider_path = providerconfig.config_path()
+        files_before[provider_path] = provider_path.exists()
+    if target is not None:
+        files_before[target] = target.exists()
+
+    if applying:
+        assert target is not None
+        _apply_guided_changes(args, registry, known, plan, target, prospective_policy)
+
+    payload, created, changed = _build_guided_payload(
+        registry,
+        known,
+        plan,
+        applying=applying,
+        files_before=files_before,
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+
+    _print_guided_summary(payload, plan, created, changed)
     return 0
 
 

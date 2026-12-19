@@ -244,224 +244,231 @@ def _policy(args: argparse.Namespace) -> str:
     return getattr(args, "qualification_policy", None) or DEFAULT_QUALIFICATION_POLICY
 
 
-def resolve_friends(
+def _effective_provider_policy(
+    registry: dict[str, Adapter],
+    enabled: set[str],
+    disabled: set[str],
+) -> providerconfig.ProviderPolicy:
+    """Load provider configuration and apply invocation enable/disable overrides."""
+    provider_policy = providerconfig.load(registry, os.environ)
+    if not (enabled or disabled):
+        return provider_policy
+    settings = dict(provider_policy.providers)
+    for name in enabled | disabled:
+        current = provider_policy.setting(name)
+        settings[name] = providerconfig.ProviderSetting(
+            enabled=name in enabled,
+            model=current.model,
+        )
+    return providerconfig.ProviderPolicy(settings)
+
+
+def _select_explicit_specs(
     args: argparse.Namespace,
     registry: dict[str, Adapter],
     fake_cmd: list[str] | None,
+    host: str | None,
+    include_host: bool,
     downgrades: list[str],
-    authority_policy: AuthorityPolicy | None = None,
-) -> ResolvedRoster:
-    """Apply §10.1's precedence and return the roster a run will use."""
-    if authority_policy is None:
-        authority_policy = AuthorityPolicy.from_grants(
-            getattr(args, "allow_external_tools", []), registry
-        )
-    # §10.1's precedence, strongest last: adapter defaults, then --preset,
-    # then a roster file, then --friend. Each layer only fills what the one
-    # above it left unset, so an operator can keep a roster and still
-    # override one run from the command line.
-    preset = args.preset or default_preset(args.mode)
-    roster_source: str | None = None
-    enabled, disabled, host_provider, lenses = _validated_selection_args(args, registry)
-    host = detect_host(os.environ, host_provider=host_provider)
-    requested_self = getattr(args, "include_self", None)
-    include_host = effective_host_inclusion(host, requested_self)
-    provider_policy = providerconfig.load(registry, os.environ)
-    if enabled or disabled:
-        settings = dict(provider_policy.providers)
-        for name in enabled | disabled:
-            current = provider_policy.setting(name)
-            settings[name] = providerconfig.ProviderSetting(
-                enabled=name in enabled,
-                model=current.model,
+) -> list[FriendSpec]:
+    """Build specs from explicit `--friend` flags, applying host-worker rules."""
+    specs = _specs_from_flags(args.friend, args.timeout, registry, bool(fake_cmd))
+    if getattr(args, "fresh_host_worker", False):
+        if host is None or not any(spec.cli == host for spec in specs):
+            raise UsageError(
+                "--fresh-host-worker requires --host-provider and an explicit matching --friend"
             )
-        provider_policy = providerconfig.ProviderPolicy(settings)
-    invocation_model = getattr(args, "model", None)
+        specs = [
+            replace(spec, fresh_host_worker=True) if spec.cli == host else spec for spec in specs
+        ]
+    if host is not None and not include_host:
+        # This filter exists to drop the *advisory* host, so it must not
+        # reach a worker that was just marked fresh: that spec is a
+        # separately launched execution, not the invoking harness.
+        specs = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
+    if args.roster:
+        downgrades.append(
+            "both --friend and --roster were given; --friend replaces the "
+            "roster entirely (§10.1), so the roster file was not read."
+        )
+    if _lens_was_passed(args):
+        # --lens restricts what DISCOVERY assigns; --friend names each
+        # lens itself, so there is nothing left for it to restrict. It
+        # used to be parsed, validated against the lens directory, and
+        # then dropped in silence -- the same courtesy --roster gets
+        # above is owed here.
+        downgrades.append(
+            "--lens was given with --friend; each --friend names its own "
+            "lens, so --lens selected nothing and was not applied."
+        )
+    return specs
 
-    # §8.1: --lens restricts which lenses discovery assigns. Unknown names
-    # are refused rather than silently ignored -- a typo would otherwise
-    # quietly shrink the run to whichever lenses happened to match.
-    explicit = bool(args.friend)
-    if getattr(args, "fresh_host_worker", False) and not explicit:
-        # Only the --friend branch below marks a spec fresh, so on the
-        # discovery and roster-file paths the flag was silently discarded and
-        # the host stayed advisory -- the opposite of what it asks for. The
-        # run then failed its own qualification policy ("fewer than two fresh
-        # worker invocations") with no remedy mentioning the flag that was
-        # thrown away. Refusing here says so at the point of the mistake.
-        raise UsageError(
-            "--fresh-host-worker requires an explicit matching --friend: it marks "
-            "a named friend as a separately launched worker, and neither "
-            "discovery nor a roster file selects one."
-        )
-    if explicit:
-        specs = _specs_from_flags(args.friend, args.timeout, registry, bool(fake_cmd))
-        if getattr(args, "fresh_host_worker", False):
-            if host is None or not any(spec.cli == host for spec in specs):
-                raise UsageError(
-                    "--fresh-host-worker requires --host-provider and an explicit matching --friend"
-                )
-            specs = [
-                replace(spec, fresh_host_worker=True) if spec.cli == host else spec
-                for spec in specs
-            ]
-        if host is not None and not include_host:
-            # This filter exists to drop the *advisory* host, so it must not
-            # reach a worker that was just marked fresh: that spec is a
-            # separately launched execution, not the invoking harness.
-            specs = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
-        if args.roster:
-            downgrades.append(
-                "both --friend and --roster were given; --friend replaces the "
-                "roster entirely (§10.1), so the roster file was not read."
-            )
+
+def _select_roster_or_discovered_specs(
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    provider_policy: providerconfig.ProviderPolicy,
+    host_provider: str | None,
+    authority_policy: AuthorityPolicy,
+    lenses: list[str],
+    invocation_model: str | None,
+    downgrades: list[str],
+) -> tuple[list[FriendSpec], str | None]:
+    """Resolve specs from a roster file if present, otherwise via provider discovery."""
+    # §13: an explicitly named roster may live anywhere. Only the trusted
+    # user-level path is ever picked up on its own -- a cloned repo must
+    # not be able to choose who reviews it.
+    roster_path = Path(args.roster) if args.roster else rosterfile.discover()
+    if roster_path is not None:
         if _lens_was_passed(args):
-            # --lens restricts what DISCOVERY assigns; --friend names each
-            # lens itself, so there is nothing left for it to restrict. It
-            # used to be parsed, validated against the lens directory, and
-            # then dropped in silence -- the same courtesy --roster gets
-            # above is owed here.
+            # The roster file names each friend's lens explicitly, exactly
+            # like --friend, so --lens has nothing to restrict here
+            # either. Passing available_lenses() below (rather than the
+            # filtered list) was correct; saying nothing about it was not.
             downgrades.append(
-                "--lens was given with --friend; each --friend names its own "
-                "lens, so --lens selected nothing and was not applied."
+                "--lens was given with a roster file; the roster names each "
+                "friend's lens, so --lens selected nothing and was not applied."
             )
-    else:
-        # §13: an explicitly named roster may live anywhere. Only the trusted
-        # user-level path is ever picked up on its own -- a cloned repo must
-        # not be able to choose who reviews it.
-        roster_path = Path(args.roster) if args.roster else rosterfile.discover()
-        if roster_path is not None:
-            if _lens_was_passed(args):
-                # The roster file names each friend's lens explicitly, exactly
-                # like --friend, so --lens has nothing to restrict here
-                # either. Passing available_lenses() below (rather than the
-                # filtered list) was correct; saying nothing about it was not.
-                downgrades.append(
-                    "--lens was given with a roster file; the roster names each "
-                    "friend's lens, so --lens selected nothing and was not applied."
-                )
-            roster_entries = rosterfile.load(roster_path)
-            roster_policy = provider_policy
-            if invocation_model is not None:
-                selected_clis = {
-                    entry["cli"]
-                    for entry in roster_entries
-                    if isinstance(entry.get("cli"), str) and entry["cli"] in registry
-                }
-                if selected_clis:
-                    settings = dict(provider_policy.providers)
-                    for cli_name in selected_clis:
-                        current = provider_policy.setting(cli_name)
-                        settings[cli_name] = providerconfig.ProviderSetting(
-                            enabled=current.enabled,
-                            model=invocation_model,
-                        )
-                    roster_policy = providerconfig.ProviderPolicy(settings)
-            specs = resolve(
-                registry,
-                available_lenses(),
-                os.environ,
-                execresolve.safe_which,
-                include_self=args.include_self,
-                overrides=roster_entries,
-                timeout=args.timeout,
-                provider_policy=roster_policy,
-                host_provider=host_provider,
-                authority_policy=authority_policy,
-                notes=downgrades,
-            )
-            roster_source = str(roster_path)
-        else:
-            try:
-                specs = resolve(
-                    registry,
-                    lenses,
-                    os.environ,
-                    execresolve.safe_which,
-                    include_self=args.include_self,
-                    timeout=args.timeout,
-                    provider_policy=provider_policy,
-                    host_provider=host_provider,
-                    authority_policy=authority_policy,
-                    min_workers=_sessions_needed(args),
-                    notes=downgrades,
-                )
-            except NoFriendsError:
-                if invocation_model is None:
-                    raise
-                http_settings = {
-                    name: (
-                        providerconfig.ProviderSetting(
-                            enabled=provider_policy.setting(name).enabled,
-                            model=invocation_model,
-                        )
-                        if adapter.transport == "http"
-                        and provider_policy.setting(name).model is None
-                        else provider_policy.setting(name)
+        roster_entries = rosterfile.load(roster_path)
+        roster_policy = provider_policy
+        if invocation_model is not None:
+            selected_clis = {
+                entry["cli"]
+                for entry in roster_entries
+                if isinstance(entry.get("cli"), str) and entry["cli"] in registry
+            }
+            if selected_clis:
+                settings = dict(provider_policy.providers)
+                for cli_name in selected_clis:
+                    current = provider_policy.setting(cli_name)
+                    settings[cli_name] = providerconfig.ProviderSetting(
+                        enabled=current.enabled,
+                        model=invocation_model,
                     )
-                    for name, adapter in registry.items()
-                }
-                specs = resolve(
-                    registry,
-                    lenses,
-                    os.environ,
-                    execresolve.safe_which,
-                    include_self=args.include_self,
-                    timeout=args.timeout,
-                    provider_policy=providerconfig.ProviderPolicy(http_settings),
-                    host_provider=host_provider,
-                    authority_policy=authority_policy,
-                    min_workers=_sessions_needed(args),
-                    notes=downgrades,
-                )
-    if not specs:
-        raise NoFriendsError(f"no usable friends for mode {args.mode!r}")
-    if explicit:
-        # Naming a friend overrides automatic enabled/host/discovery
-        # selection, not whether that friend can actually be dispatched.
-        # Assess every explicitly named provider exactly once before capacity:
-        # an unavailable prefix must not hide a ready friend later in the
-        # operator's ordered roster.
-        explicit_names = dict.fromkeys(spec.cli for spec in specs if spec.cli != "fake")
-        readiness = assess_all(
-            {name: registry[name] for name in explicit_names},
-            provider_policy,
-            env=os.environ,
-            which=execresolve.safe_which,
-            include_self=True,
+                roster_policy = providerconfig.ProviderPolicy(settings)
+        specs = resolve(
+            registry,
+            available_lenses(),
+            os.environ,
+            execresolve.safe_which,
+            include_self=args.include_self,
+            overrides=roster_entries,
+            timeout=args.timeout,
+            provider_policy=roster_policy,
+            host_provider=host_provider,
             authority_policy=authority_policy,
-            selection_policy=False,
+            notes=downgrades,
         )
-        checked: list[FriendSpec] = []
-        rejected: list[str] = []
-        for spec in specs:
-            if spec.cli == "fake":
-                checked.append(spec)
-                continue
-            row = readiness[spec.cli]
-            effective_model, model_source = _selected_model(
-                invocation_model,
-                spec.model,
-                "explicit-friend",
-                row.model,
-                registry[spec.cli].default_model,
+        return specs, str(roster_path)
+
+    try:
+        specs = resolve(
+            registry,
+            lenses,
+            os.environ,
+            execresolve.safe_which,
+            include_self=args.include_self,
+            timeout=args.timeout,
+            provider_policy=provider_policy,
+            host_provider=host_provider,
+            authority_policy=authority_policy,
+            min_workers=_sessions_needed(args),
+            notes=downgrades,
+        )
+    except NoFriendsError:
+        if invocation_model is None:
+            raise
+        http_settings = {
+            name: (
+                providerconfig.ProviderSetting(
+                    enabled=provider_policy.setting(name).enabled,
+                    model=invocation_model,
+                )
+                if adapter.transport == "http" and provider_policy.setting(name).model is None
+                else provider_policy.setting(name)
             )
-            configured_http = (
-                row.state is ReadinessState.REACHABLE_UNCONFIGURED and effective_model is not None
-            )
-            if not row.ready and not configured_http:
-                if row.state is ReadinessState.POLICY_BLOCKED:
-                    raise UsageError(row.reason)
-                rejected.append(f"{spec.name} ({spec.cli}): {row.reason}")
-                continue
-            checked.append(replace(spec, model=effective_model, model_source=model_source))
-        if rejected and not checked:
-            raise NoFriendsError("explicit friend preflight failed: " + "; ".join(rejected))
-        if rejected:
-            downgrades.append(
-                "explicit friend preflight skipped unavailable entries: " + "; ".join(rejected)
-            )
-        specs = checked
+            for name, adapter in registry.items()
+        }
+        specs = resolve(
+            registry,
+            lenses,
+            os.environ,
+            execresolve.safe_which,
+            include_self=args.include_self,
+            timeout=args.timeout,
+            provider_policy=providerconfig.ProviderPolicy(http_settings),
+            host_provider=host_provider,
+            authority_policy=authority_policy,
+            min_workers=_sessions_needed(args),
+            notes=downgrades,
+        )
+    return specs, None
+
+
+def _preflight_explicit_specs(
+    specs: list[FriendSpec],
+    registry: dict[str, Adapter],
+    provider_policy: providerconfig.ProviderPolicy,
+    authority_policy: AuthorityPolicy,
+    invocation_model: str | None,
+    downgrades: list[str],
+) -> list[FriendSpec]:
+    """Assess readiness and bind model provenance for explicitly named friends."""
+    # Naming a friend overrides automatic enabled/host/discovery
+    # selection, not whether that friend can actually be dispatched.
+    # Assess every explicitly named provider exactly once before capacity:
+    # an unavailable prefix must not hide a ready friend later in the
+    # operator's ordered roster.
+    explicit_names = dict.fromkeys(spec.cli for spec in specs if spec.cli != "fake")
+    readiness = assess_all(
+        {name: registry[name] for name in explicit_names},
+        provider_policy,
+        env=os.environ,
+        which=execresolve.safe_which,
+        include_self=True,
+        authority_policy=authority_policy,
+        selection_policy=False,
+    )
+    checked: list[FriendSpec] = []
+    rejected: list[str] = []
+    for spec in specs:
+        if spec.cli == "fake":
+            checked.append(spec)
+            continue
+        row = readiness[spec.cli]
+        effective_model, model_source = _selected_model(
+            invocation_model,
+            spec.model,
+            "explicit-friend",
+            row.model,
+            registry[spec.cli].default_model,
+        )
+        configured_http = (
+            row.state is ReadinessState.REACHABLE_UNCONFIGURED and effective_model is not None
+        )
+        if not row.ready and not configured_http:
+            if row.state is ReadinessState.POLICY_BLOCKED:
+                raise UsageError(row.reason)
+            rejected.append(f"{spec.name} ({spec.cli}): {row.reason}")
+            continue
+        checked.append(replace(spec, model=effective_model, model_source=model_source))
+    if rejected and not checked:
+        raise NoFriendsError("explicit friend preflight failed: " + "; ".join(rejected))
+    if rejected:
+        downgrades.append(
+            "explicit friend preflight skipped unavailable entries: " + "; ".join(rejected)
+        )
+    return checked
+
+
+def _apply_roster_overrides(
+    specs: list[FriendSpec],
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    preset: str,
+    downgrades: list[str],
+) -> list[FriendSpec]:
+    """Apply capacity limit, preset effort defaults, and invocation overrides."""
     # Capacity applies to the dispatch-ready roster. A discarded or unready
     # friend never runs, so it cannot consume capacity or contribute preset
     # limitations to the surviving run.
@@ -504,6 +511,70 @@ def resolve_friends(
             )
             for s in specs
         ]
+    return specs
+
+
+def resolve_friends(
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    fake_cmd: list[str] | None,
+    downgrades: list[str],
+    authority_policy: AuthorityPolicy | None = None,
+) -> ResolvedRoster:
+    """Apply §10.1's precedence and return the roster a run will use."""
+    if authority_policy is None:
+        authority_policy = AuthorityPolicy.from_grants(
+            getattr(args, "allow_external_tools", []), registry
+        )
+    # §10.1's precedence, strongest last: adapter defaults, then --preset,
+    # then a roster file, then --friend. Each layer only fills what the one
+    # above it left unset, so an operator can keep a roster and still
+    # override one run from the command line.
+    preset = args.preset or default_preset(args.mode)
+    roster_source: str | None = None
+    enabled, disabled, host_provider, lenses = _validated_selection_args(args, registry)
+    host = detect_host(os.environ, host_provider=host_provider)
+    requested_self = getattr(args, "include_self", None)
+    include_host = effective_host_inclusion(host, requested_self)
+    provider_policy = _effective_provider_policy(registry, enabled, disabled)
+    invocation_model = getattr(args, "model", None)
+
+    # §8.1: --lens restricts which lenses discovery assigns. Unknown names
+    # are refused rather than silently ignored -- a typo would otherwise
+    # quietly shrink the run to whichever lenses happened to match.
+    explicit = bool(args.friend)
+    if getattr(args, "fresh_host_worker", False) and not explicit:
+        # Only the --friend branch below marks a spec fresh, so on the
+        # discovery and roster-file paths the flag was silently discarded and
+        # the host stayed advisory -- the opposite of what it asks for. The
+        # run then failed its own qualification policy ("fewer than two fresh
+        # worker invocations") with no remedy mentioning the flag that was
+        # thrown away. Refusing here says so at the point of the mistake.
+        raise UsageError(
+            "--fresh-host-worker requires an explicit matching --friend: it marks "
+            "a named friend as a separately launched worker, and neither "
+            "discovery nor a roster file selects one."
+        )
+    if explicit:
+        specs = _select_explicit_specs(args, registry, fake_cmd, host, include_host, downgrades)
+    else:
+        specs, roster_source = _select_roster_or_discovered_specs(
+            args,
+            registry,
+            provider_policy,
+            host_provider,
+            authority_policy,
+            lenses,
+            invocation_model,
+            downgrades,
+        )
+    if not specs:
+        raise NoFriendsError(f"no usable friends for mode {args.mode!r}")
+    if explicit:
+        specs = _preflight_explicit_specs(
+            specs, registry, provider_policy, authority_policy, invocation_model, downgrades
+        )
+    specs = _apply_roster_overrides(specs, args, registry, preset, downgrades)
 
     # Explicit --friend values bypass discovery, but not host-role audit.
     # Apply this once more to every path so roster files and discovery stay

@@ -33,7 +33,7 @@ import unicodedata
 
 from .adapters import _friend_key_values
 from .errors import UsageError
-from .ledger import Claim, Verdict
+from .ledger import Alias, Claim, Verdict
 from .modeldisplay import MODEL_SOURCE_LABELS, PROVIDER_DISPLAY_NAMES
 from .reportescape import (
     _code_span,
@@ -454,86 +454,76 @@ _QUALIFICATION_LIMITS: Final[dict[str, str]] = {
 }
 
 
-def render(
-    review: ReviewState,
-    run_meta: dict[str, Any],
-    states: dict[str, str] | None = None,
-) -> str:
-    claims = review.claims
-    aliases = review.aliases
-    verdicts = review.verdicts
-    lines: list[str] = [f"# Adversarial review — {_artifact_label(run_meta['artifact'])}", ""]
-    lines.append(
-        f"Mode: {_code_span(str(run_meta['mode']))} · "
-        f"profile: {_code_span(str(run_meta.get('profile', 'unrecorded')))} · "
-        f"preset: {_code_span(str(run_meta['preset']))}"
-    )
-    lines.append("")
+def _outcome_lines(run_meta: dict[str, Any]) -> list[str]:
     lifecycle_state = run_meta.get("lifecycle_state")
     if lifecycle_state == "terminal":
-        lines.extend(
-            [
-                "## Outcome",
-                "",
-                f"Stop reason: `{_escape_cell(run_meta['stop_reason'])}` · "
-                f"Exit code: `{_escape_cell(run_meta['exit_code'])}` · "
-                f"Converged: `{_escape_cell(run_meta['converged'])}`",
-                "",
-            ]
-        )
+        lines = [
+            "## Outcome",
+            "",
+            f"Stop reason: `{_escape_cell(run_meta['stop_reason'])}` · "
+            f"Exit code: `{_escape_cell(run_meta['exit_code'])}` · "
+            f"Converged: `{_escape_cell(run_meta['converged'])}`",
+            "",
+        ]
         if run_meta.get("mode") == "gate":
             lines.extend(_gate_lines(run_meta))
-    elif lifecycle_state is not None:
-        lines.extend(
-            [
-                "## Outcome",
-                "",
-                f"Run state: `{_escape_cell(lifecycle_state)}`",
-                "",
-            ]
-        )
-    lines.extend(_repository_snapshot_lines(run_meta))
-    lines.extend(_external_authority_lines(run_meta))
+        return lines
+    if lifecycle_state is not None:
+        return [
+            "## Outcome",
+            "",
+            f"Run state: `{_escape_cell(lifecycle_state)}`",
+            "",
+        ]
+    return []
+
+
+def _qualification_lines(run_meta: dict[str, Any]) -> list[str]:
     qualification = run_meta.get("qualification")
-    if isinstance(qualification, dict):
-        policy = qualification.get("policy")
-        qualified = qualification.get("qualified")
-        families = qualification.get("provider_families")
-        if isinstance(policy, str) and type(qualified) is bool and isinstance(families, list):
-            outcome = "qualified" if qualified else "not qualified"
-            suffix = "; not cross-provider" if qualified and policy != "cross-provider" else ""
-            lines.extend(
-                [
-                    "## Qualification",
-                    "",
-                    f"Roster is {outcome} under `{_escape_cell(policy)}`{suffix}.",
-                    "Provider families: " + ", ".join(_escape_cell(str(name)) for name in families),
-                    "",
-                    _QUALIFICATION_LIMITS.get(policy, ""),
-                    "",
-                ]
-            )
+    if not isinstance(qualification, dict):
+        return []
+    policy = qualification.get("policy")
+    qualified = qualification.get("qualified")
+    families = qualification.get("provider_families")
+    if not (isinstance(policy, str) and type(qualified) is bool and isinstance(families, list)):
+        return []
+    outcome = "qualified" if qualified else "not qualified"
+    suffix = "; not cross-provider" if qualified and policy != "cross-provider" else ""
+    return [
+        "## Qualification",
+        "",
+        f"Roster is {outcome} under `{_escape_cell(policy)}`{suffix}.",
+        "Provider families: " + ", ".join(_escape_cell(str(name)) for name in families),
+        "",
+        _QUALIFICATION_LIMITS.get(policy, ""),
+        "",
+    ]
+
+
+def _review_completeness_lines(run_meta: dict[str, Any]) -> list[str]:
     review_completeness = from_friends(run_meta.get("friends", []))
-    if review_completeness is not None:
-        message = review_completeness["message"]
-        assert isinstance(message, str)
-        lines.extend(
-            [
-                "## Review completeness",
-                "",
-                _escape_block(message),
-                "",
-                "No artifact conclusion follows from zero friend answers.",
-                "",
-            ]
-        )
-    lines.append("## Friends")
-    lines.append("")
-    lines.append(
+    if review_completeness is None:
+        return []
+    message = review_completeness["message"]
+    assert isinstance(message, str)
+    return [
+        "## Review completeness",
+        "",
+        _escape_block(message),
+        "",
+        "No artifact conclusion follows from zero friend answers.",
+        "",
+    ]
+
+
+def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
+    lines = [
+        "## Friends",
+        "",
         "| friend | role | independent | model | model source | effort | transport | "
-        "write-protected | declared scope | OS-confined | status |"
-    )
-    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
+        "write-protected | declared scope | OS-confined | status |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
     for friend in run_meta["friends"]:
         transport = friend.get("transport", "exec")
         write_protected = friend.get("write_protected", friend.get("readonly", False))
@@ -596,47 +586,53 @@ def render(
             ]
         )
     lines.append("")
+    return lines
 
-    lines.extend(_workspace_asset_lines(run_meta))
 
-    if run_meta.get("downgrades"):
-        lines.append("## Downgrades")
-        lines.append("")
-        for note in run_meta["downgrades"]:
-            lines.append(f"- {_escape_block(note)}")
-        lines.append("")
-
-    if states is not None:
-        lines.extend(_render_verdict_sections(claims, verdicts or [], states, run_meta))
-
-    proposals = run_meta.get("theme_proposals") or []
-    if proposals:
-        lines.extend(
-            [
-                "## Possible semantic duplicates",
-                "",
-                "These are advisory only. Every claim remains separate and independently "
-                "addressable in the ledger.",
-                "",
-            ]
-        )
-        for proposal in proposals:
-            lines.append(
-                f"- {_code_span(str(proposal['duplicate']))} may share a theme with "
-                f"{_code_span(str(proposal['canonical']))} at "
-                f"{_code_span(str(proposal['anchor']))} "
-                f"(score {_code_span(str(proposal['score']))})."
-            )
-        lines.append("")
-
-    lines.append("## Findings")
+def _downgrades_lines(run_meta: dict[str, Any]) -> list[str]:
+    if not run_meta.get("downgrades"):
+        return []
+    lines = ["## Downgrades", ""]
+    for note in run_meta["downgrades"]:
+        lines.append(f"- {_escape_block(note)}")
     lines.append("")
+    return lines
+
+
+def _theme_proposals_lines(run_meta: dict[str, Any]) -> list[str]:
+    proposals = run_meta.get("theme_proposals") or []
+    if not proposals:
+        return []
+    lines = [
+        "## Possible semantic duplicates",
+        "",
+        "These are advisory only. Every claim remains separate and independently "
+        "addressable in the ledger.",
+        "",
+    ]
+    for proposal in proposals:
+        lines.append(
+            f"- {_code_span(str(proposal['duplicate']))} may share a theme with "
+            f"{_code_span(str(proposal['canonical']))} at "
+            f"{_code_span(str(proposal['anchor']))} "
+            f"(score {_code_span(str(proposal['score']))})."
+        )
+    lines.append("")
+    return lines
+
+
+def _findings_lines(
+    claims: list[Claim],
+    aliases: list[Alias],
+    states: dict[str, str] | None,
+) -> list[str]:
+    lines = ["## Findings", ""]
     if not claims:
         lines.append(
             "No findings were returned. This is not the same as a clean bill of "
             "health — check the friend table above for failures."
         )
-        return "\n".join(lines) + "\n"
+        return lines
 
     ordered = sorted(claims, key=lambda c: (SEVERITY_ORDER.get(c.severity, 3), c.id))
     for claim in ordered:
@@ -674,4 +670,35 @@ def render(
                 f"- {_code_span(alias.duplicate)} merged into {_code_span(alias.canonical)}"
             )
         lines.append("")
+    return lines
+
+
+def render(
+    review: ReviewState,
+    run_meta: dict[str, Any],
+    states: dict[str, str] | None = None,
+) -> str:
+    claims = review.claims
+    aliases = review.aliases
+    verdicts = review.verdicts
+    lines: list[str] = [
+        f"# Adversarial review — {_artifact_label(run_meta['artifact'])}",
+        "",
+        f"Mode: {_code_span(str(run_meta['mode']))} · "
+        f"profile: {_code_span(str(run_meta.get('profile', 'unrecorded')))} · "
+        f"preset: {_code_span(str(run_meta['preset']))}",
+        "",
+    ]
+    lines.extend(_outcome_lines(run_meta))
+    lines.extend(_repository_snapshot_lines(run_meta))
+    lines.extend(_external_authority_lines(run_meta))
+    lines.extend(_qualification_lines(run_meta))
+    lines.extend(_review_completeness_lines(run_meta))
+    lines.extend(_friends_section_lines(run_meta))
+    lines.extend(_workspace_asset_lines(run_meta))
+    lines.extend(_downgrades_lines(run_meta))
+    if states is not None:
+        lines.extend(_render_verdict_sections(claims, verdicts or [], states, run_meta))
+    lines.extend(_theme_proposals_lines(run_meta))
+    lines.extend(_findings_lines(claims, aliases, states))
     return "\n".join(lines) + "\n"

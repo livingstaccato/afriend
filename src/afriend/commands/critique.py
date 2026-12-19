@@ -146,6 +146,224 @@ def extraction_candidates(result: SpawnResult) -> bool:
     return result.result.payload is None and bool(result.stdout.strip())
 
 
+def _extract_admissible_claims(
+    spec: FriendSpec,
+    findings: list[dict[str, Any]],
+    *,
+    round_no: int,
+    advisory: bool,
+    counter: int,
+    store: RunStore,
+    downgrades: list[str],
+) -> tuple[list[Claim], int]:
+    """Convert raw findings into ledger-admissible claims, recording drops."""
+    incoming: list[Claim] = []
+    for finding in findings:
+        counter += 1
+        incoming.append(
+            Claim(
+                id=format_claim_id(counter),
+                supersedes=None,
+                origin=[friend_key(spec)],
+                lens=spec.lens,
+                round=round_no,
+                advisory=advisory,
+                severity=finding["severity"],
+                claim=finding["claim"],
+                location=finding.get("location"),
+                evidence=finding["evidence"],
+                failure_scenario=finding["failure_scenario"],
+                suggested_fix=finding["suggested_fix"],
+            )
+        )
+    # Drop a record the ledger would refuse HERE, before the merge --
+    # not at the append below. `append` raises, and this loop has no
+    # handler, so one verbose friend's oversized claim aborted the round:
+    # UsageError -> AfError past `finish_run`, leaving no run.json and no
+    # report.md, every other friend's answers for the round unreported,
+    # and the directory unable to `--resume` because restore needs
+    # run.json. Filtering before `exact_merge` also keeps an Alias from
+    # pointing at a claim that was never written.
+    admissible: list[Claim] = []
+    for candidate in incoming:
+        refusal = store.ledger.rejection_reason(candidate)
+        if refusal is None:
+            admissible.append(candidate)
+            continue
+        downgrades.append(
+            f"{friend_key(spec)}: claim {candidate.id} was dropped and is not in "
+            f"the ledger or the report -- {refusal}"
+        )
+    return admissible, counter
+
+
+def _merge_and_persist_claims(
+    spec: FriendSpec,
+    incoming: list[Claim],
+    all_claims: list[Claim],
+    *,
+    round_no: int,
+    store: RunStore,
+    review: ReviewState,
+    outcome: CritiqueOutcome,
+) -> list[Claim]:
+    """Classify theme novelty, merge against known claims, and append to ledger."""
+    novel_theme_ids, proposals = classify_novel(all_claims, incoming)
+    if novel_theme_ids:
+        outcome.produced_new_themes = True
+        outcome.produced_new_independent_themes = (
+            outcome.produced_new_independent_themes or spec.independent
+        )
+    outcome.theme_proposals.extend(proposals)
+    kept, aliases, _updated_existing = exact_merge(all_claims, incoming, round_no=round_no)
+    if kept:
+        # Preserve the exact-merge diagnostic for callers that inspect
+        # it; loop novelty is the separate theme classification above.
+        outcome.produced_only_aliases = False
+    # Every incoming claim is written to the ledger, not just the ones
+    # exact_merge kept: an Alias record's `duplicate` id must resolve to
+    # a real `claim` record, or claims.jsonl has a dangling reference --
+    # a reader following canonical<-duplicate links (the only way to
+    # recover full corroboration from the ledger alone) hits a dead end.
+    for record in incoming:
+        store.ledger.append(record)
+        review.apply(record)
+    for alias in aliases:
+        store.ledger.append(alias)
+        review.apply(alias)
+    # The reducer owns canonicalization and accumulated provenance. It
+    # now replaces the parallel process-local reconstruction that used
+    # `updated_existing` and `kept` to approximate the ledger's state.
+    outcome.aliases.extend(aliases)
+    outcome.claims.extend(kept)
+    return review.claims
+
+
+def _raise_if_extraction_needed(
+    outcome: CritiqueOutcome,
+    unparseable: list[dict[str, Any]],
+    *,
+    store: RunStore,
+    round_no: int,
+    run_id: str,
+) -> None:
+    """Halt for orchestrator extraction when unparseable output has no auth abort."""
+    # Auth abort takes priority over an extraction request: an auth failure
+    # will recur identically on --resume, so asking a human to adjudicate
+    # merges or read unparseable output is asking them to fix something a
+    # broken credential will just fail again. This is not returned as a
+    # NeedsOrchestrator halt for the same reason -- there is nothing a
+    # RESPONSE.json could resolve.
+    if outcome.auth_abort is not None or not unparseable:
+        return
+    path = write_extract_request(
+        store.round_dir(round_no), run_id, round_no, unparseable, store=store
+    )
+    names = ", ".join(e["friend"] for e in unparseable)
+    raise NeedsOrchestrator(
+        f"{names} produced output that could not be parsed into claims. "
+        f"Fill in `findings` for each in {path}, save it as RESPONSE.json "
+        "beside it, then re-run with --resume.",
+        calls=outcome.calls,
+        friends_meta=outcome.friends_meta,
+        downgrades=outcome.downgrades,
+        successful_friend_ids=outcome.successful_friend_ids,
+        succeeded_friends=outcome.succeeded_friends,
+        theme_proposals=outcome.theme_proposals,
+        produced_new_themes=outcome.produced_new_themes,
+    )
+
+
+def _record_round_results(
+    results: list[RoundResult],
+    *,
+    round_no: int,
+    known_claims: list[Claim],
+    claim_counter: int,
+    advisory_for: dict[str, bool],
+    store: RunStore,
+    review: ReviewState,
+    registry: dict[str, Adapter],
+    merge: str,
+    outcome: CritiqueOutcome,
+) -> tuple[list[Claim], int, list[dict[str, Any]]]:
+    """Persist each friend's round result, merge claims, and collect unparseable output."""
+    all_claims = list(known_claims)
+    counter = claim_counter
+    unparseable: list[dict[str, Any]] = []
+    for spec, capability, result, provider_policy in results:
+        transport = "fake" if spec.cli == "fake" else registry[spec.cli].transport
+        outcome.friends_meta.append(
+            persist_result(
+                store,
+                round_no,
+                spec,
+                capability,
+                result,
+                transport,
+                provider_policy,
+            )
+        )
+        if result.failure_reason is not None:
+            # §14.2: repair is a pure transformation, so when it fails the
+            # only thing left that can read the raw text is something with
+            # judgment. Under --merge=orchestrator this halts for extraction
+            # rather than discarding whatever the friend actually found;
+            # under --merge=exact the friend is simply failed, which is what
+            # keeps the default usable from a plain shell.
+            if merge == "orchestrator" and extraction_candidates(result):
+                # Collected, not raised here: every friend in this round has
+                # already been dispatched, and halting mid-loop would strand
+                # the claims of friends processed after this one -- their
+                # results exist only in memory and would be gone on resume.
+                unparseable.append(
+                    {
+                        "friend": spec.name,
+                        "raw": result.stdout,
+                        "errors": result.result.errors,
+                    }
+                )
+            outcome.any_failed = True
+            outcome.independent_any_failed = outcome.independent_any_failed or spec.independent
+            continue
+        outcome.any_success = True
+        outcome.independent_any_success = outcome.independent_any_success or spec.independent
+        # Two different questions, so two fields. `successful_friend_ids` is
+        # the durable record of WHICH friends answered, advisory host
+        # included -- run.json could not previously answer "did the host
+        # friend succeed?", which the report's own advisory/independent
+        # distinction needs. `succeeded_friends` is the count quorum and
+        # --require-friends consume, and an advisory host self-review is
+        # excluded from those by design.
+        outcome.successful_friend_ids.append(spec.name)
+        if spec.independent:
+            outcome.succeeded_friends += 1
+        # `or []`, not a .get default: `findings` is nullable in the schema
+        # (strict mode requires every property in `required`, so a friend
+        # reporting nothing sends `findings: null`), and .get returns that
+        # None rather than the default when the key is present.
+        findings = (result.result.payload or {}).get("findings") or []
+        incoming, counter = _extract_admissible_claims(
+            spec,
+            findings,
+            round_no=round_no,
+            advisory=advisory_for[spec.name],
+            counter=counter,
+            store=store,
+            downgrades=outcome.downgrades,
+        )
+        all_claims = _merge_and_persist_claims(
+            spec,
+            incoming,
+            all_claims,
+            round_no=round_no,
+            store=store,
+            review=review,
+            outcome=outcome,
+        )
+    return all_claims, counter, unparseable
+
+
 def run_critique(
     specs: list[FriendSpec],
     round_no: int,
@@ -232,149 +450,17 @@ def run_critique(
     )
     outcome.calls = len(results)
 
-    all_claims = list(known_claims)
-    counter = claim_counter
-    unparseable: list[dict[str, Any]] = []
-    for spec, capability, result, provider_policy in results:
-        transport = "fake" if spec.cli == "fake" else registry[spec.cli].transport
-        outcome.friends_meta.append(
-            persist_result(
-                store,
-                round_no,
-                spec,
-                capability,
-                result,
-                transport,
-                provider_policy,
-            )
-        )
-        if result.failure_reason is not None:
-            # §14.2: repair is a pure transformation, so when it fails the
-            # only thing left that can read the raw text is something with
-            # judgment. Under --merge=orchestrator this halts for extraction
-            # rather than discarding whatever the friend actually found;
-            # under --merge=exact the friend is simply failed, which is what
-            # keeps the default usable from a plain shell.
-            if merge == "orchestrator" and extraction_candidates(result):
-                # Collected, not raised here: every friend in this round has
-                # already been dispatched, and halting mid-loop would strand
-                # the claims of friends processed after this one -- their
-                # results exist only in memory and would be gone on resume.
-                unparseable.append(
-                    {
-                        "friend": spec.name,
-                        "raw": result.stdout,
-                        "errors": result.result.errors,
-                    }
-                )
-            outcome.any_failed = True
-            outcome.independent_any_failed = outcome.independent_any_failed or spec.independent
-            continue
-        outcome.any_success = True
-        outcome.independent_any_success = outcome.independent_any_success or spec.independent
-        # Two different questions, so two fields. `successful_friend_ids` is
-        # the durable record of WHICH friends answered, advisory host
-        # included -- run.json could not previously answer "did the host
-        # friend succeed?", which the report's own advisory/independent
-        # distinction needs. `succeeded_friends` is the count quorum and
-        # --require-friends consume, and an advisory host self-review is
-        # excluded from those by design.
-        outcome.successful_friend_ids.append(spec.name)
-        if spec.independent:
-            outcome.succeeded_friends += 1
-        incoming = []
-        # `or []`, not a .get default: `findings` is nullable in the schema
-        # (strict mode requires every property in `required`, so a friend
-        # reporting nothing sends `findings: null`), and .get returns that
-        # None rather than the default when the key is present.
-        for finding in (result.result.payload or {}).get("findings") or []:
-            counter += 1
-            incoming.append(
-                Claim(
-                    id=format_claim_id(counter),
-                    supersedes=None,
-                    origin=[friend_key(spec)],
-                    lens=spec.lens,
-                    round=round_no,
-                    advisory=advisory_for[spec.name],
-                    severity=finding["severity"],
-                    claim=finding["claim"],
-                    location=finding.get("location"),
-                    evidence=finding["evidence"],
-                    failure_scenario=finding["failure_scenario"],
-                    suggested_fix=finding["suggested_fix"],
-                )
-            )
-        # Drop a record the ledger would refuse HERE, before the merge --
-        # not at the append below. `append` raises, and this loop has no
-        # handler, so one verbose friend's oversized claim aborted the round:
-        # UsageError -> AfError past `finish_run`, leaving no run.json and no
-        # report.md, every other friend's answers for the round unreported,
-        # and the directory unable to `--resume` because restore needs
-        # run.json. Filtering before `exact_merge` also keeps an Alias from
-        # pointing at a claim that was never written.
-        admissible: list[Claim] = []
-        for candidate in incoming:
-            refusal = store.ledger.rejection_reason(candidate)
-            if refusal is None:
-                admissible.append(candidate)
-                continue
-            outcome.downgrades.append(
-                f"{friend_key(spec)}: claim {candidate.id} was dropped and is not in "
-                f"the ledger or the report -- {refusal}"
-            )
-        incoming = admissible
-
-        novel_theme_ids, proposals = classify_novel(all_claims, incoming)
-        if novel_theme_ids:
-            outcome.produced_new_themes = True
-            outcome.produced_new_independent_themes = (
-                outcome.produced_new_independent_themes or spec.independent
-            )
-        outcome.theme_proposals.extend(proposals)
-        kept, aliases, _updated_existing = exact_merge(all_claims, incoming, round_no=round_no)
-        if kept:
-            # Preserve the exact-merge diagnostic for callers that inspect
-            # it; loop novelty is the separate theme classification above.
-            outcome.produced_only_aliases = False
-        # Every incoming claim is written to the ledger, not just the ones
-        # exact_merge kept: an Alias record's `duplicate` id must resolve to
-        # a real `claim` record, or claims.jsonl has a dangling reference --
-        # a reader following canonical<-duplicate links (the only way to
-        # recover full corroboration from the ledger alone) hits a dead end.
-        for record in incoming:
-            store.ledger.append(record)
-            review.apply(record)
-        for alias in aliases:
-            store.ledger.append(alias)
-            review.apply(alias)
-        # The reducer owns canonicalization and accumulated provenance. It
-        # now replaces the parallel process-local reconstruction that used
-        # `updated_existing` and `kept` to approximate the ledger's state.
-        all_claims = review.claims
-        outcome.aliases.extend(aliases)
-        outcome.claims.extend(kept)
-    # Auth abort takes priority over an extraction request: an auth failure
-    # will recur identically on --resume, so asking a human to adjudicate
-    # merges or read unparseable output is asking them to fix something a
-    # broken credential will just fail again. This is not returned as a
-    # NeedsOrchestrator halt for the same reason -- there is nothing a
-    # RESPONSE.json could resolve.
-    if outcome.auth_abort is None and unparseable:
-        path = write_extract_request(
-            store.round_dir(round_no), run_id, round_no, unparseable, store=store
-        )
-        names = ", ".join(e["friend"] for e in unparseable)
-        raise NeedsOrchestrator(
-            f"{names} produced output that could not be parsed into claims. "
-            f"Fill in `findings` for each in {path}, save it as RESPONSE.json "
-            "beside it, then re-run with --resume.",
-            calls=outcome.calls,
-            friends_meta=outcome.friends_meta,
-            downgrades=outcome.downgrades,
-            successful_friend_ids=outcome.successful_friend_ids,
-            succeeded_friends=outcome.succeeded_friends,
-            theme_proposals=outcome.theme_proposals,
-            produced_new_themes=outcome.produced_new_themes,
-        )
+    all_claims, counter, unparseable = _record_round_results(
+        results,
+        round_no=round_no,
+        known_claims=known_claims,
+        claim_counter=claim_counter,
+        advisory_for=advisory_for,
+        store=store,
+        review=review,
+        registry=registry,
+        merge=merge,
+        outcome=outcome,
+    )
+    _raise_if_extraction_needed(outcome, unparseable, store=store, round_no=round_no, run_id=run_id)
     return outcome, all_claims, counter

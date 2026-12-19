@@ -35,6 +35,7 @@ MAX_CHANGE_MEMBERS = 64
 MAX_CHANGESET_BYTES = 8 * 1024 * 1024
 _MAX_GIT_ERROR_BYTES = 64 * 1024
 _STDERR_DRAIN_JOIN_S = 5.0
+_GIT_DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--binary", "--full-index")
 COMPOSER_MARKER = "<!-- afriend-review-context: v1 -->"
 
 
@@ -385,19 +386,7 @@ def _resolve_range(repo: Path, expression: object) -> tuple[str, str]:
 
 
 def _range_patch(repo: Path, start: str, end: str) -> bytes:
-    return _git_bytes(
-        repo,
-        "-c",
-        "core.pager=cat",
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--binary",
-        "--full-index",
-        start,
-        end,
-        "--",
-    )
+    return _git_bytes(repo, "-c", "core.pager=cat", "diff", *_GIT_DIFF_FLAGS, start, end, "--")
 
 
 def _untracked_paths(repo: Path) -> tuple[str, ...]:
@@ -415,20 +404,7 @@ def _untracked_paths(repo: Path) -> tuple[str, ...]:
 
 def _worktree_patch(repo: Path) -> bytes:
     head = _resolve_commit(repo, "HEAD")
-    patches = [
-        _git_bytes(
-            repo,
-            "-c",
-            "core.pager=cat",
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--binary",
-            "--full-index",
-            head,
-            "--",
-        )
-    ]
+    patches = [_git_bytes(repo, "-c", "core.pager=cat", "diff", *_GIT_DIFF_FLAGS, head, "--")]
     total = len(patches[0])
     for relative in _untracked_paths(repo):
         patch = _git_bytes(
@@ -437,10 +413,7 @@ def _worktree_patch(repo: Path) -> bytes:
             "core.pager=cat",
             "diff",
             "--no-index",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--binary",
-            "--full-index",
+            *_GIT_DIFF_FLAGS,
             "--",
             "/dev/null",
             relative,
@@ -458,12 +431,11 @@ def _worktree_patch(repo: Path) -> bytes:
 
 def _read_input(role: str, label: str, path: Path) -> tuple[ContextInput, bytes]:
     provided = Path(path).absolute()
+    source_label = f"review context {role} source"
     # Read the exact path first.  Besides bounding the bytes, this preserves
     # the regular-file/no-symlink contract for the explicit user input before
     # we canonicalize it for the immutable manifest.
-    payload = read_bounded_bytes(
-        provided, label=f"review context {role} source", max_bytes=MAX_CONTEXT_SOURCE_BYTES
-    )
+    payload = read_bounded_bytes(provided, label=source_label, max_bytes=MAX_CONTEXT_SOURCE_BYTES)
     try:
         source = provided.resolve(strict=True)
     except OSError as exc:
@@ -471,9 +443,7 @@ def _read_input(role: str, label: str, path: Path) -> tuple[ContextInput, bytes]
             f"cannot compose review context: {role} source is unavailable: {path}: {exc}"
         ) from exc
     if (
-        read_bounded_bytes(
-            source, label=f"review context {role} source", max_bytes=MAX_CONTEXT_SOURCE_BYTES
-        )
+        read_bounded_bytes(source, label=source_label, max_bytes=MAX_CONTEXT_SOURCE_BYTES)
         != payload
     ):
         raise UsageError(f"review context {role} source changed while it was captured: {source}")

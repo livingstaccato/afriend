@@ -5,11 +5,13 @@ Resume treats the file as hostile input, so it must establish the same invariant
 before constructing either that namespace or any roster objects.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import copy
 from typing import Any
 
 from ..errors import UsageError
+from ..ledger import Alias, Claim
+from ..orchestrator import MergeDecision
 from ..outcomes import json_node_count
 from ..runmeta_contract import JUDGING_MODES
 from ..trust import MODEL_RE
@@ -92,3 +94,127 @@ def validate_saved_invocation(saved: dict[str, Any]) -> None:
         raise UsageError(
             f"cannot resume: --max-rounds={max_rounds} leaves no judging round for --mode {mode}"
         )
+
+
+def validated_response_checkpoint(
+    meta: dict[str, Any], *, round_no: int, question: str, request_digest: str
+) -> dict[str, Any] | None:
+    raw = meta.get("applied_response")
+    if raw is None:
+        if meta.get("lifecycle_state") == "response-applied":
+            raise UsageError("cannot resume: response-applied checkpoint has no applied_response")
+        return None
+    if type(raw) is not dict:
+        raise UsageError("cannot resume: saved applied_response has an invalid shape")
+    # request_sha256 is required. It used to be optional for a checkpoint
+    # already in `response-applied`, and the comparison below defaulted the
+    # missing key to the value it was being checked against -- so the one
+    # field binding a saved response to the request it answers was satisfied
+    # by being absent.
+    keys = {"version", "round", "question", "request_sha256", "sha256", "records"}
+    if frozenset(raw) != frozenset(keys):
+        raise UsageError("cannot resume: saved applied_response has an invalid shape")
+    digest = raw.get("sha256")
+    records = raw.get("records")
+    if (
+        raw.get("version") != 1
+        or raw.get("round") != round_no
+        or raw.get("question") != question
+        or raw["request_sha256"] != request_digest
+        or type(records) is not int
+        or records < 0
+        or not isinstance(digest, str)
+        or len(digest) != 71
+        or not digest.startswith("sha256:")
+        or any(char not in "0123456789abcdef" for char in digest[7:])
+    ):
+        raise UsageError("cannot resume: saved applied_response is inconsistent with this halt")
+    return raw
+
+
+def resumed_progress(records: Sequence[object], round_no: int) -> tuple[list[Claim], list[Alias]]:
+    """How much of THIS round's RESPONSE.json the ledger already reflects.
+
+    Read from the ledger itself, the same source `canonical_claims` and
+    `next_claim_number` already read, rather than a separate progress file
+    -- the append-only log is already this module's source of truth for
+    "what actually happened", including what happened in an attempt that
+    then crashed.
+
+    A crash between appending a ledger record and `_mark_response_consumed`
+    renaming RESPONSE.json used to mean every retry re-read the identical,
+    still-present file from the start: extraction re-appended findings
+    already written under fresh ids, and merge crashed outright, because
+    `canonical_claims` had already folded away a `duplicate` id the response
+    still names -- turning one crash into a run permanently unable to
+    resume.
+
+    Two independent counts, because the two branches record progress
+    differently:
+
+    * `extracted` -- the `lens="extracted"` claims already carrying this
+      round number, in durable order. The caller requires them to equal the
+      response prefix before skipping them.
+    * `merged` -- the orchestrator Alias records for this round, in durable
+      order. Exact-dedup aliases are unrelated progress and are excluded;
+      the caller requires every retained alias to equal the response prefix.
+    """
+    extracted: list[Claim] = []
+    merged: list[Alias] = []
+    for record in records:
+        if isinstance(record, Claim) and record.round == round_no and record.lens == "extracted":
+            extracted.append(record)
+        elif (
+            isinstance(record, Alias)
+            and record.round == round_no
+            and record.source == "orchestrator"
+        ):
+            merged.append(record)
+    return extracted, merged
+
+
+def validate_partial_extraction(
+    previous: Sequence[Claim], extracted: Sequence[dict[str, Any]], round_no: int
+) -> None:
+    if len(previous) > len(extracted):
+        raise UsageError("cannot resume: partial extraction ledger does not match response")
+    for claim, finding in zip(previous, extracted, strict=False):
+        expected = (
+            [finding.get("friend", "orchestrator")],
+            round_no,
+            finding["severity"],
+            finding["claim"],
+            finding.get("location"),
+            finding["evidence"],
+            finding["failure_scenario"],
+            finding["suggested_fix"],
+        )
+        actual = (
+            claim.origin,
+            claim.round,
+            claim.severity,
+            claim.claim,
+            claim.location,
+            claim.evidence,
+            claim.failure_scenario,
+            claim.suggested_fix,
+        )
+        if claim.supersedes is not None or claim.advisory or actual != expected:
+            raise UsageError("cannot resume: partial extraction ledger does not match response")
+
+
+def validate_partial_merges(
+    previous: Sequence[Alias], decisions: Sequence[MergeDecision], round_no: int
+) -> None:
+    if len(previous) > len(decisions):
+        raise UsageError("cannot resume: partial merge ledger does not match response")
+    for alias, decision in zip(previous, decisions, strict=False):
+        expected = Alias(
+            canonical=decision.canonical,
+            duplicate=decision.duplicate,
+            round=round_no,
+            source="orchestrator",
+            rationale=decision.rationale or "adjudicated by orchestrator",
+        )
+        if alias != expected:
+            raise UsageError("cannot resume: partial merge ledger does not match response")

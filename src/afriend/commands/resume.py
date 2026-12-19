@@ -48,6 +48,12 @@ from ..runstore import RunStore
 from ..verdictschema import schema_path as verdict_schema_path
 from .crossexam import CrossexamOutcome, run_rounds
 from .haltstate import resumed_streak
+from .resumevalidation import (
+    resumed_progress as _resumed_progress,
+    validate_partial_extraction as _validate_partial_extraction,
+    validate_partial_merges as _validate_partial_merges,
+    validated_response_checkpoint as _validated_response_checkpoint,
+)
 
 
 @dataclass(frozen=True)
@@ -158,42 +164,6 @@ def _mark_response_consumed(store: RunStore, round_dir: Path, prepared: "Prepare
 
 def _response_digest(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
-
-
-def _validated_response_checkpoint(
-    meta: dict[str, Any], *, round_no: int, question: str, request_digest: str
-) -> dict[str, Any] | None:
-    raw = meta.get("applied_response")
-    if raw is None:
-        if meta.get("lifecycle_state") == "response-applied":
-            raise UsageError("cannot resume: response-applied checkpoint has no applied_response")
-        return None
-    if type(raw) is not dict:
-        raise UsageError("cannot resume: saved applied_response has an invalid shape")
-    # request_sha256 is required. It used to be optional for a checkpoint
-    # already in `response-applied`, and the comparison below defaulted the
-    # missing key to the value it was being checked against -- so the one
-    # field binding a saved response to the request it answers was satisfied
-    # by being absent.
-    keys = {"version", "round", "question", "request_sha256", "sha256", "records"}
-    if frozenset(raw) != frozenset(keys):
-        raise UsageError("cannot resume: saved applied_response has an invalid shape")
-    digest = raw.get("sha256")
-    records = raw.get("records")
-    if (
-        raw.get("version") != 1
-        or raw.get("round") != round_no
-        or raw.get("question") != question
-        or raw["request_sha256"] != request_digest
-        or type(records) is not int
-        or records < 0
-        or not isinstance(digest, str)
-        or len(digest) != 71
-        or not digest.startswith("sha256:")
-        or any(char not in "0123456789abcdef" for char in digest[7:])
-    ):
-        raise UsageError("cannot resume: saved applied_response is inconsistent with this halt")
-    return raw
 
 
 @dataclass(frozen=True)
@@ -331,92 +301,150 @@ def _checkpoint_response_preparation(
     args._resume_meta = meta
 
 
-def _resumed_progress(records: Sequence[object], round_no: int) -> tuple[list[Claim], list[Alias]]:
-    """How much of THIS round's RESPONSE.json the ledger already reflects.
-
-    Read from the ledger itself, the same source `canonical_claims` and
-    `next_claim_number` already read, rather than a separate progress file
-    -- the append-only log is already this module's source of truth for
-    "what actually happened", including what happened in an attempt that
-    then crashed.
-
-    A crash between appending a ledger record and `_mark_response_consumed`
-    renaming RESPONSE.json used to mean every retry re-read the identical,
-    still-present file from the start: extraction re-appended findings
-    already written under fresh ids, and merge crashed outright, because
-    `canonical_claims` had already folded away a `duplicate` id the response
-    still names -- turning one crash into a run permanently unable to
-    resume.
-
-    Two independent counts, because the two branches record progress
-    differently:
-
-    * `extracted` -- the `lens="extracted"` claims already carrying this
-      round number, in durable order. The caller requires them to equal the
-      response prefix before skipping them.
-    * `merged` -- the orchestrator Alias records for this round, in durable
-      order. Exact-dedup aliases are unrelated progress and are excluded;
-      the caller requires every retained alias to equal the response prefix.
-    """
-    extracted: list[Claim] = []
-    merged: list[Alias] = []
-    for record in records:
-        if isinstance(record, Claim) and record.round == round_no and record.lens == "extracted":
-            extracted.append(record)
-        elif (
-            isinstance(record, Alias)
-            and record.round == round_no
-            and record.source == "orchestrator"
-        ):
-            merged.append(record)
-    return extracted, merged
+def _extracted_claim(claim_id: str, finding: dict[str, Any], round_no: int) -> Claim:
+    return Claim(
+        id=claim_id,
+        supersedes=None,
+        # The friend that produced the unparseable output keeps authorship: an
+        # orchestrator read its words, it did not invent them, and judging is
+        # decided by origin (§7.1).
+        origin=[finding.get("friend", "orchestrator")],
+        lens="extracted",
+        round=round_no,
+        advisory=False,
+        severity=finding["severity"],
+        claim=finding["claim"],
+        location=finding.get("location"),
+        evidence=finding["evidence"],
+        failure_scenario=finding["failure_scenario"],
+        suggested_fix=finding["suggested_fix"],
+    )
 
 
-def _validate_partial_extraction(
-    previous: Sequence[Claim], extracted: Sequence[dict[str, Any]], round_no: int
-) -> None:
-    if len(previous) > len(extracted):
-        raise UsageError("cannot resume: partial extraction ledger does not match response")
-    for claim, finding in zip(previous, extracted, strict=False):
-        expected = (
-            [finding.get("friend", "orchestrator")],
-            round_no,
-            finding["severity"],
-            finding["claim"],
-            finding.get("location"),
-            finding["evidence"],
-            finding["failure_scenario"],
-            finding["suggested_fix"],
+@dataclass(frozen=True)
+class _ResumeContext:
+    args: argparse.Namespace
+    store: RunStore
+    review: ReviewState
+    round_dir: Path
+    base_round: int
+    outstanding: OutstandingRequest
+    prepared: PreparedResponse
+
+
+def _begin_response_application(ctx: _ResumeContext, expected_records: int) -> None:
+    checkpoint = ctx.prepared.checkpoint
+    if checkpoint is not None and checkpoint["records"] != expected_records:
+        raise UsageError("cannot resume: applied response result disagrees with durable ledger")
+    if checkpoint is None:
+        _checkpoint_response_preparation(
+            ctx.args,
+            ctx.store,
+            round_no=ctx.base_round,
+            question=ctx.outstanding.question,
+            request_digest=ctx.outstanding.digest,
+            response_digest=ctx.prepared.digest,
+            records=expected_records,
         )
-        actual = (
-            claim.origin,
-            claim.round,
-            claim.severity,
-            claim.claim,
-            claim.location,
-            claim.evidence,
-            claim.failure_scenario,
-            claim.suggested_fix,
+        _materialize_response(ctx.store, ctx.round_dir, ctx.prepared)
+
+
+def _apply_extract_response(
+    ctx: _ResumeContext,
+    response_data: dict[str, Any],
+    previous_extractions: Sequence[Claim],
+    claims: list[Claim],
+    counter: int,
+    resumed: ResumedRun,
+) -> tuple[int, int]:
+    extracted = validate_extract_response(response_data, ctx.prepared.path)
+    admissible_findings: list[dict[str, Any]] = []
+    for idx, finding in enumerate(extracted, start=1):
+        probe = _extracted_claim(format_claim_id(counter + idx), finding, ctx.base_round)
+        refusal = ctx.store.ledger.rejection_reason(probe)
+        if refusal is not None:
+            resumed.downgrades.append(
+                f"round {ctx.base_round}: extracted finding #{idx} was dropped and is "
+                f"not in the ledger or the report -- {refusal}"
+            )
+            continue
+        admissible_findings.append(finding)
+    _validate_partial_extraction(previous_extractions, admissible_findings, ctx.base_round)
+    already_extracted = len(previous_extractions)
+    _begin_response_application(ctx, len(admissible_findings))
+    skipped = admissible_findings[:already_extracted]
+    for finding in admissible_findings[already_extracted:]:
+        counter += 1
+        candidate = _extracted_claim(format_claim_id(counter), finding, ctx.base_round)
+        ctx.store.ledger.append(candidate)
+        ctx.review.apply(candidate)
+        claims.append(candidate)
+    applied_records = len(admissible_findings)
+    resumed.extracted_claims = applied_records
+    note = (
+        f"resumed from {ctx.store.run_id} after claim extraction: "
+        f"{len(admissible_findings) - already_extracted} claim(s) read out of unparseable "
+        "output by hand."
+    )
+    if skipped:
+        note += (
+            f" ({len(skipped)} were already applied by an earlier, "
+            "interrupted attempt at this same round.)"
         )
-        if claim.supersedes is not None or claim.advisory or actual != expected:
-            raise UsageError("cannot resume: partial extraction ledger does not match response")
+    resumed.downgrades.append(note)
+    return counter, applied_records
 
 
-def _validate_partial_merges(
-    previous: Sequence[Alias], decisions: Sequence[MergeDecision], round_no: int
-) -> None:
-    if len(previous) > len(decisions):
-        raise UsageError("cannot resume: partial merge ledger does not match response")
-    for alias, decision in zip(previous, decisions, strict=False):
-        expected = Alias(
+def _apply_merge_response(
+    ctx: _ResumeContext,
+    response_data: dict[str, Any],
+    previous_merges: Sequence[Alias],
+    claims: list[Claim],
+    resumed: ResumedRun,
+) -> tuple[list[Claim], list[Alias], int]:
+    decisions = validate_merge_response(
+        response_data,
+        ctx.prepared.path,
+        {c.id for c in claims} | {alias.duplicate for alias in previous_merges},
+    )
+    admissible_decisions: list[MergeDecision] = []
+    for decision in decisions:
+        probe_alias = Alias(
             canonical=decision.canonical,
             duplicate=decision.duplicate,
-            round=round_no,
+            round=ctx.base_round,
             source="orchestrator",
             rationale=decision.rationale or "adjudicated by orchestrator",
         )
-        if alias != expected:
-            raise UsageError("cannot resume: partial merge ledger does not match response")
+        refusal = ctx.store.ledger.rejection_reason(probe_alias)
+        if refusal is not None:
+            resumed.downgrades.append(
+                f"round {ctx.base_round}: merge alias {decision.duplicate} -> {decision.canonical} "
+                f"was dropped and is not in the ledger or the report -- {refusal}"
+            )
+            continue
+        admissible_decisions.append(decision)
+    _validate_partial_merges(previous_merges, admissible_decisions, ctx.base_round)
+    already_merged = frozenset(alias.duplicate for alias in previous_merges)
+    _begin_response_application(ctx, len(admissible_decisions))
+    remaining_decisions = admissible_decisions[len(previous_merges) :]
+    claims, adjudicated = apply_merges(claims, remaining_decisions, ctx.base_round)
+    for alias in adjudicated:
+        ctx.store.ledger.append(alias)
+        ctx.review.apply(alias)
+    claims = ctx.review.claims
+    applied_records = len(already_merged) + len(adjudicated)
+    note = (
+        f"resumed from {ctx.store.run_id} after orchestrator merge adjudication: "
+        f"{len(adjudicated)} merge(s) applied."
+    )
+    if already_merged:
+        note += (
+            f" ({len(already_merged)} were already applied by an earlier, "
+            "interrupted attempt at this same round.)"
+        )
+    resumed.downgrades.append(note)
+    return claims, adjudicated, applied_records
 
 
 def resume_round_one(
@@ -500,143 +528,16 @@ def resume_round_one(
     response_data = decode_json_object(
         prepared.payload, path=prepared.path, label="orchestrator response"
     )
-    applied_checkpoint = prepared.checkpoint
+    ctx = _ResumeContext(args, store, review, round_dir, base_round, outstanding, prepared)
     adjudicated: list[Alias] = []
     if question == QUESTION_EXTRACT:
-        extracted = validate_extract_response(response_data, prepared.path)
-        admissible_findings: list[dict[str, Any]] = []
-        for idx, finding in enumerate(extracted, start=1):
-            probe = Claim(
-                id=format_claim_id(counter + idx),
-                supersedes=None,
-                origin=[finding.get("friend", "orchestrator")],
-                lens="extracted",
-                round=base_round,
-                advisory=False,
-                severity=finding["severity"],
-                claim=finding["claim"],
-                location=finding.get("location"),
-                evidence=finding["evidence"],
-                failure_scenario=finding["failure_scenario"],
-                suggested_fix=finding["suggested_fix"],
-            )
-            refusal = store.ledger.rejection_reason(probe)
-            if refusal is not None:
-                resumed.downgrades.append(
-                    f"round {base_round}: extracted finding #{idx} was dropped and is "
-                    f"not in the ledger or the report -- {refusal}"
-                )
-                continue
-            admissible_findings.append(finding)
-        _validate_partial_extraction(previous_extractions, admissible_findings, base_round)
-        already_extracted = len(previous_extractions)
-        if applied_checkpoint is not None and applied_checkpoint["records"] != len(
-            admissible_findings
-        ):
-            raise UsageError("cannot resume: applied response result disagrees with durable ledger")
-        if applied_checkpoint is None:
-            _checkpoint_response_preparation(
-                args,
-                store,
-                round_no=base_round,
-                question=question,
-                request_digest=outstanding.digest,
-                response_digest=prepared.digest,
-                records=len(admissible_findings),
-            )
-            _materialize_response(store, round_dir, prepared)
-        skipped = admissible_findings[:already_extracted]
-        for finding in admissible_findings[already_extracted:]:
-            counter += 1
-            candidate = Claim(
-                id=format_claim_id(counter),
-                supersedes=None,
-                # The friend that produced the unparseable output keeps
-                # authorship: an orchestrator read its words, it did not
-                # invent them, and judging is decided by origin (§7.1).
-                origin=[finding.get("friend", "orchestrator")],
-                lens="extracted",
-                round=base_round,
-                advisory=False,
-                severity=finding["severity"],
-                claim=finding["claim"],
-                location=finding.get("location"),
-                evidence=finding["evidence"],
-                failure_scenario=finding["failure_scenario"],
-                suggested_fix=finding["suggested_fix"],
-            )
-            store.ledger.append(candidate)
-            review.apply(candidate)
-            claims.append(candidate)
-        applied_records = len(admissible_findings)
-        resumed.extracted_claims = applied_records
-        note = (
-            f"resumed from {store.run_id} after claim extraction: "
-            f"{len(admissible_findings) - already_extracted} claim(s) read out of unparseable "
-            "output by hand."
+        counter, applied_records = _apply_extract_response(
+            ctx, response_data, previous_extractions, claims, counter, resumed
         )
-        if skipped:
-            note += (
-                f" ({len(skipped)} were already applied by an earlier, "
-                "interrupted attempt at this same round.)"
-            )
-        resumed.downgrades.append(note)
     else:
-        decisions = validate_merge_response(
-            response_data,
-            prepared.path,
-            {c.id for c in claims} | {alias.duplicate for alias in previous_merges},
+        claims, adjudicated, applied_records = _apply_merge_response(
+            ctx, response_data, previous_merges, claims, resumed
         )
-        admissible_decisions: list[MergeDecision] = []
-        for decision in decisions:
-            probe_alias = Alias(
-                canonical=decision.canonical,
-                duplicate=decision.duplicate,
-                round=base_round,
-                source="orchestrator",
-                rationale=decision.rationale or "adjudicated by orchestrator",
-            )
-            refusal = store.ledger.rejection_reason(probe_alias)
-            if refusal is not None:
-                resumed.downgrades.append(
-                    f"round {base_round}: merge alias {decision.duplicate} -> {decision.canonical} "
-                    f"was dropped and is not in the ledger or the report -- {refusal}"
-                )
-                continue
-            admissible_decisions.append(decision)
-        _validate_partial_merges(previous_merges, admissible_decisions, base_round)
-        already_merged = frozenset(alias.duplicate for alias in previous_merges)
-        expected_records = len(admissible_decisions)
-        if applied_checkpoint is not None and applied_checkpoint["records"] != expected_records:
-            raise UsageError("cannot resume: applied response result disagrees with durable ledger")
-        if applied_checkpoint is None:
-            _checkpoint_response_preparation(
-                args,
-                store,
-                round_no=base_round,
-                question=question,
-                request_digest=outstanding.digest,
-                response_digest=prepared.digest,
-                records=expected_records,
-            )
-            _materialize_response(store, round_dir, prepared)
-        remaining_decisions = admissible_decisions[len(previous_merges) :]
-        claims, adjudicated = apply_merges(claims, remaining_decisions, base_round)
-        for alias in adjudicated:
-            store.ledger.append(alias)
-            review.apply(alias)
-        claims = review.claims
-        applied_records = len(already_merged) + len(adjudicated)
-        note = (
-            f"resumed from {store.run_id} after orchestrator merge adjudication: "
-            f"{len(adjudicated)} merge(s) applied."
-        )
-        if already_merged:
-            note += (
-                f" ({len(already_merged)} were already applied by an earlier, "
-                "interrupted attempt at this same round.)"
-            )
-        resumed.downgrades.append(note)
     # Parsing and semantic validation completed without mutation. Only now is
     # it safe to repair modes on an older supported run and its operator file.
     store.repair_permissions()
