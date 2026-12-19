@@ -250,6 +250,73 @@ class PiRuntime(ProviderRuntime):
         )
 
 
+class OmpRuntime(ProviderRuntime):
+    """Runtime quirks for `omp`: anchored/seeded ephemeral PI_CODING_AGENT_DIR."""
+
+    def prepare_unconfined_env(
+        self,
+        child_env: dict[str, str],
+        host_env: Mapping[str, str],
+    ) -> None:
+        del host_env
+        raw_dir = child_env.get("PI_CODING_AGENT_DIR")
+        if (
+            raw_dir
+            and raw_dir != "~"
+            and not raw_dir.startswith("~/")
+            and not raw_dir.startswith("file://")
+            and not Path(raw_dir).is_absolute()
+        ):
+            child_env["PI_CODING_AGENT_DIR"] = str((Path.cwd() / raw_dir).resolve())
+
+    def prepare_confined(
+        self,
+        adapter: Adapter,
+        child_env: dict[str, str],
+        cwd: Path,
+        executable: str | None,
+        private_root: Path,
+    ) -> ConfinedSetup:
+        del cwd, executable
+        omp_home = private_root / "omp-agent"
+        env_overrides: dict[str, str] = {"PI_CODING_AGENT_DIR": str(omp_home)}
+        extra_reads: list[str] = []
+        raw_gac = child_env.get("GOOGLE_APPLICATION_CREDENTIALS")
+        if raw_gac:
+            gac_path = Path(raw_gac).expanduser()
+            if not gac_path.is_absolute():
+                gac_path = (Path.cwd() / gac_path).resolve()
+                env_overrides["GOOGLE_APPLICATION_CREDENTIALS"] = str(gac_path)
+            if not gac_path.is_dir():
+                extra_reads.append(str(gac_path))
+        return ConfinedSetup(
+            adapter_reads=adapter.sandbox_read,
+            extra_reads=tuple(extra_reads),
+            env_overrides=env_overrides,
+            seeded_home=omp_home,
+        )
+
+    def seed_before_launch(
+        self,
+        setup: ConfinedSetup,
+        host_env: Mapping[str, str],
+    ) -> None:
+        if setup.seeded_home is not None:
+            cli_homes.seed_omp_home(
+                setup.seeded_home.parent,
+                cli_homes.omp_source_home(host_env),
+            )
+
+    def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
+        if setup.seeded_home is None:
+            return None
+        try:
+            cli_homes.remove(setup.seeded_home.parent)
+        except OSError as exc:
+            return f"credential copy not removed: {setup.seeded_home.parent}: {exc}"
+        return None
+
+
 class OpenCodeRuntime(ProviderRuntime):
     """Runtime quirks for `opencode`: preserve config dir across XDG redirection."""
 
@@ -289,6 +356,7 @@ PROVIDER_RUNTIMES: Mapping[str, ProviderRuntime] = MappingProxyType(
         "kimi": KimiRuntime(),
         "codex": CodexRuntime(),
         "pi": PiRuntime(),
+        "omp": OmpRuntime(),
         "opencode": OpenCodeRuntime(),
     }
 )

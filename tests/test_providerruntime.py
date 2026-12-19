@@ -15,6 +15,7 @@ from afriend.providerruntime import (
     CodexRuntime,
     ConfinedSetup,
     KimiRuntime,
+    OmpRuntime,
     OpenCodeRuntime,
     PiRuntime,
     ProviderRuntime,
@@ -35,6 +36,7 @@ def _adapters():
         ("kimi", KimiRuntime),
         ("codex", CodexRuntime),
         ("pi", PiRuntime),
+        ("omp", OmpRuntime),
         ("opencode", OpenCodeRuntime),
     ],
 )

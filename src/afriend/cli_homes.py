@@ -12,10 +12,13 @@ in `finally` ensures copied credentials never outlive the dispatch.
 from collections.abc import Mapping
 from pathlib import Path
 import shutil
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from . import kimihome
 
 CODEX_SEED_FILES = ("auth.json", "config.toml", "credentials.json")
+OMP_SEED_FILES = ("agent.db", "agent.db-wal", "agent.db-shm", "config.yml", "models.yml")
 
 
 def codex_source_home(environ: Mapping[str, str]) -> Path:
@@ -38,6 +41,46 @@ def seed_codex_home(private_root: Path, source: Path) -> Path:
     home.mkdir(mode=0o700)
     try:
         for name in CODEX_SEED_FILES:
+            origin = source / name
+            if origin.is_file():
+                shutil.copyfile(origin, home / name)
+                (home / name).chmod(0o600)
+    except BaseException:
+        remove(home)
+        raise
+    return home
+
+
+def omp_source_home(environ: Mapping[str, str]) -> Path:
+    """Return the operator's omp agent dir (`PI_CODING_AGENT_DIR` or `~/.omp/agent`)."""
+    raw = environ.get("PI_CODING_AGENT_DIR")
+    if not raw:
+        return (Path.home() / ".omp" / "agent").absolute()
+    if raw == "~":
+        return Path.home().absolute()
+    if raw.startswith("~/"):
+        return (Path.home() / raw[2:].lstrip("/")).absolute()
+    if raw.startswith("file://"):
+        return Path(url2pathname(urlsplit(raw).path)).absolute()
+    path = Path(raw)
+    if not path.is_absolute():
+        return (Path.cwd() / path).resolve()
+    return path.absolute()
+
+
+def seed_omp_home(private_root: Path, source: Path) -> Path:
+    """Seed `<private_root>/omp-agent` with narrow copies from `source`."""
+    home = private_root / "omp-agent"
+    resolved_source = source.resolve()
+    resolved_home = home.resolve()
+    if resolved_source == resolved_home or resolved_home in resolved_source.parents:
+        raise ValueError(f"omp source home {source} overlaps the friend's private home")
+    if home.exists() or home.is_symlink():
+        remove(home)
+    private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    home.mkdir(mode=0o700)
+    try:
+        for name in OMP_SEED_FILES:
             origin = source / name
             if origin.is_file():
                 shutil.copyfile(origin, home / name)

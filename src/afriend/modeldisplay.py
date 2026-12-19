@@ -28,4 +28,5 @@ PROVIDER_DISPLAY_NAMES = {
     "ollama": "Ollama",
     "pi": "Pi",
     "kimi": "Kimi Code",
+    "omp": "oh-my-pi",
 }

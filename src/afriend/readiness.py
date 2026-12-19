@@ -27,6 +27,7 @@ HOST_ENV_MARKERS: dict[str, str] = {
     "CODEX_SANDBOX": "codex",
     "CODEX_COMPANION_SESSION_ID": "codex",
     "OPENCODE_SERVER_PASSWORD": "opencode",
+    "OMPCODE": "omp",
 }
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
 DENY_PROBE_TIMEOUT_S = 2.0

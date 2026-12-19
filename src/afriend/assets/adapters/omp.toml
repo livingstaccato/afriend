@@ -1,0 +1,226 @@
+name = "omp"
+binary = "omp"
+# --print runs one non-interactive invocation; --mode json streams it as NDJSON
+# (session header followed by agent/turn/message/tool events). --no-session
+# keeps the run ephemeral so reviews never write to the operator's session
+# history.
+base_argv = ["--print", "--mode", "json", "--no-session"]
+# stdin, the same reason as claude and pi: a positional prompt is one argv
+# element and hits Linux's ~128KB single-argument cap on large artifacts.
+# Verified against omp v19.8.2: `--print` reads piped stdin cleanly.
+prompt_mode = "stdin"
+# Under --output-schema <file>, omp adds the built-in `yield` tool (even under
+# --no-tools) and validates the yielded payload against the JSON Schema in
+# strict mode by default (`--output-schema-mode strict` is the default and
+# exits 2 if passed without `--output-schema`, so it is deliberately omitted
+# from base_argv). Verified live against afriend's real CLAIM_OUTPUT_SCHEMA
+# for both findings and no_findings payloads.
+schema_flag = "--output-schema"
+model_flag = "--model"
+# Verified live against omp v19.8.2: `--max-time 30s` is accepted and stops
+# the session before afriend's outer KILL_GRACE_S deadline.
+internal_timeout_flag = "--max-time"
+# Measured against omp v19.8.2 with the dispatch argv below:
+#   Tool list     `omp --tools read,grep,find,ls` exits 2 ("Unknown tool in
+#                 --tools: ls" and "Built-in tool unavailable in this session:
+#                 find"). Built-in read-only filesystem tools are `read`,
+#                 `grep`, `glob` (`read` also lists directories).
+#   Write probe   asked to create canary.txt in its working directory, omp
+#                 reports only read-only tools (`read`, `grep`, `glob`) are
+#                 available and creates nothing -- the --tools allowlist holds.
+#   Read probe    asked to read /etc/hostname (absolute path outside its
+#                 working directory), omp succeeds -- the allowlist restricts
+#                 WRITES only, so omp does not confine itself. It runs under
+#                 OS confinement below with a read-only working directory.
+readonly = true
+self_confines = false
+readonly_argv = ["--tools", "read,grep,glob"]
+# Effort is --thinking <level>. Measured against omp v19.8.2: `--thinking
+# bogus` exits 2 ("Error: Invalid --thinking value: \"bogus\". Expected one of:
+# off, minimal, low, medium, high, xhigh, max, persistent, auto."), so omp
+# strictly validates the flag rather than warning and running anyway.
+effort_kind = "native"
+# `omp models --no-extensions --json` prints a JSON object on stdout:
+#   {"models":[{"provider":"...","id":"...","selector":"provider/id",...}]}
+# The "json" format parses `models[*].selector` (falling back to provider/id).
+models_argv = ["models", "--no-extensions", "--json"]
+models_format = "json"
+
+# omp v19.8.2 exposes explicit invocation-local denial flags:
+#   --no-tools          allow only built-in tools named in --tools; load no
+#                       MCP, LSP, extensions, custom tools, or memory
+#   --no-extensions     disable extension discovery
+#   --no-skills         disable skills discovery and loading
+#   --no-rules          disable rules discovery and loading
+#   --no-context-files  disable context files (AGENTS.md, CLAUDE.md, ...)
+#   --no-lsp            disable LSP tools, formatting, and diagnostics
+#   --no-pty            disable PTY-based interactive bash execution
+# Verified live: passing all seven flags with `--help` exits 0 and documents
+# every flag in stdout.
+external_tools = "deny-argv"
+deny_external_tools_argv = [
+  "--no-tools",
+  "--no-extensions",
+  "--no-skills",
+  "--no-rules",
+  "--no-context-files",
+  "--no-lsp",
+  "--no-pty",
+]
+deny_external_tools_probe_argv = [
+  "--no-tools",
+  "--no-extensions",
+  "--no-skills",
+  "--no-rules",
+  "--no-context-files",
+  "--no-lsp",
+  "--no-pty",
+  "--help",
+]
+deny_external_tools_probe_markers = [
+  "--no-tools",
+  "--no-extensions",
+  "--no-skills",
+  "--no-rules",
+  "--no-context-files",
+  "--no-lsp",
+  "--no-pty",
+]
+external_tool_sources = [
+  "MCP servers",
+  "extensions",
+  "skills",
+  "rules",
+  "context files",
+  "LSP",
+  "custom tools",
+  "memory",
+]
+
+# --mode json streams NDJSON events: session header, agent_start, turn_start,
+# message_start/update/end, tool_execution_start/end, turn_end, agent_end.
+# Captured live from omp v19.8.2 with and without --output-schema.
+#
+# No terminal_event: omp exits cleanly on its own after the final `agent_end`
+# (which carries `isTerminal: true`), and an earlier non-terminal `agent_end`
+# can precede automatic retry/recovery; omitting terminal_event avoids cutting
+# a retrying stream short.
+structured_output = true
+
+[envelope]
+kind = "ndjson"
+match_field = "type"
+
+# A failed turn (auth rejection, missing Vertex project, provider 4xx/5xx)
+# arrives as an assistant message_end with stopReason == "error" and
+# errorMessage carrying the provider's diagnosis. Captured live against
+# Anthropic (401 authentication_error) and OpenAI (401 invalid_api_key).
+[[envelope.error_rules]]
+type = "message_end"
+where = "message.stopReason"
+equals = "error"
+field = "message.errorMessage"
+
+# Text-mode fallback when invoked without --output-schema: assistant text
+# blocks on a settled stop turn (same stopReason == "stop" gate as pi.toml so
+# aborted or truncated turns cannot smuggle a partial answer). Declared BEFORE
+# the yield rule because _unwrap_ndjson reverses matches so the last rule wins
+# when both match.
+[[envelope.rules]]
+type = "message_end"
+where = "message.stopReason"
+equals = "stop"
+field = "message.content[*].text"
+
+# Under --output-schema, omp validates the model's `yield` tool call against
+# the schema and emits:
+#   {"type":"tool_execution_end","toolName":"yield",
+#    "result":{"content":[...],"details":{"data":{...},"status":"success"}},
+#    "isError":false}
+# Gating on `result.details.status == "success"` admits only accepted yield
+# payloads: read/grep/glob tool_execution_end events carry no details.status or
+# details.data, and failed yield attempts do not report status == "success".
+[[envelope.rules]]
+type = "tool_execution_end"
+where = "result.details.status"
+equals = "success"
+field = "result.details.data"
+
+[effort]
+off = ["--thinking", "off"]
+minimal = ["--thinking", "minimal"]
+low = ["--thinking", "low"]
+medium = ["--thinking", "medium"]
+high = ["--thinking", "high"]
+xhigh = ["--thinking", "xhigh"]
+max = ["--thinking", "max"]
+
+# §14 auth markers, captured live from omp v19.8.2 without touching real
+# credentials:
+#
+#   Credential-free state (empty PI_CODING_AGENT_DIR with explicit --model):
+#   omp exits 1, stdout holds only the session header, and stderr carries:
+#     error: No API key found for anthropic.
+#
+#   Rejected API key against Anthropic: exit 1, stdout assistant message_end
+#   with stopReason="error" and errorMessage:
+#     401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},...}
+#
+#   Rejected API key against OpenAI: exit 1, stdout assistant message_end
+#   with stopReason="error" and errorMessage:
+#     401 Incorrect API key provided: ... (type=invalid_request_error param=invalid_api_key)
+#
+# NOT markers:
+#   exit 1 -- unknown --model, provider errors, and missing Vertex project exit
+#     1 too.
+#   "No default model selected" -- also fires when no default model is chosen.
+#
+# No [quota] marker: no real quota exhaustion was provoked, and an unmeasured
+# marker risks misclassifying transient errors. An exhausted omp friend
+# classifies UNKNOWN and stops via repeat detection.
+[auth]
+stderr_contains = ["No API key found for"]
+provider_error_contains = [
+  '"type":"authentication_error"',
+  '"type":"auth_error"',
+  "invalid_api_key",
+  "Incorrect API key provided",
+]
+remediation = "authenticate omp (interactive `omp`, then /login; or configure ~/.omp/agent/models.yml / agent.db); credentials stored in shell environment variables need --pass-env"
+
+# §12.2: omp's --tools allowlist confines WRITES only (the read probe read
+# /etc/hostname), so it runs under OS confinement with a read-only workdir.
+#
+# ~/.omp/agent is NOT mounted into the sandbox: omp opens SQLite WAL databases
+# (agent.db, models.db) inside PI_CODING_AGENT_DIR and fails under a read-only
+# mount ("event loop drained while it was still pending"), while mounting
+# ~/.omp/agent read-write would let a confined friend alter config/credentials
+# for future unconfined launches. Instead, OmpRuntime (providerruntime.py)
+# seeds an ephemeral per-run PI_CODING_AGENT_DIR inside the friend's private
+# root with narrow copies of agent.db (+ WAL/SHM), config.yml, and models.yml
+# (excluding mcp.json, sessions, history, skills, and extensions) and deletes
+# it on exit. When GOOGLE_APPLICATION_CREDENTIALS names a regular file,
+# OmpRuntime grants read-only access to that single file.
+[sandbox]
+os_confine = true
+readonly_workdir = true
+read = []
+write = []
+
+[env]
+# Proxy configuration, PI_CODING_AGENT_DIR (overridden to the seeded private
+# copy when confined; honored by `afriend providers models omp` and unconfined
+# runs), and Vertex AI ADC location/project context documented in `omp --help`.
+# Inline provider API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.) are
+# deliberately NOT passed by default; operators using env-var keys pass them
+# explicitly via --pass-env.
+pass = [
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "PI_CODING_AGENT_DIR",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "GOOGLE_VERTEX_LOCATION",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+]
