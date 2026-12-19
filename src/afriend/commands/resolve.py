@@ -1,6 +1,6 @@
 """`afriend resolve`: attest that a gate-blocking claim has been dealt with.
 
-Spec §7.5. Appends one Resolution to a finished run's ledger and re-reports
+Appends one Resolution to a finished run's ledger and re-reports
 the gate, so the workflow is a loop the shell can drive:
 
     afriend run spec.md --mode gate            # exit 1, names what blocks
@@ -11,7 +11,7 @@ the gate, so the workflow is a loop the shell can drive:
 
 **It never edits an artifact**, and it does not pretend to verify that a
 defect is gone. What it verifies is narrower and honest: whether the location
-the author named actually changed since the run started (§6.4). See
+the author named actually changed since the run started. See
 resolutions.py for why a whole-artifact hash would be worthless here, and
 why unverifiable evidence can record risk or rejection but cannot support
 `fixed`.
@@ -73,7 +73,7 @@ def _find_run(run_id: str, out: str | None) -> tuple[Path, Path]:
     """Accept either a run id or a path to a run directory, confined to a root.
 
     A path is what `afriend run` actually prints, so pasting its output
-    straight back in has to work; the bare id is what §7.5's usage line
+    straight back in has to work; the bare id is what the usage line
     shows. Symlinked run directories and paths escaping the selected root are
     refused.
     """
@@ -343,7 +343,7 @@ def cmd_resolve(args: argparse.Namespace) -> int:
 
         location = parse_location(args.evidence)
         if location is None:
-            # §6.4: evidence must name a location. Prose alone leaves nothing to
+            # Evidence must name a location. Prose alone leaves nothing to
             # verify, and recording it would make every resolution look equally
             # well-supported.
             raise UsageError(

@@ -63,7 +63,7 @@ _ABORT_POLL_S = 0.05
 _OLLAMA_RESPONSE_KEY = "response"
 
 # Only these schemes are ever dispatched to. An adapter record is
-# repository-controlled data (§13's allowlist trust model): a `file://` or
+# repository-controlled data (the allowlist trust model): a `file://` or
 # `gopher://` endpoint slipping through urllib would be a capability the
 # roster was never supposed to grant.
 _ALLOWED_SCHEMES = frozenset({"http", "https"})

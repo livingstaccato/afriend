@@ -1,4 +1,4 @@
-"""End-to-end `--roster`, `--preset`, and `afriend init` (spec §10.1, §13, §17).
+"""End-to-end `--roster`, `--preset`, and `afriend init`.
 
 Most tests assert on roster resolution rather than spending a real agent
 call. Roster entries now pass through canonical readiness, so unit-level
@@ -91,7 +91,7 @@ def test_a_roster_file_replaces_discovery(monkeypatch, tmp_path):
 
 
 def test_friend_flags_beat_a_roster(tmp_path):
-    """§10.1's precedence, strongest last: --friend is the invocation flag
+    """The precedence, strongest last: --friend is the invocation flag
     and outranks a roster file."""
     result = run_af(
         tmp_path,
@@ -121,7 +121,7 @@ def test_a_roster_naming_an_unknown_cli_is_refused(tmp_path):
 
 
 def test_a_roster_cannot_smuggle_arbitrary_flags(tmp_path):
-    """§13: a roster supplies values only, for a fixed set of keys. There is
+    """A roster supplies values only, for a fixed set of keys. There is
     no mechanism for a file to inject a flag."""
     bad = _roster(
         tmp_path,
@@ -133,7 +133,7 @@ def test_a_roster_cannot_smuggle_arbitrary_flags(tmp_path):
 
 
 def test_a_repo_local_roster_is_not_picked_up_on_its_own(tmp_path, monkeypatch):
-    """§13: repo-local `.afriend/` is untrusted. A cloned repo
+    """Repo-local `.afriend/` is untrusted. A cloned repo
     must not be able to choose who reviews it."""
     hostile = tmp_path / ".afriend"
     hostile.mkdir()
@@ -150,7 +150,7 @@ def test_a_repo_local_roster_is_not_picked_up_on_its_own(tmp_path, monkeypatch):
 
 
 def test_the_user_config_roster_is_picked_up(monkeypatch, tmp_path):
-    """The trusted half of §13: this is the operator's own machine-wide
+    """The trusted half of the roster rule: this is the operator's own machine-wide
     configuration, and using it is the point of writing one."""
     config = tmp_path / "config" / "afriend"
     config.mkdir(parents=True)
@@ -644,7 +644,7 @@ def test_a_preset_is_recorded_as_used(tmp_path):
 
 
 def test_a_roster_effort_beats_the_preset(monkeypatch, tmp_path):
-    """§10.1: roster outranks preset. The preset fills only what nothing
+    """Roster outranks preset. The preset fills only what nothing
     stronger set, which is what makes it weaker rather than merely
     different."""
     roster = _roster(

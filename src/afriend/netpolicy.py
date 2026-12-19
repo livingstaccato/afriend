@@ -1,6 +1,6 @@
 """Which TCP ports a confined friend may connect to, and how that is enforced.
 
-The friend must reach its model, so egress cannot simply be cut (§12.3). What
+The friend must reach its model, so egress cannot simply be cut. What
 CAN be cut is everything a review never needs: cloud metadata on port 80,
 host loopback services, and (on Linux) host abstract UNIX sockets such as
 the X server's. Both mechanisms here filter by PORT, not by host: Landlock

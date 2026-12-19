@@ -191,7 +191,7 @@ def test_missing_model_fails_before_any_request(tmp_path):
 
 
 def test_non_http_scheme_is_refused(tmp_path):
-    """Adapter records are repository-controlled data (spec §13's allowlist
+    """Adapter records are repository-controlled data (spec the allowlist
     trust model). A file:// endpoint would be a local-read capability the
     roster was never meant to grant."""
     result = http_transport.run_request(

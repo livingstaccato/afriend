@@ -86,7 +86,7 @@ def _release_worktrees(entry: Path, root: Path, residue: list[str]) -> bool:
 
 
 def _gc(root: Path, residue: list[str] | None = None) -> tuple[int, list[str]]:
-    """§17: remove worktrees and run directories left by abandoned runs.
+    """Remove worktrees and run directories left by abandoned runs.
 
     A run directory is abandoned when it holds no report.md -- every path
     out of cmd_run writes one, including the orchestrator halt and every

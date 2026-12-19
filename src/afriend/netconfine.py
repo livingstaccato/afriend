@@ -1,4 +1,4 @@
-"""Landlock network confinement launcher for a bwrap-confined friend -- §12.3.
+"""Landlock network confinement launcher for a bwrap-confined friend.
 
 bwrap shares the host network namespace on purpose (`--unshare-net` also cuts
 the friend off from its own model), and that left three things reachable

@@ -1,4 +1,4 @@
-"""End-to-end `--merge orchestrator` and `--resume` (spec §4.2).
+"""End-to-end `--merge orchestrator` and `--resume`.
 
 The halt/resume cycle is the only place this tool deliberately stops
 mid-run, hands a file to something else, and picks up where it left off. The
@@ -79,7 +79,7 @@ def _resume(tmp_path, env_extra=None, extra=()):
 
 
 def test_the_run_halts_with_exit_ten(tmp_path):
-    """§7.6's "needs orchestrator"."""
+    """The "needs orchestrator"."""
     result = _halt(tmp_path, "judge_uphold_a", "judge_uphold_b")
     assert result.returncode == 10, result.stderr
     assert "waiting for merge adjudication" in result.stderr
@@ -182,7 +182,7 @@ def test_zero_success_survives_extraction_resume_without_fail_open(tmp_path):
 
 def test_exact_merge_does_not_halt(tmp_path):
     """The default has to complete unaided -- that is what makes the
-    documented CLI usable from a plain shell (§4.2)."""
+    documented CLI usable from a plain shell."""
     result = run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:good")
     assert result.returncode == 0, result.stderr
 
@@ -319,7 +319,7 @@ def test_a_response_naming_an_unknown_claim_is_refused(tmp_path):
 
 
 def test_resuming_carries_the_original_mode_through(tmp_path):
-    """§4.2: the same response must produce the same run. The mode comes
+    """The same response must produce the same run. The mode comes
     from the run directory, not from the resuming command line, which does
     not repeat it."""
     _halt(tmp_path, "judge_uphold_a", "judge_uphold_b", mode="crossexam")
@@ -569,7 +569,7 @@ def test_wall_clock_budget_accumulates_active_time_across_multiple_resumes(tmp_p
 
 
 def test_a_resumed_loop_does_not_re_judge_what_it_already_settled(tmp_path):
-    """§7.3: an iteration inherits states, verdicts and notes. None of that
+    """An iteration inherits states, verdicts and notes. None of that
     survives a halt in memory, and all of it survives on disk -- rebuilt
     rather than recomputed by spending another fan-out."""
     _halt(
@@ -589,11 +589,11 @@ def test_a_resumed_loop_does_not_re_judge_what_it_already_settled(tmp_path):
     assert any(v.startswith("settled") for v in states.values()), states
 
 
-# --- §14.2 parse-halt extraction -------------------------------------------
+# --- parse-halt extraction -------------------------------------------
 
 
 def test_unparseable_output_halts_for_extraction(tmp_path):
-    """§14.2: repair is a pure transformation with no model call, so when it
+    """Repair is a pure transformation with no model call, so when it
     fails the only thing left that can read the raw text is something with
     judgment. Under --merge=orchestrator that is a halt, not a discard."""
     result = _halt(tmp_path, "offtopic", "judge_uphold_a")
@@ -638,7 +638,7 @@ def test_extracted_claims_reach_the_ledger_on_resume(tmp_path):
 @pytest.mark.slow
 def test_an_extracted_claim_keeps_the_friend_as_its_author(tmp_path):
     """An orchestrator read the friend's words, it did not invent them --
-    and judging is decided by origin (§7.1), so authorship has to survive."""
+    and judging is decided by origin, so authorship has to survive."""
     _halt(tmp_path, "offtopic", "judge_uphold_a")
     request_path = _run_dir(tmp_path) / "round-1" / "REQUEST.json"
     data = json.loads(request_path.read_text())
@@ -663,7 +663,7 @@ def test_an_extracted_claim_keeps_the_friend_as_its_author(tmp_path):
 def test_extracted_findings_are_held_to_the_claim_schema(tmp_path):
     """An orchestrator is trusted to read, not to bypass the schema: a
     hand-extracted claim missing failure_scenario is unsubstantiated for
-    exactly the reasons §6.1 gives, whoever wrote it."""
+    exactly the same reasons as any other claim, whoever wrote it."""
     _halt(tmp_path, "offtopic", "judge_uphold_a")
     request_path = _run_dir(tmp_path) / "round-1" / "REQUEST.json"
     data = json.loads(request_path.read_text())
@@ -676,7 +676,7 @@ def test_extracted_findings_are_held_to_the_claim_schema(tmp_path):
 
 def test_exact_merge_never_halts_for_extraction(tmp_path):
     """Under the default the friend is simply failed, which is what keeps
-    the documented CLI usable from a plain shell (§4.2)."""
+    the documented CLI usable from a plain shell."""
     result = run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:offtopic")
     assert result.returncode == 1, result.stderr
     assert not (_run_dir(tmp_path) / "round-1" / "REQUEST.json").exists()
@@ -686,7 +686,7 @@ def test_exact_merge_never_halts_for_extraction(tmp_path):
 
 
 def test_resume_restores_the_model_the_ledger_identities_were_written_with(tmp_path):
-    """The ledger identity is (cli, lens, model, effort) (§8.1), so `--model`
+    """The ledger identity is (cli, lens, model, effort), so `--model`
     decides what a claim's `origin` says. It was not among the arguments a
     resume restores, so a run resumed without it re-resolved its friends
     under different identities than the ledger held -- and a claim whose
@@ -704,7 +704,7 @@ def test_resume_restores_the_model_the_ledger_identities_were_written_with(tmp_p
 
 
 def test_resume_judges_with_the_roster_the_ledger_was_written_against(tmp_path):
-    """§4.2: the same response must produce the same run. `resolve_friends`
+    """The same response must produce the same run. `resolve_friends`
     ran unconditionally on resume and its roster replaced the recorded one,
     so a roster file edited between halt and resume -- or a CLI installed in
     the meantime -- could change quorum, or hand a claim's author a new

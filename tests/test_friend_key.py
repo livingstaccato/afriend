@@ -1,4 +1,4 @@
-"""The ledger identity is the roster unit (§8.1), not `cli/lens`."""
+"""The ledger identity is the roster unit, not `cli/lens`."""
 
 from afriend.adapters import FriendSpec, friend_key
 

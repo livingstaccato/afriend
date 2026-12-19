@@ -354,8 +354,8 @@ Perkins as author and copyright holder.
 **Internal planning docs and the design spec removed.** The implementation
 plans, review records, verification reports, feature design specs and the
 original design spec were working notes, not user documentation, and are no
-longer in the tree. The `§N` markers in the code cite sections of that retired
-spec. The friend eval keeps the one revision it needs as
+longer in the tree. Code comments and test docstrings no longer cite its
+section numbers. The friend eval keeps the one revision it needs as
 `evals/friends/spec-v2.md`, checked against its recorded digest, and no longer
 reads git history.
 

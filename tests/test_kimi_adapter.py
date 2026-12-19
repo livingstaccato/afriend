@@ -212,7 +212,7 @@ def test_kimi_tool_output_is_never_read_as_the_answer():
     assert not result.succeeded
 
 
-# --- auth markers (§14) ------------------------------------------------------
+# --- auth markers ------------------------------------------------------
 
 
 def _outcome(stderr: str, *, exit_code: int = 1) -> SpawnResult:

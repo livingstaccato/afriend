@@ -1,8 +1,8 @@
-"""Deciding who a run's friends are -- spec §10.1, §13.
+"""Deciding who a run's friends are.
 
 Split out of commands/run.py for the line cap. It is also a genuinely
-separate decision from running them: four sources can contribute, and §10.1
-orders them strongest-last.
+separate decision from running them: four sources can contribute, and
+they are ordered strongest-last.
 
     1. the friend's own config   <- default: emit no model/effort flags
     2. --preset
@@ -332,7 +332,7 @@ def _select_roster_or_discovered_specs(
     downgrades: list[str],
 ) -> tuple[list[FriendSpec], str | None]:
     """Resolve specs from a roster file if present, otherwise via provider discovery."""
-    # §13: an explicitly named roster may live anywhere. Only the trusted
+    # An explicitly named roster may live anywhere. Only the trusted
     # user-level path is ever picked up on its own -- a cloned repo must
     # not be able to choose who reviews it.
     roster_path = Path(args.roster) if args.roster else rosterfile.discover()
@@ -499,7 +499,7 @@ def _apply_roster_overrides(
         )
     # The preset fills effort only where nothing stronger set it, so a roster
     # entry's own `effort` wins -- that is what makes preset weaker than
-    # roster in §10.1's order rather than merely different.
+    # roster rather than merely different.
     if preset != "inherit":
         filled = []
         for spec in specs:
@@ -515,7 +515,7 @@ def _apply_roster_overrides(
                     downgrades.append(note)
             filled.append(replace(spec, effort=effort_for(preset, adapter)))
         specs = filled
-    # §10.1 layer 4: invocation flags outrank the roster and the preset.
+    # Invocation flags outrank the roster and the preset.
     model = getattr(args, "model", None)
     effort = getattr(args, "effort", None)
     if model is not None or effort is not None:
@@ -604,10 +604,10 @@ def resolve_friends(
     downgrades: list[str],
     authority_policy: AuthorityPolicy | None = None,
 ) -> ResolvedRoster:
-    """Apply §10.1's precedence and return the roster a run will use."""
+    """Apply the precedence and return the roster a run will use."""
     if authority_policy is None:
         authority_policy = grants.effective_policy(args, registry)
-    # §10.1's precedence, strongest last: adapter defaults, then --preset,
+    # The precedence, strongest last: adapter defaults, then --preset,
     # then a roster file, then --friend. Each layer only fills what the one
     # above it left unset, so an operator can keep a roster and still
     # override one run from the command line.
@@ -620,7 +620,7 @@ def resolve_friends(
     provider_policy = _effective_provider_policy(registry, enabled, disabled)
     invocation_model = getattr(args, "model", None)
 
-    # §8.1: --lens restricts which lenses discovery assigns. Unknown names
+    # --lens restricts which lenses discovery assigns. Unknown names
     # are refused rather than silently ignored -- a typo would otherwise
     # quietly shrink the run to whichever lenses happened to match.
     explicit = bool(args.friend)
@@ -800,8 +800,8 @@ def roster_for_run(
 
     Separated from `cmd_run` when it crossed the then-current line cap. It
     is also one concern: which friends run, decided in one place, including
-    the two rules that can stop a run before anything is spent -- §8.3's
-    minimum and a resumed run's recorded roster.
+    the two rules that can stop a run before anything is spent -- the
+    two-friend minimum and a resumed run's recorded roster.
     """
     # A resumed run judges with the roster its ledger was written against.
     resume_roster = getattr(args, "_resume_roster", None)
@@ -849,7 +849,7 @@ def roster_for_run(
     # it speaks about the roster that will actually run.
     _note_same_provider_quorum(specs, downgrades, qualification.policy)
     if not qualification.qualified:
-        # §8.3. --friend REPLACES the roster rather than augmenting
+        # --friend REPLACES the roster rather than augmenting
         # discovery (see cliargs._specs_from_flags), so a single --friend
         # flag -- or discovery itself resolving to one friend -- produces a
         # run that cannot cross-examine anything.

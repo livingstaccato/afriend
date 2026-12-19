@@ -137,7 +137,7 @@ def test_advisory_flag_is_false_for_a_lens_that_requires_a_failure_scenario(tmp_
 # discovery (cmd_run branches `if args.friend: _specs_from_flags(...) else
 # resolve(...)` -- there is no path that layers a --friend override on top
 # of discovery). A single --friend flag therefore produces a single-friend
-# run, which cannot cross-examine anything (design doc §8.3's "degraded
+# run, which cannot cross-examine anything (the "degraded
 # single-friend mode"). That reduced guarantee must be visible in run.json
 # and report.md, the same rule already applied to every other downgrade
 # this runner records (repo-scope, missing lens, degraded signal handling).

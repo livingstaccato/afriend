@@ -64,9 +64,7 @@ claim resolution; it requires neither disposition nor evidence.
   `afriends`, a typo reservation. `make version-sync` keeps their versions
   in step with `VERSION`, and the release workflow publishes them after
   `afriend`.
-- `docs/` — prose docs and architecture diagrams. The `§N` markers in `src/`
-  and `tests/` cite sections of the retired design spec, which is no longer in
-  the tree; read the comment around a marker, not the number.
+- `docs/` — prose docs and architecture diagrams.
 
 ## Working on it
 

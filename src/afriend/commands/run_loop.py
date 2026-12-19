@@ -252,7 +252,7 @@ def _prepare_iteration_specs_and_revision(
     if not resuming_iteration and ctx.budget.out_of_time(ctx.now()):
         ctx.budget.exhaust(f"--max-wall-clock reached before iteration {iteration}")
         return None
-    # §7.4: a friend may not outlive the ceiling it was dispatched under.
+    # A friend may not outlive the ceiling it was dispatched under.
     round_specs = (
         state.specs
         if resuming_iteration
@@ -432,13 +432,13 @@ def _execute_fresh_iteration(
         return False
 
     if critique.auth_abort is not None:
-        # Deterministic (§7.2): stop rather than ask for orchestrator
+        # Deterministic: stop rather than ask for orchestrator
         # adjudication or judge with a broken roster.
         state.auth_abort = critique.auth_abort
         return False
 
     if ctx.args.merge == "orchestrator" and state.all_claims:
-        # §4.2. Stop and ask for judgment the runner cannot make.
+        # Stop and ask for judgment the runner cannot make.
         request = hooks.write_request(
             ctx.store.round_dir(base_round),
             ctx.run_id,
@@ -498,7 +498,7 @@ def _execute_fresh_iteration(
     if ctx.args.mode != "loop":
         return False
 
-    # §7.3's streak arithmetic. A failed round resets rather than counting.
+    # The streak arithmetic. A failed round resets rather than counting.
     state.streak = next_streak(state.streak, failed=state.halted_failed, dry=state.halted_dry)
     active_specs, _policy_skips = partition_dispatchable(state.specs, ctx.tracker)
     if loop_is_done(

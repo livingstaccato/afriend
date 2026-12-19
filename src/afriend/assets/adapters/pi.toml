@@ -165,7 +165,7 @@ high = ["--thinking", "high"]
 xhigh = ["--thinking", "xhigh"]
 max = ["--thinking", "max"]
 
-# §14 auth markers, both captured live without touching real credentials:
+# Auth markers, both captured live without touching real credentials:
 #
 #   Credential-free state (PI_CODING_AGENT_DIR pointed at an empty
 #   directory): pi exits 1, stdout holds only the session header, and stderr
@@ -193,7 +193,7 @@ stderr_contains = ["No API key found for"]
 provider_error_contains = ['"type":"auth_error"']
 remediation = "authenticate pi (interactive `pi`, then /login; or an apiKey in ~/.pi/agent/models.json); a confined friend sees only auth.json and models.json, so credentials that live in shell environment variables need --pass-env"
 
-# §12.2, like codex: pi's flags confine WRITES only; /etc/hostname read
+# Like codex: pi's flags confine WRITES only; /etc/hostname read
 # through them. Under confinement pi is granted read access to exactly its
 # own state -- the two credential/config files it must read to authenticate,
 # and the managed install tree (a ~/.pi/agent install keeps its runtime in

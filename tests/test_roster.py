@@ -443,7 +443,7 @@ def test_unique_override_names_are_unaffected(registry):
 
 
 def test_friend_count_not_cli_count_for_degraded_mode(registry):
-    """Design-decision check: degraded mode (§8.3) must be judged on
+    """Design-decision check: degraded mode must be judged on
     len(friends), not on the number of distinct CLI binaries. Two
     overrides on the same cli (agy hosting multiple model families) must
     both count -- resolve() must not deduplicate by cli."""

@@ -145,7 +145,7 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
         action=_ExplicitProfileSettingAction,
         help="evidence rule for judging modes; defaults to cross-provider",
     )
-    # §10.1: the default depends on the mode (gate defaults to thorough), so
+    # The default depends on the mode (gate defaults to thorough), so
     # it is resolved after parsing rather than baked in here -- None means
     # "the operator did not say".
     run_p.add_argument(
@@ -186,19 +186,19 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="disable a provider for this run (repeatable)",
     )
-    # §4.2. `exact` always reaches a terminal state unaided, which is what
+    # `exact` always reaches a terminal state unaided, which is what
     # makes the documented CLI usable from a plain shell; `orchestrator`
     # halts with exit 10 for judgment the runner cannot make.
     run_p.add_argument("--merge", default="exact", choices=list(MERGE_CHOICES))
-    # §13: an explicitly named roster may live anywhere, including inside the
+    # An explicitly named roster may live anywhere, including inside the
     # repository -- naming it is the operator's act. Only the trusted
     # user-level path is ever picked up automatically.
     run_p.add_argument("--roster", default=None, metavar="FILE")
-    # §10.1's layer 4: invocation flags outrank everything, including a
+    # Invocation flags outrank everything, including a
     # roster entry's own values.
     run_p.add_argument("--model", default=None, help="override every friend's model")
     run_p.add_argument("--effort", default=None, help="override every friend's effort")
-    # §8.1: shape discovery without naming individual friends.
+    # Shape discovery without naming individual friends.
     run_p.add_argument(
         "--lens",
         action=_ExplicitProfileSettingAction,
@@ -228,7 +228,7 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
 
 
 def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
-    # §12.4: worktrees and the run directory are removed at run end unless
+    # Worktrees and the run directory are removed at run end unless
     # asked otherwise. Keeping them is how you inspect what a friend saw.
     run_p.add_argument("--keep", action="store_true", help="keep friend worktrees for inspection")
     run_p.add_argument("--json", action="store_true", help="print run.json instead of the path")
@@ -238,7 +238,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         default="terminal",
         help="where to show a zero-response review summary (default: terminal)",
     )
-    # §13's escape hatch, and the only way arbitrary flags ever reach a
+    # The escape hatch -- and the only way arbitrary flags ever reach a
     # friend. Command line ONLY -- never from any file -- and only together
     # with the acknowledgement below.
     run_p.add_argument(
@@ -253,7 +253,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         "requires --i-accept-unsandboxed",
     )
     run_p.add_argument("--i-accept-unsandboxed", action="store_true")
-    # §12.2: every executable friend gets an allowlisted environment. This is for
+    # Every executable friend gets an allowlisted environment. This is for
     # the operator who knows a variable their CLI needs that its adapter
     # does not declare -- the alternative is a friend that fails to
     # authenticate with no useful error.
@@ -279,7 +279,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         metavar="RUN_ID",
         help="continue a run that halted for the orchestrator (exit 10)",
     )
-    # §12.2. A friend with no read-only mode of its own is refused when the
+    # A friend with no read-only mode of its own is refused when the
     # OS offers no way to confine it; this accepts that risk explicitly and
     # stamps every affected friend in the report.
     run_p.add_argument(
@@ -322,10 +322,10 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         action="store_true",
         help="show judges who wrote each claim (judging is blind by default)",
     )
-    # §7.4's ceilings. --max-calls defaults to None rather than a number
+    # Run ceilings. --max-calls defaults to None rather than a number
     # because its default is DERIVED from the roster size (see
-    # ceilings.derive_max_calls): a constant here is exactly the bug §7.4
-    # calls out, where the shipped default tripped its own ceiling mid-run.
+    # ceilings.derive_max_calls): a constant here is exactly the bug of
+    # a shipped default that trips its own ceiling mid-run.
     run_p.add_argument(
         "--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS, action=_ExplicitProfileSettingAction
     )
@@ -350,7 +350,7 @@ def _configure_run_parser(run_p: argparse.ArgumentParser) -> None:
 
 
 def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
-    # §7.5. Appends a Resolution to a finished run's ledger and re-reports
+    # Appends a Resolution to a finished run's ledger and re-reports
     # the gate. Separate from `run` because resolving happens after a human
     # has gone and changed something, which may be days later.
     resolve_p.add_argument("run_id", help="run directory name, or a path to one")
@@ -371,7 +371,7 @@ def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
 
 
 def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
-    # §17. Writes a roster from what is actually installed; asks nothing.
+    # Writes a roster from what is actually installed; asks nothing.
     init_p.add_argument("--force", action="store_true", help="overwrite an existing roster")
     init_p.add_argument("--out", default=None, help="write somewhere other than the default")
     init_p.add_argument(
@@ -719,7 +719,7 @@ def _specs_from_flags(
             if adapter is None:
                 raise UsageError(f"unknown cli: {cli!r} (known: {sorted(registry) or 'none'})")
             # An optional third slot names the model: `cli:lens:model`. The
-            # spec defines a friend as (cli, model, effort, lens) -- §8.1 --
+            # design defines a friend as (cli, model, effort, lens)
             # and without this the only way to set one is a roster file,
             # which has no flag to load it yet. That made the whole HTTP
             # transport unreachable from the CLI, since ollama has no

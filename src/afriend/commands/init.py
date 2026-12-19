@@ -1,6 +1,6 @@
 """`afriend init`: write a roster reflecting what is actually installed.
 
-§17: it "probes `$PATH`, checks auth, reads each CLI's own config where the
+It "probes `$PATH`, checks auth, reads each CLI's own config where the
 format is known, and writes a commented roster reflecting discovered reality
 -- a file to edit, not a wizard to answer."
 

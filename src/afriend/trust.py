@@ -33,7 +33,7 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}")
 # named file's body was spliced into the prompt sent to the provider. Same
 # charset, so the two paths accept exactly the same lenses.
 LENS_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
-# `lens="extracted"` is how the ledger marks a §14.2 extraction record, and
+# `lens="extracted"` is how the ledger marks an orchestrator-extraction record, and
 # resume._resumed_progress identifies already-applied extractions by exactly
 # that string. A friend whose lens was literally `extracted` therefore had its
 # ordinary critique claims counted as extraction progress, and the extraction
@@ -247,7 +247,7 @@ def contain_path(base: Path, candidate: Path) -> Path:
 
 
 def parse_unsafe_extra_args(raw: str | None, accepted: bool) -> list[str]:
-    """§13's escape hatch: arbitrary flags, command line only.
+    """The escape hatch: arbitrary flags, command line only.
 
     Two gates, both deliberate. It is refused without
     `--i-accept-unsandboxed`, because the flags this exists to pass are

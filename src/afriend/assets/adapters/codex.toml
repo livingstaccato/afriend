@@ -113,7 +113,7 @@ medium = ["--config", "model_reasoning_effort=medium"]
 high = ["--config", "model_reasoning_effort=high"]
 xhigh = ["--config", "model_reasoning_effort=xhigh"]
 
-# §14 auth markers, captured verbatim from a real failure on 2026-08-28
+# Auth markers, captured verbatim from a real failure on 2026-08-28
 # against codex 0.150.1. Provoked without touching real credentials: point
 # CODEX_HOME at an empty directory, so the CLI finds no auth of its own and
 # ~/.codex is neither read nor written.
@@ -153,7 +153,7 @@ stderr_contains = [
 ]
 remediation = "run `codex login`, or set CODEX_HOME to a directory holding valid credentials"
 
-# §12.2. codex has its own `--sandbox read-only`, which stops it writing and
+# codex has its own `--sandbox read-only`, which stops it writing and
 # does nothing about what it can read -- a friend told to open
 # ~/.ssh/id_ed25519 under read-only mode simply succeeds. Opting in adds the
 # read protection its own flag does not provide.

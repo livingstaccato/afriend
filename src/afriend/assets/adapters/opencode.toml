@@ -118,7 +118,7 @@ field = "error.data.message"
 type = "error"
 field = "error.message"
 
-# §12.2: opencode declares no readonly_argv, so it runs under OS-level
+# opencode declares no readonly_argv, so it runs under OS-level
 # confinement and must be told where its own configuration and credentials
 # live -- a sandbox missing a credential path does not fail loudly, it makes
 # the CLI look like a broken friend. Paths are the documented XDG locations
@@ -166,10 +166,10 @@ loopback_ephemeral_ports = true
 
 
 
-# §12.2: opencode runs confined, so it receives an allowlisted environment
+# opencode runs confined, so it receives an allowlisted environment
 # rather than the operator's whole shell. These are the variables it may
-# legitimately need -- its own provider credentials, which §12.3 already
-# accepts a friend can exfiltrate. Everything else is withheld, including
+# legitimately need -- its own provider credentials, which a friend
+# is accepted to be able to exfiltrate. Everything else is withheld, including
 # every OTHER service's token.
 #
 # Deliberately not exhaustive: guessing at a long list would re-open the hole
@@ -204,7 +204,7 @@ pass = [
   "HF_TOKEN",
 ]
 
-# §14's first structured auth marker, captured verbatim from a real failure:
+# The first structured auth marker, captured verbatim from a real failure:
 # a confined opencode with no provider credential in its allowlisted
 # environment answered with
 #
@@ -213,7 +213,7 @@ pass = [
 #     missing. Pass it using the 'apiKey' parameter or the
 #     GOOGLE_GENERATIVE_AI_API_KEY environment variable."}}}
 #
-# on stdout and exited 1. This is the shape §14 asks for -- the CLI's own
+# on stdout and exited 1. This is the preferred shape -- the CLI's own
 # structured output naming the failure, not a guessed stderr substring.
 # `providerID` is deliberately not matched: which provider is missing a key
 # is not what makes this an auth failure.

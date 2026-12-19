@@ -39,7 +39,7 @@ def carried_outcome(review: ReviewState, meta: dict[str, Any]) -> "CrossexamOutc
     """The previous iteration's outcome, rebuilt from what the run recorded.
 
     A `loop` iteration inherits states, verdicts, notes and discard
-    signatures (§7.3). None of that survives in memory across an
+    signatures. None of that survives in memory across an
     orchestrator halt, and all of it survives on disk: states and notes in
     `run.json`, verdicts in the ledger, and signatures are a pure function
     of the verdicts. Rebuilt rather than re-derived by re-judging, which

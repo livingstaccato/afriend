@@ -80,7 +80,7 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     fake_env = os.environ.get("AF_FAKE_FRIEND")
     fake_cmd = fake_env.split() if fake_env else None
     downgrades: list[str] = []
-    # §13's escape hatch. Parsed early so a bad value fails before any
+    # The escape hatch. Parsed early so a bad value fails before any
     # dispatch, and recorded as a downgrade because a run carrying
     # unvalidated flags has weaker guarantees than its friend table implies.
     extra_args = parse_unsafe_extra_args(args.unsafe_extra_args, args.i_accept_unsandboxed)
@@ -100,7 +100,7 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     for spec in specs:
         if spec.cli != "fake":
             validate_effort(registry[spec.cli], spec.effort, spec.model)
-    # §12.2: every friend that will run without OS confinement is named in
+    # Every friend that will run without OS confinement is named in
     # the report, whether that is because the operator overrode the refusal
     # or because the CLI has no read-only mode and one was available. A
     # weakened guarantee has to be visible in the artifact a human reads,

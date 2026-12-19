@@ -3,7 +3,7 @@
 # in the middle of base_argv, with build_argv appending flags after it.
 name = "agy"
 binary = "agy"
-# §12.2. `readonly_argv` being non-empty used to make this adapter both
+# `readonly_argv` being non-empty used to make this adapter both
 # "read-only" and "self-confining" by inference, and inference was all it
 # was: none of the flags it declared actually restricted the friend. It was
 # therefore the one shipped adapter running with no OS confinement and no
@@ -126,7 +126,7 @@ source = "harnesses/agy/afriend-reviewer.md"
 target = ".agents/agents/afriend-reviewer/agent.md"
 sha256 = "947843c36fc8f9e3793a32dccb435037ff3be287d383b0a943f5965e493372ab"
 
-# §12.2. agy has no invocation-local flag that restricts either writes or
+# agy has no invocation-local flag that restricts either writes or
 # reads -- both were measured, both succeeded -- so it runs under the OS
 # confinement every non-self-confining friend gets.
 #

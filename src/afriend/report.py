@@ -53,8 +53,8 @@ _MODEL_SOURCE_LABELS = MODEL_SOURCE_LABELS
 _PROVIDER_DISPLAY_NAMES = PROVIDER_DISPLAY_NAMES
 
 # The states where a reader has to see the argument rather than a label.
-# `deadlocked` is the one §7.2 names explicitly ("both sides quoted
-# verbatim"), but the same applies to a claim still contested when the run
+# `deadlocked` is the one that must show "both sides quoted
+# verbatim", but the same applies to a claim still contested when the run
 # stopped and to one no judge could verify: in all three the tool has
 # declined to decide, and hiding the reasoning behind a one-word state would
 # make that look like a decision.
@@ -319,7 +319,7 @@ def _render_verdict_sections(
     and -- for anything the judges could not settle -- what each side
     actually said.
 
-    §7.2 requires deadlocks be "reported as deadlocks with both sides quoted
+    Deadlocks must be "reported as deadlocks with both sides quoted
     verbatim, never resolved by majority or orchestrator preference". That is
     the whole reason this section exists rather than a state column alone: a
     reader has to be able to see the disagreement and decide, because nothing

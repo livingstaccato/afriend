@@ -1,7 +1,7 @@
-"""Run ceilings and the budget that enforces them -- spec §7.4.
+"""Run ceilings and the budget that enforces them.
 
 Hitting any ceiling is `budget-exhausted`: neither success nor convergence,
-and distinct from both. §7.6 puts it above every gate outcome in the exit
+and distinct from both. It outranks every gate outcome in the exit
 precedence, because a truncated run has not evaluated the gate -- a CI
 wrapper can then treat exit 11 as "retry" and exit 1 as "block" without
 having to guess which happened.
@@ -21,7 +21,7 @@ import math
 from .adapters import FriendSpec
 from .dispatch import KILL_GRACE_S
 
-# §7.4's defaults.
+# Default ceilings.
 DEFAULT_MAX_ROUNDS = 3
 DEFAULT_MAX_LOOP_ITERATIONS = 5
 DEFAULT_MAX_WALL_CLOCK_S = 7200
@@ -35,7 +35,7 @@ DEFAULT_MAX_WALL_CLOCK_S = 7200
 # between a slow round and a failed one.
 DEFAULT_MAX_CONCURRENCY = 8
 
-# The headroom factor in §7.4's derivation. Above 1.0 because a friend
+# The headroom factor in the derivation. Above 1.0 because a friend
 # process invocation counts even when it is a re-invocation after a resume,
 # and because a round may dispatch a successor claim's judges in addition to
 # the friends that produced it.
@@ -49,7 +49,7 @@ def derive_max_calls(
     max_rounds: int = DEFAULT_MAX_ROUNDS,
     max_loop_iterations: int = DEFAULT_MAX_LOOP_ITERATIONS,
 ) -> int:
-    """§7.4: `ceil(friends x max_rounds x max_loop_iterations x 1.5)`.
+    """`ceil(friends x max_rounds x max_loop_iterations x 1.5)`.
 
     `crossexam` passes `max_loop_iterations=1` -- it runs one iteration by
     definition, and budgeting it for five would make the ceiling
@@ -126,8 +126,8 @@ class Budget:
 def warn_if_unreachable(
     friends: int, max_rounds: int, max_calls: int, iterations: int = 1
 ) -> str | None:
-    """§7.4: "the runner emits a startup warning when configured ceilings
-    cannot accommodate the configured mode."
+    """A startup warning for when the configured ceilings cannot accommodate
+    the configured mode.
 
     Emitted at startup rather than discovered at round 3, so an operator who
     tightened `--max-calls` learns that the run cannot finish before paying

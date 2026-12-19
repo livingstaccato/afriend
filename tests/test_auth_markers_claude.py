@@ -1,4 +1,4 @@
-"""claude's auth marker, checked against its real captured failure (§14).
+"""claude's auth marker, checked against its real captured failure.
 
 Captured 2026-08-28. claude keeps credentials in the macOS Keychain, so there
 is no file to remove or copy: the failure was provoked by running it under

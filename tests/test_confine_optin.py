@@ -1,4 +1,4 @@
-"""OS confinement for a CLI that already has a read-only mode (§12.2).
+"""OS confinement for a CLI that already has a read-only mode.
 
 A read-only flag stops a friend WRITING and says nothing about what it may
 READ. Measured against the real codex on 2026-08-28: under its own

@@ -231,7 +231,7 @@ def _identity() -> str:
 
     Two friends running the SAME mode would otherwise emit byte-identical
     claims, which exact_merge collapses into one claim carrying both
-    origins -- leaving it with no independent judge at all (§7.1) and making
+    origins -- leaving it with no independent judge at all and making
     a crossexam test look broken for a reason that has nothing to do with
     crossexam. Real friends differ because the friends differ; deriving the
     identity from the prompt path reproduces that.
@@ -321,7 +321,7 @@ _JUDGEMENTS = {
         "refuted", "disputed", counter_evidence="src/auth.py:38 already guards this"
     ),
     # Dispositive on its face, but the judge could not check the evidence --
-    # §6.5 must downgrade this to `unproven` before anything counts it.
+    # The runner must downgrade this to `unproven` before anything counts it.
     "judge_unverifiable": lambda: _judge("refuted", "unverifiable"),
     "judge_amend": lambda: _judge("amended", amended_claim="the guard is weak, not missing"),
     # A well-formed but empty verdict set. Unlike a critique round there is
@@ -402,7 +402,7 @@ def _judgement_for(mode: str):
     A fake friend's mode travels in the LENS slot of `--friend fake:<mode>`,
     and a claim's ledger identity is `cli/lens` -- so two friends with the
     same mode would be one identity, which the runner refuses before any run
-    that judges (§8.1: a roster entry must be distinct).
+    that judges (a roster entry must be distinct).
 
     Matching by prefix means `judge_uphold_a` and `judge_uphold_b` behave
     identically while remaining two distinct friends.

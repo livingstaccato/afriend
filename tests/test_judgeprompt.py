@@ -1,7 +1,7 @@
-"""Tests for the blind claim slice and the judge prompt (spec §5, §5.1).
+"""Tests for the blind claim slice and the judge prompt.
 
-Two properties carry the weight here. Blindness is one: §5.1 names an exact
-field set and the rest must never reach a judge, `lens` included, because a
+Two properties carry the weight here. Blindness is one: an exact
+field set is allowed and the rest must never reach a judge, `lens` included, because a
 round-robin lens assignment identifies the author as surely as `origin`
 does. Structural integrity is the other: this is the one place one friend's
 untrusted output becomes another friend's prompt, so a claim must not be
@@ -60,7 +60,7 @@ def spec(lens="security"):
     )
 
 
-# --- §5.1 blindness --------------------------------------------------------
+# --- blindness --------------------------------------------------------
 
 
 def test_the_slice_carries_exactly_the_allowed_claim_fields():
@@ -73,7 +73,7 @@ def test_origin_never_reaches_a_judge():
 
 
 def test_lens_never_reaches_a_judge():
-    """§5.1's own finding: under round-robin assignment a lens is 1:1 with a
+    """The own finding: under round-robin assignment a lens is 1:1 with a
     friend, so rendering `lens` names the author as surely as `origin`."""
     rendered = judgeprompt.render_slice([claim(lens="assumptions")])
     assert "assumptions" not in rendered
@@ -86,7 +86,7 @@ def test_advisory_is_a_bare_boolean_not_a_lens_name():
 
 def test_a_field_added_to_claim_does_not_leak_by_default():
     """Rendering reads the allowlist, not the dataclass, so `supersedes` and
-    `round` -- real Claim fields that §5.1 omits -- stay out."""
+    `round` -- real Claim fields that the blind slice omits -- stay out."""
     entry = json.loads(judgeprompt.render_slice([claim()]))[0]
     assert "supersedes" not in entry
     assert "round" not in entry
@@ -199,7 +199,7 @@ def test_a_repo_scope_judge_is_told_the_repository_is_there():
     away. The friend HAD a read-only checkout -- isolation hands it one --
     and nothing in the prompt said so.
 
-    That is not merely wasted isolation. §6.5 downgrades a dispositive
+    That is not merely wasted isolation. The runner downgrades a dispositive
     verdict whose evidence is unverifiable to `unproven`, so a judge that
     does not know to look degrades its own verdict.
     """

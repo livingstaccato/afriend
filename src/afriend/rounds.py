@@ -515,7 +515,7 @@ def _classify_round_outcomes(
         # whole path exists to prevent.
         if tracker is not None:
             tracker.record(spec.name, outcome)
-        # §7.2: an auth failure is deterministic, so every remaining round
+        # An auth failure is deterministic, so every remaining round
         # and iteration would fail identically -- the caller should stop
         # scheduling more of them. Every result in this round is still
         # recorded and returned, though: this loop used to `raise` on the
@@ -589,7 +589,7 @@ def dispatch_round(
     to conceptually, but no file is written here -- see persist_result.
     """
     report = reporter if reporter is not None else disabled()
-    # §12.4: isolation is torn down at run end unless --keep. A
+    # Isolation is torn down at run end unless --keep. A
     # TemporaryDirectory would remove the tree regardless, leaving a "kept"
     # worktree registered at a path that no longer exists -- worse than not
     # keeping it. So --keep puts isolation inside the run directory, which

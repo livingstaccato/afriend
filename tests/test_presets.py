@@ -1,4 +1,4 @@
-"""Tests for effort presets (spec §10, §10.1, §18.8)."""
+"""Tests for effort presets."""
 
 import pytest
 
@@ -49,7 +49,7 @@ def test_every_selected_level_is_one_the_adapter_declares(registry):
 
 
 def test_gate_defaults_to_thorough():
-    """§7's mode table. It is the mode that fails a build."""
+    """The mode table. It is the mode that fails a build."""
     assert presets.default_preset("gate") == presets.THOROUGH
 
 

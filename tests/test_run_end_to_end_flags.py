@@ -1,4 +1,4 @@
-"""End-to-end coverage for §17's remaining flags."""
+"""End-to-end coverage for the remaining flags."""
 
 import json
 import subprocess
@@ -336,11 +336,11 @@ def test_frozen_resume_roster_still_validates_restored_provider_controls(monkeyp
         friends_module.roster_for_run(args, {}, None, [])
 
 
-# --- --model / --effort (§10.1 layer 4) ------------------------------------
+# --- --model / --effort (invocation flags outrank all) ------------------------------------
 
 
 def test_model_and_effort_override_everything(monkeypatch, tmp_path):
-    """Invocation flags are §10.1's strongest layer -- they outrank a roster
+    """Invocation flags are the strongest layer -- they outrank a roster
     entry's own values, which is what makes them layer 4 rather than
     another way of spelling the same thing."""
     roster = tmp_path / "roster.toml"
@@ -576,7 +576,7 @@ def test_require_friends_is_unenforced_when_unset(tmp_path):
 
 
 def test_keep_leaves_the_isolation_directory_behind(tmp_path):
-    """§12.4. A "kept" worktree at a path that no longer exists would be
+    """A "kept" worktree at a path that no longer exists would be
     worse than not keeping it, so isolation moves into the run directory,
     which persists."""
     run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:cwd_probe", "--keep")
@@ -590,7 +590,7 @@ def test_without_keep_nothing_survives(tmp_path):
     assert not (_run_dir(tmp_path) / "isolation").exists()
 
 
-# --- --unsafe-extra-args (§13) ---------------------------------------------
+# --- --unsafe-extra-args ---------------------------------------------
 
 
 def test_unsafe_extra_args_requires_the_acknowledgement(tmp_path):

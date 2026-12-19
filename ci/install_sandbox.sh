@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install and verify the Linux OS-confinement mechanism (spec §12.2).
+# Install and verify the Linux OS-confinement mechanism.
 #
 # Without this, tests/test_sandbox.py's real containment tests skip on every
 # Linux runner, and the bwrap path would only ever be exercised by whoever
@@ -44,5 +44,5 @@ if result.returncode != 0:
     print(f"bwrap failed: {result.stderr.strip()}", file=sys.stderr)
     print(f"argv was: {argv}", file=sys.stderr)
     sys.exit(1)
-print("bwrap works; §12.2 containment tests will run")
+print("bwrap works; containment tests will run")
 PY

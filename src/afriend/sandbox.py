@@ -1,11 +1,11 @@
-"""OS-level confinement for friends that cannot confine themselves -- §12.2.
+"""OS-level confinement for friends that cannot confine themselves.
 
 A friend reaches this module when it does not restrain itself -- which is
 two cases, not one. `opencode` declares no `readonly_argv` at all, so nothing
 it is handed restricts what it may touch. `agy` declares four flags, and each
 was measured to restrict nothing, so it opts into confinement while still
 declaring a read-only mode. `Adapter.needs_os_confinement` is the predicate;
-having a read-only mode is not it. §12.2 is blunt about why a working
+having a read-only mode is not it. A working
 directory is not a substitute:
 
     Changing cwd removes no authority; agent tools take absolute paths. An
@@ -18,7 +18,7 @@ CLI genuinely needs. If neither mechanism exists, the friend is refused;
 `--allow-unsandboxed-friend` overrides that and stamps the report.
 
 **This is an allowlist, deliberately.** A deny-list of sensitive paths would
-be the same shape the design rejected for flags (§13): it is direction-blind,
+be the same shape that was rejected for flags: it is direction-blind,
 and every path nobody thought of is permitted by default.
 
 **Confinement is not only the filesystem.** Two holes straight through the
@@ -89,7 +89,7 @@ now closed:
   - It buys less than the name suggests. A friend must reach its own model
     to work at all, so an allowlist admitting `api.openai.com` still admits
     the whole artifact leaving to OpenAI.
-* §12.3's original limit stands: a friend needs its own credentials to
+* The original limit stands: a friend needs its own credentials to
   authenticate, and any host on 443 -- its model provider included -- is
   reachable, so it can always exfiltrate those credentials and the artifact.
 
@@ -395,7 +395,7 @@ def darwin_profile(policy: SandboxPolicy) -> str:
 
     `(deny default)` first: everything not named below is refused. Outbound
     network is allowed on `policy.net_ports` only, because a friend that
-    cannot reach its model is not a friend -- see §12.3 on why that limit is
+    cannot reach its model is not a friend -- that limit is
     stated rather than solved.
     """
     reads = [
@@ -482,7 +482,7 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
     the operator has never created would then refuse a friend that would have
     worked. A missing path grants no access either way.
 
-    The network namespace is deliberately NOT unshared -- see §12.3. Egress
+    The network namespace is deliberately NOT unshared. Egress
     is filtered instead by the Landlock launcher `wrap` puts in front of this.
     """
     bwrap_bin = execresolve.safe_which(BWRAP) or BWRAP

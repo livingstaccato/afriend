@@ -1,10 +1,10 @@
-"""Loading a roster from a file -- spec §10, §13, §17.
+"""Loading a roster from a file.
 
 A roster file replaces repeating `--friend cli:lens` on every invocation. The
 machinery to turn one into FriendSpecs already existed in roster.resolve's
 `overrides` path; this is the reader that was missing.
 
-**§13's trust boundary is the whole design of this module.** A cloned
+**The trust boundary is the whole design of this module.** A cloned
 repository is hostile input, so:
 
 * Repo-local `.afriend/` is **never** loaded automatically. A
@@ -13,7 +13,7 @@ repository is hostile input, so:
   with `--roster`, which is an explicit act.
 * `~/.config/afriend/roster.toml` **is** trusted and is picked up
   automatically. That is the operator's own machine-wide configuration.
-* Entries supply **values only**, for the keys in §10, each validated by
+* Entries supply **values only**, for the documented keys, each validated by
   trust.validate_roster_entry. There is no mechanism for a file to inject a
   flag; `--unsafe-extra-args` exists only on the command line.
 
@@ -37,7 +37,7 @@ ROSTER_FILENAME = "roster.toml"
 
 
 def user_config_dir() -> Path:
-    """The trusted location, per §13."""
+    """The trusted location."""
     return configstore.user_config_dir()
 
 
@@ -88,7 +88,7 @@ def discover() -> Path | None:
     """The trusted user-level roster, if the operator has one.
 
     Deliberately does NOT look in the repository. See this module's docstring
-    and §13: a cloned repo must not be able to choose its own reviewers.
+    and the trust rule: a cloned repo must not be able to choose its own reviewers.
     """
     path = default_roster_path()
     return path if path.is_file() else None
@@ -97,8 +97,8 @@ def discover() -> Path | None:
 def render(entries: list[dict[str, Any]], notes: list[str] | None = None) -> str:
     """Write a roster file a human is expected to edit.
 
-    §17 calls for "a commented roster reflecting discovered reality -- a file
-    to edit, not a wizard to answer", so what comes back is the machine's
+    The roster is meant to be "a commented roster reflecting discovered reality --
+    a file to edit, not a wizard to answer", so what comes back is the machine's
     findings with the reasoning attached, not a minimal config.
     """
     lines = [

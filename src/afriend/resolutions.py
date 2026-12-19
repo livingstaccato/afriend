@@ -1,8 +1,8 @@
-"""Verifying a resolution, and deciding whether a gate is clear -- §6.4, §7.5.
+"""Verifying a resolution, and deciding whether a gate is clear.
 
 **A resolution is an attestation, and this module says so rather than
 implying more.** The runner cannot know that a defect was fixed; it can only
-check whether the location the author named actually changed. §6.4 is built
+check whether the location the author named actually changed. The module is built
 around that limit:
 
 * Comparing a whole-artifact hash is not validation. It has the same value
@@ -85,7 +85,7 @@ class Location:
 def parse_location(evidence: str) -> Location | None:
     """Pull a file location out of an evidence string, or None.
 
-    §6.4 requires that `evidence` name a location; prose alone leaves nothing
+    `evidence` must name a location; prose alone leaves nothing
     to verify. The first whitespace-delimited token is tried, so
     "src/auth.py:38 now checks exp" works as well as a bare path.
     """
@@ -336,7 +336,7 @@ def blocking_claims(
     states: dict[str, str],
     resolutions: list[Resolution],
 ) -> list[Claim]:
-    """The claims standing between this run and a clear gate -- §7.5.
+    """The claims standing between this run and a clear gate.
 
     Three things take a claim off the gate: `settled-refuted` (the judges
     agreed it was wrong), `superseded` (its successor carries the question),

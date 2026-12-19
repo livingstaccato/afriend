@@ -1,10 +1,10 @@
-"""ollama's auth markers are HTTP statuses, not captured stderr (§14).
+"""ollama's auth markers are HTTP statuses, not captured stderr.
 
 A local ollama has no credentials, so there is no auth failure to capture
 from it -- listing it beside the CLIs awaiting a real capture meant waiting
 for something that could never arrive. Behind an authenticating proxy it
 answers 401/403, and those are specified by RFC 9110 rather than chosen by a
-vendor, which is why declaring them is not the kind of guess §14 forbids.
+vendor, which is why declaring them is not the kind of guess that is forbidden.
 """
 
 from afriend import failures

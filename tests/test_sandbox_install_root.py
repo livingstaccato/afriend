@@ -1,4 +1,4 @@
-"""Which directory counts as a CLI's installation root (§12.2).
+"""Which directory counts as a CLI's installation root.
 
 `policy_for` grants the directory above `bin/` so a CLI can read its own
 libraries -- opencode keeps a 61MB `node_modules/` there. The rule was

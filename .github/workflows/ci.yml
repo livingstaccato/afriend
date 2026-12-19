@@ -105,7 +105,7 @@ jobs:
       - name: install wheel and run it
         run: ci/verify_wheel_install.sh
 
-      # Install the Linux OS-confinement mechanism (§12.2). Without it the
+      # Install the Linux OS-confinement mechanism. Without it the
       # real containment tests skip, and a skip looks exactly like a pass.
       - name: install sandbox mechanism
         run: ci/install_sandbox.sh

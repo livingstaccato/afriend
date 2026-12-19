@@ -80,8 +80,8 @@ def _base_meta(
     """run.json's common fields.
 
     `invocation` and `roster` exist for --resume: deterministic settings are
-    rebuilt from here because §4.2 requires the same response to produce the
-    same run. Invocation-local security grants are only audited here; resume
+    rebuilt from here because a resume has to produce the same run from the
+    same response. Invocation-local security grants are only audited here; resume
     validates them against an exact, explicit command-line re-assertion.
     """
     meta: dict[str, Any] = {
@@ -91,7 +91,7 @@ def _base_meta(
         "mode": args.mode,
         "profile": getattr(args, "profile", None),
         # The preset ACTUALLY used, not the flag: it defaults per mode (gate
-        # defaults to thorough, §7), so printing the flag would report
+        # defaults to thorough), so printing the flag would report
         # `None` for a run that emitted high-effort flags everywhere.
         "preset": preset,
         "roster_source": roster_source,
@@ -252,11 +252,11 @@ def validate_run_args(args: argparse.Namespace) -> tuple[argparse.Namespace, Pat
 
 
 def unresolved_loop_states(claims: list[Any], cross: Any, roster: list[str]) -> list[str]:
-    """Claim states §7.3 actually terminates on.
+    """Claim states a loop actually terminates on.
 
     Two kinds of claim are excluded, both for the same reason: a further
     iteration cannot change them, so waiting on them forces every loop to
-    its ceiling -- the failure §7.3's H4 correction exists to prevent,
+    its ceiling -- the failure the termination rule exists to prevent,
     arriving through two more doors.
 
     Advisory claims, because their lens deliberately does not demand a
@@ -286,7 +286,7 @@ def unresolved_loop_states(claims: list[Any], cross: Any, roster: list[str]) -> 
 
 
 def loop_is_done(streak: int, claims: list[Any], cross: Any, roster: list[str]) -> bool:
-    """§7.3's termination test, asked the same way from both places a loop
+    """The termination test, asked the same way from both places a loop
     iteration can end -- a normal one, and one resumed after an orchestrator
     halt. They drifted apart while there was a copy in each."""
     return loop_should_terminate(streak, unresolved_loop_states(claims, cross, roster))

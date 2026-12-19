@@ -135,7 +135,7 @@ def test_capability_is_derived_from_argv_not_defaults(registry, files):
     `readonly_argv = []`, so even a scope="repo" request emits no read-only
     flag and its real capability is False. Re-deriving the value as
     `scope == "repo"` would report it as confined when nothing confines it
-    -- which is why §12.2 makes opencode the one adapter that must run under
+    -- which is why opencode is the one adapter that must run under
     OS-level containment instead.
 
     This used doc-scope claude as its example until doc scope began emitting

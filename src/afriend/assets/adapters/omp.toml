@@ -163,7 +163,7 @@ high = ["--thinking", "high"]
 xhigh = ["--thinking", "xhigh"]
 max = ["--thinking", "max"]
 
-# §14 auth markers, captured live from omp v19.8.2 without touching real
+# Auth markers, captured live from omp v19.8.2 without touching real
 # credentials:
 #
 #   Credential-free state (empty PI_CODING_AGENT_DIR with explicit --model):
@@ -196,7 +196,7 @@ provider_error_contains = [
 ]
 remediation = "authenticate omp (interactive `omp`, then /login; or configure ~/.omp/agent/models.yml / agent.db); credentials stored in shell environment variables need --pass-env"
 
-# §12.2: omp's --tools allowlist confines WRITES only (the read probe read
+# omp's --tools allowlist confines WRITES only (the read probe read
 # /etc/hostname), so it runs under OS confinement with a read-only workdir.
 #
 # ~/.omp/agent is NOT mounted into the sandbox: omp opens SQLite WAL databases

@@ -147,8 +147,8 @@ def build_prompts(
 
 
 def extraction_candidates(result: SpawnResult) -> bool:
-    """Whether this failed result's raw text may be offered to §14.2
-    extraction.
+    """Whether this failed result's raw text may be offered to the
+    orchestrator-assisted extraction.
 
     Extraction is the path designed to pull meaning out of text nothing else
     could parse, which makes it precisely the wrong place to send a buffer
@@ -323,7 +323,7 @@ def _record_round_results(
         if result.input_truncated is not None:
             outcome.downgrades.append(f"{friend_key(spec)}: {result.input_truncated}")
         if result.failure_reason is not None:
-            # §14.2: repair is a pure transformation, so when it fails the
+            # Repair is a pure transformation, so when it fails the
             # only thing left that can read the raw text is something with
             # judgment. Under --merge=orchestrator this halts for extraction
             # rather than discarding whatever the friend actually found;

@@ -1,4 +1,4 @@
-"""Tests for failure classification and repeat detection (spec §14, §7.2).
+"""Tests for failure classification and repeat detection.
 
 The asymmetry between the two mechanisms is the point. Auth classification
 aborts the whole run, so it fires only on a marker an adapter declared;
@@ -43,12 +43,12 @@ def adapter(**auth):
     )
 
 
-# --- Classification (§14) --------------------------------------------------
+# --- Classification --------------------------------------------------
 
 
 def test_an_adapter_with_no_markers_never_classifies_auth():
     """The honest default. No shipped adapter has had a real auth failure
-    captured, and inventing a marker is exactly the stderr-guessing §14
+    captured, and inventing a marker is exactly the stderr-guessing the design
     rejects."""
     assert failures.classify(outcome(), adapter()) == failures.UNKNOWN
 
@@ -74,7 +74,7 @@ def test_a_success_is_never_auth():
 
 
 def test_a_timeout_is_never_auth():
-    """§14 gives timeout precedence over output inspection: a killed
+    """Timeout takes precedence over output inspection: a killed
     friend's truncated output must not enter any interpretation path."""
     killed = outcome(exit_code=41, timed_out=True)
     assert failures.classify(killed, adapter(exit_codes=(41,))) == failures.UNKNOWN
@@ -84,7 +84,7 @@ def test_an_unknown_adapter_classifies_nothing():
     assert failures.classify(outcome(), None) == failures.UNKNOWN
 
 
-# --- Repeat detection (§7.2's cost argument) -------------------------------
+# --- Repeat detection (the cost argument) -------------------------------
 
 
 def test_two_identical_failures_disable_a_friend():
@@ -214,7 +214,7 @@ def test_the_note_explains_why_it_stopped_dispatching():
 
 
 def test_the_abort_message_carries_adapter_remediation():
-    """§14: remediation is a message, not a command -- gemini's is a product
+    """Remediation is a message, not a command -- gemini's is a product
     migration behind a URL, not `gemini login`."""
     with_prose = adapter(exit_codes=(1,), remediation="Run `codex login` to sign in.")
     message = failures.auth_abort_message("codex-ops", with_prose)
@@ -272,7 +272,7 @@ def test_agy_ships_the_captured_marker():
     assert "agy" in agy.auth.remediation
 
 
-# --- opencode: the first structured auth marker (§14) -----------------------
+# --- opencode: the first structured auth marker -----------------------
 
 
 def _opencode():
@@ -295,9 +295,9 @@ def _opencode_payload(name="ProviderAuthError"):
 def test_opencodes_provider_auth_error_is_classified_as_auth():
     """Captured from a real confined run: opencode reached its provider with
     no credential in its allowlisted environment and said so in its own
-    structured output. §14 asks for exactly this shape -- the CLI naming the
+    structured output. That is exactly the right shape -- the CLI naming the
     failure itself -- rather than a guessed stderr substring. It is the first
-    marker of the kind §14 actually describes; agy's is a stderr sentence,
+    marker of the kind that is wanted; agy's is a stderr sentence,
     allowed only as a recorded divergence."""
     import dataclasses
 

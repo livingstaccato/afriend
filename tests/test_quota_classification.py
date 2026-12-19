@@ -76,7 +76,7 @@ def test_an_unrecognized_failure_is_never_guessed_into_quota():
 
 
 def test_a_timeout_is_never_a_quota():
-    """§14 gives timeout precedence: a killed friend's truncated output must
+    """Timeout takes precedence: a killed friend's truncated output must
     not enter any interpretation path, and a provider that was cut off did
     not tell us it was out of allowance."""
     outcome = _outcome(provider_error=QUOTA_TEXT, timed_out=True)

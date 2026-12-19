@@ -46,7 +46,7 @@ class PayloadContract:
     container_key: str
     # What to report when a payload validates but says nothing at all. This
     # is a *failure*, not an empty success: a friend that returns nothing and
-    # does not say so is failed (spec §7.3), and the message has to name the
+    # does not say so is failed, and the message has to name the
     # marker that would have made it a success for this payload kind.
     empty_message: str
     # An optional last resort for output the normal scan rejected: given one

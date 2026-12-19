@@ -1,4 +1,4 @@
-"""Effort presets -- spec §10, §10.1.
+"""Effort presets.
 
 **Inherit, don't override.** Each CLI carries a model and effort its owner
 chose deliberately; overriding silently produces surprise behaviour and
@@ -31,7 +31,7 @@ THOROUGH = "thorough"
 CHEAP = "cheap"
 PRESETS = (INHERIT, THOROUGH, CHEAP)
 
-# §7: `gate` defaults to thorough. It is the mode that fails a build, so
+# `gate` defaults to thorough. It is the mode that fails a build, so
 # spending more per friend is the right default there and nowhere else.
 DEFAULT_PRESET_FOR_MODE = {"gate": THOROUGH}
 
@@ -64,7 +64,7 @@ def effort_for(preset: str, adapter: Adapter) -> str | None:
 
 
 def unverifiable_note(preset: str, adapter: Adapter) -> str | None:
-    """A note for a friend whose effort cannot be confirmed (§18.8).
+    """A note for a friend whose effort cannot be confirmed.
 
     Returned rather than raised: the run should still happen. What must not
     happen is a report that implies `thorough` was honoured everywhere when

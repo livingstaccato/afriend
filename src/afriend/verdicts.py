@@ -1,4 +1,4 @@
-"""Claim state from a round's verdicts -- spec §7.1 and §7.2.
+"""Claim state from a round's verdicts.
 
 Pure functions over records. Nothing here dispatches, reads the filesystem,
 or knows what a round costs; that belongs to commands/crossexam.py. Keeping
@@ -7,14 +7,14 @@ was wrong twice, and they are only cheap to test while they stay pure.
 
 The two corrections worth knowing before changing anything here:
 
-**The originator casts no verdict and is not dispositive** (§7.1, finding
+**The originator casts no verdict and is not dispositive** (finding
 H1). An earlier design gave the claim's author a standing implicit `upheld`
 *inside* the dispositive set, which made `settled-refuted` -- the only state
 that clears a gate without hand-written work -- unreachable for every claim
 in every roster. The originator's position is provenance and a tie-break,
 never a vote.
 
-**Deadlock is terminal for loop purposes** (§7.3). Excluding it meant a
+**Deadlock is terminal for loop purposes**. Excluding it meant a
 single genuine disagreement -- precisely the outcome this tool exists to
 surface -- disabled loop termination permanently and forced every run to a
 ceiling.
@@ -47,28 +47,28 @@ UNPROVEN = "unproven"
 INCOMPLETE = "incomplete"
 DISCARDED = "discarded"
 
-# §7.2. `contested`, `unproven`, and `incomplete` are the non-terminal ones:
+# `contested`, `unproven`, and `incomplete` are the non-terminal ones:
 # they are the states a further round could still change.
 TERMINAL_STATES = frozenset({SETTLED_UPHELD, SETTLED_REFUTED, SUPERSEDED, DEADLOCKED, DISCARDED})
 
-# §7's gate: only settled-refuted clears a gate on its own. settled-upheld
+# The gate: only settled-refuted clears a gate on its own. settled-upheld
 # means the judges agreed the defect is real, which needs a Resolution, not
 # a pass. discarded means nobody could check -- two rounds of judges unable
 # to verify the evidence -- and a gate that passes on the strength of nobody
 # having looked is the failure this tool exists to prevent, so it needs a
 # Resolution too. This set held discarded until a crossexam of this file
-# pointed out that the comment above it, the spec, and the code gave three
-# different answers.
+# pointed out that the comment above it and the code gave different
+# answers.
 GATE_CLEARING_STATES = frozenset({SETTLED_REFUTED})
 
 # superseded neither clears a gate nor blocks one: the claim was rewritten
-# and its successor carries the question (§7.2 marks it "n/a"), so counting
+# and its successor carries the question (it reads "n/a"), so counting
 # the original as well would demand two resolutions for one defect.
 GATE_EXEMPT_STATES = frozenset({SUPERSEDED})
 
 
 def judges_for(claim: Claim, roster: Iterable[str]) -> list[str]:
-    """Roster minus the claim's originators (§7.1).
+    """Roster minus the claim's originators.
 
     `origin` is a list because an amended claim carries both its author and
     its amender, and corroborated claims accumulate every friend that raised
@@ -88,7 +88,7 @@ def judges_for(claim: Claim, roster: Iterable[str]) -> list[str]:
 
 
 def quorum_for(judges: Iterable[str]) -> int:
-    """min(2, |judges|) -- §7.1.
+    """min(2, |judges|).
 
     A one-judge roster still reaches a decision, but only through the
     stricter unanimity-plus-agreement branch in `state_for`.
@@ -130,7 +130,7 @@ def latest_per_judge(verdicts: Iterable[Verdict]) -> list[Verdict]:
 
     The newest verdict wins rather than the first: a judge that changed its
     mind after seeing the other side's reasoning (which round 3 shows it)
-    has said something newer, and the discard rule in §7.2 already depends
+    has said something newer, and the discard rule already depends
     on a verdict set that can change between rounds.
     """
     newest: dict[str, Verdict] = {}
@@ -149,10 +149,10 @@ def state_for(
     max_rounds: int,
     required_missing: bool = False,
 ) -> str:
-    """The claim's state at the end of a round -- §7.1's decision table.
+    """The claim's state at the end of a round -- the decision table.
 
     `required_missing` says one of THIS claim's judges never reported this
-    round (§7.2's M12 rule, per claim): below quorum *because a judge never
+    round (per claim): below quorum *because a judge never
     reported* is `incomplete`, which is a different problem from below
     quorum because judges declined to decide, which is `unproven`.
     """
@@ -184,7 +184,7 @@ def state_for(
     if len(judges) == 1:
         # A single judge cannot outvote the author: with only one, there is
         # no way to tell a wrong author from a wrong judge, so disagreement
-        # is a deadlock rather than a settlement (§7.1). Agreement with the
+        # is a deadlock rather than a settlement. Agreement with the
         # originator's position is required, and the originator's position
         # on its own claim is that it stands -- i.e. `upheld`.
         if kinds == {"upheld"}:
@@ -217,7 +217,7 @@ def state_for(
 def verdict_set_signature(verdicts: Iterable[Verdict], claim_id: str) -> _Signature:
     """A comparable fingerprint of one claim's verdicts.
 
-    §7.2's discard rule needs "unchanged verdict set across two consecutive
+    The discard rule needs "unchanged verdict set across two consecutive
     rounds", which requires comparing rounds without caring about ordering
     or which round number each verdict carries.
 
@@ -270,7 +270,7 @@ def should_discard(previous_signature: _Signature | None, current_signature: _Si
 
 
 def downgrade_unverifiable(verdict: Verdict) -> Verdict:
-    """§6.5's evidence symmetry: a dispositive verdict whose judge could not
+    """The evidence symmetry: a dispositive verdict whose judge could not
     locate or evaluate the cited evidence is downgraded to `unproven`.
 
     A judge that says "refuted, but I could not find the evidence" has not
@@ -321,15 +321,15 @@ def build_successor(
     round_no: int,
     taken: set[str] | None = None,
 ) -> tuple[Claim, str | None]:
-    """The `c-0007@2` a unanimous `amended` produces -- §6.1.
+    """The `c-0007@2` a unanimous `amended` produces.
 
     Direct callers receive a ValueError unless every amender supplied the
     same substantive wording. `state_for` normally prevents this function
     from being reached for conflicting proposals.
 
-    `origin` is the union of the prior version's origin and every amender
-    (§6.1): none of them is independent of the successor's wording, so all
-    are excluded from judging it (§7.1). With a small roster this can leave
+    `origin` is the union of the prior version's origin and every amender:
+    none of them is independent of the successor's wording, so all
+    are excluded from judging it. With a small roster this can leave
     a successor with no judges at all -- that is a real, visible outcome
     (it lands below quorum as `unproven`), not something to paper over by
     letting an author judge its own rewrite.
@@ -355,14 +355,14 @@ def build_successor(
 
 
 def round_is_dry(all_claims_were_aliases: bool, every_required_friend_ok: bool) -> bool:
-    """§7.3. A round is dry when every required friend completed successfully
+    """A round is dry when every required friend completed successfully
     *and* every claim it produced was an alias of one already known -- i.e.
     the round cost a full fan-out and learned nothing new."""
     return every_required_friend_ok and all_claims_were_aliases
 
 
 def next_streak(previous: int, failed: bool, dry: bool) -> int:
-    """§7.3's streak arithmetic. A failed round resets rather than counting:
+    """The streak arithmetic. A failed round resets rather than counting:
     a round that did not complete is not evidence of convergence."""
     if failed:
         return 0
@@ -370,7 +370,7 @@ def next_streak(previous: int, failed: bool, dry: bool) -> int:
 
 
 def loop_should_terminate(streak: int, claim_states: Iterable[str]) -> bool:
-    """§7.3: two dry rounds AND every non-advisory claim terminal.
+    """Two dry rounds AND every non-advisory claim terminal.
 
     `claim_states` must already exclude advisory claims: this sees only
     state strings and cannot tell. The runner filters through

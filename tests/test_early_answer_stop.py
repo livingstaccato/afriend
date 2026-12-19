@@ -1,4 +1,4 @@
-"""Waiting for a friend that has already answered (§11.3).
+"""Waiting for a friend that has already answered.
 
 agy, on its error path, writes its JSON and then does not exit until its own
 `--print-timeout` elapses. Measured across seven cross-examinations: eleven

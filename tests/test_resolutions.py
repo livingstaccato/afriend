@@ -1,6 +1,6 @@
-"""Tests for resolution verification and the gate rule (spec §6.4, §7.5).
+"""Tests for resolution verification and the gate rule.
 
-Weighted toward what §6.4 says a resolution is *not*: it is an attestation,
+Weighted toward what a resolution is *not*: it is an attestation,
 not proof, and the runner's only real check is whether the location the
 author named actually changed. Two rules carry the weight — a resolution is
 never rejected merely because the reviewed artifact is unchanged, and a
@@ -69,7 +69,7 @@ def test_trailing_prose_after_the_location_is_ignored():
 
 
 def test_prose_with_no_location_is_rejected():
-    """§6.4 requires evidence to name a location. Prose alone leaves nothing
+    """Evidence must name a location. Prose alone leaves nothing
     to verify, and treating a bare word as a filename would produce a
     confusing 'unverifiable' instead of an honest 'you named no location'."""
     assert resolutions.parse_location("I fixed it") is None
@@ -160,7 +160,7 @@ def test_a_deleted_file_reports_location_changed(repo, monkeypatch):
 
 
 def test_a_location_with_no_snapshot_is_unverifiable(tmp_path):
-    """Not invalid -- §6.4 is explicit that a location the runner cannot
+    """Not invalid -- a location the runner cannot
     reconstruct is unverifiable, and the report labels it an attestation."""
     verified = resolutions.verify_location(resolutions.Location("anything.py"), None, None)
     assert verified == resolutions.UNVERIFIABLE
@@ -254,7 +254,7 @@ def test_dispositions_that_claim_no_change_accept_an_unchanged_location(disposit
     assert resolutions.rejection_reason(disposition, resolutions.LOCATION_UNCHANGED) is None
 
 
-# --- §7.5 the gate ---------------------------------------------------------
+# --- the gate ---------------------------------------------------------
 
 
 def test_a_settled_upheld_claim_blocks_until_resolved():
@@ -285,7 +285,7 @@ def test_a_discarded_claim_blocks_the_gate():
     evidence. A gate that passed on that would pass on the strength of
     nobody having looked, which is the failure this tool exists to prevent.
     The set used to clear it; a crossexam of verdicts.py found the comment
-    above the set, the spec, and the code giving three different answers."""
+    above the set and the code giving different answers."""
     blocking = resolutions.blocking_claims(
         [claim()], {"c-0001@1": verdicts.DISCARDED}, resolutions=[]
     )
@@ -293,7 +293,7 @@ def test_a_discarded_claim_blocks_the_gate():
 
 
 def test_a_superseded_claim_is_exempt_rather_than_cleared():
-    """Rewritten; its successor carries the question (spec §7.2: "n/a").
+    """Rewritten; its successor carries the question ("n/a").
     Blocking the original too would demand two resolutions for one defect."""
     blocking = resolutions.blocking_claims(
         [claim()], {"c-0001@1": verdicts.SUPERSEDED}, resolutions=[]

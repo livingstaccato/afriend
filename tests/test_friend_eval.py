@@ -1,7 +1,7 @@
 """The friend eval's scorer, checked without a model call.
 
 `scripts/friend_eval.py` scores a live afriend run against the findings
-already known for revision 2 of the design spec. These exercise each scoring
+already known for revision 2 of the vendored design spec. These exercise each scoring
 method and every way a run or a mapping is refused, against two real crossexam
 runs of that artifact (claim records and final states only) and a fake judge.
 

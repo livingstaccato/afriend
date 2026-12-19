@@ -1,4 +1,4 @@
-"""pi's auth markers, checked against its two real captured failure shapes (§14).
+"""pi's auth markers, checked against its two real captured failure shapes.
 
 Both were provoked without touching real credentials, 2026-10-27, pi 1.4.0:
 
@@ -22,7 +22,7 @@ Both were provoked without touching real credentials, 2026-10-27, pi 1.4.0:
   the body's "type":"auth_error", a string a rate limit never contains.
 
 There is deliberately NO quota marker: no real exhaustion was provoked (that
-burns a paid allowance), and §14 forbids declaring markers from guesswork.
+burns a paid allowance), and markers are never declared from guesswork.
 An exhausted pi friend therefore classifies UNKNOWN -- visible as a failure,
 stopped after two identical rounds, and never mistaken for an auth abort.
 """

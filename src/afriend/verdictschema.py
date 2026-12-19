@@ -1,4 +1,4 @@
-"""The contract a judge's output must satisfy -- spec §6.2 and §6.5.
+"""The contract a judge's output must satisfy.
 
 The claim-side twin of claimschema. A judge is handed a slice of claims and
 must return one verdict per claim, naming the exact claim id it judged.
@@ -6,18 +6,18 @@ must return one verdict per claim, naming the exact claim id it judged.
 Two conditional requirements carry real weight and are enforced here rather
 than left to the prompt:
 
-**A `disputed` assessment requires `counter_evidence`** (§6.5). "I looked at
+**A `disputed` assessment requires `counter_evidence`**. "I looked at
 the cited evidence and it does not support the claim" is a factual assertion
 about a specific location; without naming what is actually there it is
 indistinguishable from disagreement, and the report has nothing to quote when
 it prints both sides of a deadlock verbatim.
 
-**An `amended` verdict requires `amended_claim`** (§6.2). Amending creates a
+**An `amended` verdict requires `amended_claim`**. Amending creates a
 successor claim (`c-0007@2`); a successor with no wording cannot be judged in
 the next round, and would leave both versions non-terminal forever.
 
 `evidence_assessment` is required only for the dispositive verdicts, which is
-exactly what §6.5 says carries it: a judge declaring a claim out-of-scope is
+exactly what carries it: a judge declaring a claim out-of-scope is
 not making a claim about the evidence at all.
 """
 
@@ -33,7 +33,7 @@ from .verdictsalvage import reshape_verdicts
 
 CONFIDENCES = ("high", "medium", "low")
 
-# §6.5. `unverifiable` is not a third opinion -- it downgrades whatever
+# `unverifiable` is not a third opinion -- it downgrades whatever
 # dispositive verdict it accompanies to `unproven` (see
 # verdicts.downgrade_unverifiable). It is accepted here so the judge can say
 # it honestly; the consequence is applied by the state machine, not by
@@ -126,7 +126,7 @@ def _validate_one(index: int, entry: object) -> list[str]:
             f"verdicts[{index}].evidence_assessment {assessment!r} not in {EVIDENCE_ASSESSMENTS}"
         )
     if verdict in DISPOSITIVE and not isinstance(assessment, str):
-        # §6.5: every dispositive verdict carries one. Without it there is no
+        # Every dispositive verdict carries one. Without it there is no
         # way to tell a judge that checked the evidence from one that did not.
         errors.append(
             f"verdicts[{index}].evidence_assessment is required for a "

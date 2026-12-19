@@ -282,7 +282,7 @@ def _prepare_run_context(
     )
     warning_seen = warn_doc_scope(artifact, downgrades, False)
 
-    # §7.4's ceilings, shared across every iteration of a `loop`.
+    # The ceilings, shared across every iteration of a `loop`.
     max_iterations = args.max_loop_iterations if args.mode == "loop" else 1
     budget = Budget(
         max_calls=(

@@ -238,10 +238,9 @@ def test_shipped_docs_never_invoke_a_bare_af_command():
     """The console script is `afriend`. `af` was the pre-packaging name and
     does not exist on anyone's PATH.
 
-    The retired design spec said `af` throughout, and the friend eval keeps
-    revision 2 of it verbatim as an artifact. Only the docs a *user* follows
-    are checked here, so a usage line copied from the spec cannot quietly ship
-    a command that fails with "command not found".
+    The friend eval keeps an old design artifact that says `af` throughout.
+    Only the docs a *user* follows are checked here, so a usage line copied
+    from an old document cannot quietly ship a command that fails with "command not found".
     """
     import re
 
@@ -271,7 +270,7 @@ def test_shipped_docs_do_not_call_implemented_features_absent():
     sentence that ages worst -- it tells a reader not to try something that
     works.
 
-    Caught the README claiming §14.2 extraction was absent two commits after
+    Caught the README claiming orchestrator-assisted extraction was absent two commits after
     it shipped: modes.md had been updated and the README had not.
 
     Scans PARAGRAPHS, not lines. Line-scoped, it had a blind spot the shape of

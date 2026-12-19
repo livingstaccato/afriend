@@ -1,4 +1,4 @@
-"""Network confinement of OS-confined friends -- §12.3.
+"""Network confinement of OS-confined friends.
 
 The unit tests check the pieces: the Landlock ruleset, the launcher's argv,
 which ports a friend's environment admits, the downgrade a kernel without

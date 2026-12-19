@@ -1,4 +1,4 @@
-"""What a run records about withheld environment variables (§12.2).
+"""What a run records about withheld environment variables.
 
 The list reaches run.json and report.md as the run's evidence that secrets
 were kept from executable friends, so it has to describe what dispatch will

@@ -2,7 +2,7 @@
 
 Adapters are data, not code, so adding a friend is adding a TOML file. The
 awkward parts encoded here are all verified CLI behaviors rather than
-speculation — see the spec's "verified invocation traps" section.
+speculation.
 """
 
 from dataclasses import dataclass, field
@@ -173,7 +173,7 @@ class Adapter:
     # Schema and effort routes other than a plain flag: effort read back from
     # the output, effort as a model variant, and HTTP request-body fields.
     controls: OutputControls = field(default_factory=OutputControls)
-    # §12.2: paths this CLI genuinely needs to read when it runs under OS
+    # Paths this CLI genuinely needs to read when it runs under OS
     # confinement -- its configuration and credential locations. Declared
     # per-adapter rather than guessed, because a sandbox missing a
     # credential path does not fail loudly: the CLI starts, fails to
@@ -185,7 +185,7 @@ class Adapter:
     # one and is confined anyway, because its flags were measured and none
     # of them restricted anything. See `needs_os_confinement`.
     sandbox_read: tuple[str, ...] = ()
-    # §12.2: paths this CLI must WRITE to in order to start at all, outside
+    # Paths this CLI must WRITE to in order to start at all, outside
     # its isolation directory. opencode earned one by dying without a
     # writable log directory, and then stopped needing it once
     # `childenv.private_dirs` pointed its state at a private directory
@@ -234,19 +234,19 @@ class Adapter:
     # Linux, and the run records the range. Ports below it -- metadata on 80,
     # SSH, databases, dev servers -- stay closed. See netpolicy.
     sandbox_loopback_ephemeral: bool = False
-    # §14: where this CLI's own structured output says "not authenticated".
+    # Where this CLI's own structured output says "not authenticated".
     # Empty means unclassifiable, which is the honest default until someone
     # captures a real auth failure -- guessing at stderr substrings is what
-    # §14 explicitly rejects.
+    # is rejected.
     auth: "AuthMarkers" = field(default_factory=lambda: AuthMarkers())
     # The same marker shape, for a different verdict. An exhausted quota is
     # not a broken credential: re-running fixes nothing, but a different
     # model on a separate allowance, or a different provider, may. Kept
     # apart from `auth` because auth aborts the whole run and this must not.
     quota: "AuthMarkers" = field(default_factory=lambda: AuthMarkers())
-    # §12.2: environment variables this CLI genuinely needs when it runs
-    # confined. Its own credentials, essentially -- §12.3 already accepts
-    # that a friend can exfiltrate those. Everything else is withheld.
+    # Environment variables this CLI genuinely needs when it runs
+    # confined. Its own credentials, essentially -- a friend
+    # exfiltrating those is an accepted limit. Everything else is withheld.
     env_pass: tuple[str, ...] = ()
     # Flags this CLI needs in DOC scope, where its working directory holds a
     # copy of the artifact and nothing else. Some CLIs refuse to start
@@ -856,7 +856,7 @@ def friend_key(spec: FriendSpec) -> str:
     Deliberately NOT `spec.name`: names carry a positional index
     (`codex-ops-0`) that the ledger does not, and a resumed or looped run
     must recognise its own earlier claims. The roster unit is
-    `(cli, model, effort, lens)` (§8.1), so model and effort are part of the
+    `(cli, model, effort, lens)`, so model and effort are part of the
     identity whenever they are set: two models on one CLI under one lens
     are two judges. They were one until a crossexam of verdicts.py showed
     what that cost -- quorum counted both, `latest_per_judge` kept one, and

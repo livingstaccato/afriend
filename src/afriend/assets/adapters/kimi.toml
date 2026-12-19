@@ -151,7 +151,7 @@ match_field = "role"
 type = "assistant"
 field = "content"
 
-# §14 auth markers, both captured live from kimi 2.5.0:
+# Auth markers, both captured live from kimi 2.5.0:
 #
 #   Credentials present but rejected (a stale key against Verda's real
 #   endpoint): exit 1, stdout holds only the version line, and stderr is
@@ -175,7 +175,7 @@ field = "content"
 stderr_contains = ["provider.auth_error"]
 remediation = "authenticate kimi (interactive `kimi`, then /login; or a [providers.<name>] api_key in ~/.kimi-code/config.toml); a key read through api_key_env must be passed to a confined friend with --pass-env"
 
-# §12.2: kimi's allowlist confines WRITES only (the read probe above), so it
+# kimi's allowlist confines WRITES only (the read probe above), so it
 # runs under OS confinement with a read-only working directory.
 #
 # Not the operator's ~/.kimi-code: kimi 2.5.0 has no ephemeral-session flag

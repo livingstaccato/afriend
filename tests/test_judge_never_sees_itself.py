@@ -1,7 +1,7 @@
-"""A judge must never be shown its own prior verdict (§5.1).
+"""A judge must never be shown its own prior verdict.
 
 `_prior_verdicts_by_claim` de-duplicates each judge across rounds and the
-same result was handed to every judge in the round. §5.1 strips the judge's
+same result was handed to every judge in the round. Blind rendering strips the judge's
 name, so from the first round that carries prior verdicts a judge weighing
 "what did the others conclude" read its OWN earlier opinion back as an
 independent anonymous reviewer.

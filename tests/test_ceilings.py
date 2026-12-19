@@ -1,6 +1,6 @@
-"""Tests for run ceilings (spec §7.4).
+"""Tests for run ceilings.
 
-The one that matters is the derivation. §7.4 exists because version 2 of the
+The one that matters is the derivation. It exists because version 2 of the
 design hard-coded `--max-calls = 60`, which is exactly `4 x 3 x 5` -- so the
 shipped defaults tripped their own ceiling the moment a fourth friend was
 present, converting a normal run into a truncated one.
@@ -14,7 +14,7 @@ def test_max_calls_is_derived_from_the_roster():
 
 
 def test_the_default_configuration_does_not_trip_its_own_ceiling():
-    """The regression §7.4 was written for. A four-friend roster over three
+    """The regression the derivation was written for. A four-friend roster over three
     rounds and five iterations needs 60 calls; a ceiling of exactly 60 leaves
     no headroom for a single re-invocation."""
     for friends in range(1, 9):

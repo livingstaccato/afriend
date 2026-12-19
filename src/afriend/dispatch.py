@@ -42,7 +42,7 @@ from .trust import check_denied_values, strip_outer_readonly_argv
 
 _DispatchResult = tuple[FriendSpec, Capability, SpawnResult, ExternalToolPolicy]
 
-# Spec §11.3: the runner's own kill deadline must be strictly greater than a
+# The runner's own kill deadline must be strictly greater than a
 # friend's configured --timeout, so a CLI with its own internal timeout
 # (agy --print-timeout, set by build_argv to exactly `spec.timeout` -- see
 # adapters.build_argv) gets the chance to report its own timeout cleanly and
@@ -203,7 +203,7 @@ def _exception_outcome(argv: list[str], exc: BaseException) -> SpawnResult:
 
 
 def _refused_unsandboxed(argv: list[str], spec: FriendSpec, adapter: Adapter) -> SpawnResult:
-    """§12.2's refusal: this friend cannot confine itself and the OS offers
+    """The refusal: this friend cannot confine itself and the OS offers
     no way to confine it.
 
     Refused as a FAILED FRIEND rather than a raised error, deliberately. One
@@ -405,7 +405,7 @@ def _dispatch(
     unbounded.
 
     The kill deadline handed to run_process is `spec.timeout + KILL_GRACE_S`,
-    strictly greater than `spec.timeout` itself -- spec §11.3. Adapters with
+    strictly greater than `spec.timeout` itself. Adapters with
     an internal_timeout_flag (agy) have that CLI's OWN timeout set to
     exactly `spec.timeout` by build_argv (see adapters.build_argv), so the
     two deadlines can never collide: the CLI gets the chance to report its
@@ -509,7 +509,7 @@ def _dispatch(
         # exit 71 from the wrapper. A missing agent CLI is the single most
         # common setup problem this tool has; its message must not degrade
         # because the friend happened to need confinement.
-        # §12.2, for EVERY exec friend and not only the confined ones. A
+        # Applies to EVERY exec friend and not only the confined ones. A
         # read-only flag stops a CLI writing files; it does nothing about
         # what it can read out of its own environment, and an artifact that
         # talks a friend into echoing `env` exfiltrates every token the
@@ -532,7 +532,7 @@ def _dispatch(
         self_confines = adapter.is_self_confining
         isolate = binary_present and _isolates_external_tools(adapter, capability)
         if binary_present and adapter.needs_os_confinement:
-            # §12.2. Two ways in, and they carry different consequences.
+            # Two ways in, and they carry different consequences.
             #
             # A CLI with NO read-only mode enforces nothing on its own, and
             # cwd is not containment -- an artifact telling it to read
@@ -657,7 +657,7 @@ def _dispatch(
         # write-protected but not OS-confined -- the audit artifact asserting
         # the exact property the run had just lost.
         #
-        # §13's extra args: the runner cannot know what an unvalidated flag
+        # Extra args: the runner cannot know what an unvalidated flag
         # does, and it may well have re-enabled writes, so the honest report
         # is that read-only was not verified rather than that the flag the
         # adapter emitted is still in force.

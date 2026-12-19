@@ -1,4 +1,4 @@
-"""What a run records about friends the OS has to confine -- §12.2, §12.3.
+"""What a run records about friends the OS has to confine.
 
 Split from commands/run.py for the line cap. It is also one concern: every
 weakened guarantee a confined friend introduces belongs in the artifact a
@@ -93,7 +93,7 @@ def confinement_downgrades(
             "environment is still filtered."
         )
     if mechanism == sandbox.BWRAP:
-        # §12.3: bwrap shares the host network, and only Landlock filters
+        # Bwrap shares the host network, and only Landlock filters
         # it. A kernel that cannot is not a reason to refuse a friend whose
         # network was never filtered before -- but what stays reachable is
         # named here rather than left to the docs.

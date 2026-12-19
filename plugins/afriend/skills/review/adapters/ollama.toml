@@ -44,7 +44,7 @@ medium = ['"medium"']
 high = ['"high"']
 max = ['"max"']
 
-# §14. ollama was listed for a long time as "no auth marker captured yet",
+# ollama was listed for a long time as "no auth marker captured yet",
 # alongside the CLIs whose markers genuinely had to be observed. That was a
 # category error: a local ollama has no credentials, so there is no auth
 # failure to capture from it, and waiting for one meant waiting forever.
