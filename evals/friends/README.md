@@ -3,10 +3,10 @@
 The activation evals in `plugins/afriend/evals/` ask whether a host selects
 the right afriend skill. This one asks whether the friends find real defects.
 
-It replays a review that already happened. Revision 2 of
-`docs/superpowers/specs/2026-08-22-adversarial-friends-design.md` was reviewed
-by independent friends, and revision 3's section 19 records every finding and
-how it was settled. `ground-truth.json` is that record: 21 review findings, and
+It replays a review that already happened. Revision 2 of the design spec, now
+`docs/design-spec.md`, was reviewed by independent friends, and revision 3's
+section 19 records every finding and how it was settled. Revision 2 is read from
+git history at the commit and former path `provenance.json` records. `ground-truth.json` is that record: 21 review findings, and
 13 items of v2's own backlog that v3 folded in. `provenance.json` names the
 commit and digest of revision 2.
 

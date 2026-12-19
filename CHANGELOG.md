@@ -26,6 +26,13 @@ CLI's own dependencies are readable without widening the grant past that one
 package. Layouts that hoist dependencies beside the package (bun or yarn
 global, pnpm's store, a local `npm i`) are not covered yet.
 
+**Internal planning docs removed.** The implementation plans, review records,
+verification reports and feature design specs under `docs/superpowers/` were
+working notes, not user documentation, and are no longer in the tree; git
+history keeps them. The approved design spec moved to `docs/design-spec.md`,
+which the `§N` markers in the code refer to. The friend eval still rebuilds its
+artifact from the commit `evals/friends/provenance.json` names.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over
@@ -2456,4 +2463,4 @@ repository does not get to choose who reviews it.
   per-claim state and the run-level `incomplete` flag already say it, and a
   third spelling is one more thing to keep true.
 
-See `docs/superpowers/specs/` for the design and its recorded divergences.
+See `docs/design-spec.md` for the design and its recorded divergences.
