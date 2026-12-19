@@ -779,7 +779,10 @@ def persist_result(
         # Additive and absent when nothing was found; the report renders the
         # hint from it, so the validated `status` line keeps its shape.
         **(
-            {"blocked_ports": list(outcome.blocked_ports)}
+            {
+                "blocked_ports": list(outcome.blocked_ports),
+                "provider_ports": list(outcome.provider_ports),
+            }
             if outcome.blocked_ports and failure_reason is not None
             else {}
         ),

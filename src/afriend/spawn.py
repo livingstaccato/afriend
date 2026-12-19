@@ -198,6 +198,9 @@ class SpawnResult:
     # Ports outside that set which a FAILED filtered friend's own error names
     # as refused (egresshint). Advice for the report; it widens nothing.
     blocked_ports: tuple[int, ...] = ()
+    # The provider's own configured ports at dispatch, so the hint's
+    # `providers set-ports` (which replaces the list) can keep them.
+    provider_ports: tuple[int, ...] = ()
 
 
 def _early_failure(

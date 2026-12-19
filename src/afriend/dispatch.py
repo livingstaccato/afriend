@@ -619,5 +619,5 @@ def _dispatch(
     outcome.os_confined = os_confined
     outcome.network_egress, outcome.allowed_ports, outcome.allowed_port_ranges = network
     # Read back, never acted on: only the user can widen a later run's ports.
-    outcome.blocked_ports = egresshint.for_outcome(outcome)
+    egresshint.annotate(outcome, authority_policy.provider_ports(spec.cli))
     return spec, capability, outcome, provider_policy

@@ -289,3 +289,30 @@ def test_the_hint_never_echoes_captured_text():
     text = egresshint.hint(ports, "pi")
     assert "llm.internal" not in text
     assert "http" not in text
+
+
+# --- the kept command preserves the provider's configured ports ---------------
+
+
+def test_the_kept_command_preserves_already_configured_ports():
+    """`set-ports` replaces the provider's list, so the hint must carry the
+    ports already there or following it would silently drop them."""
+    text = egresshint.hint((8080,), "pi", configured=(11434,))
+    assert "afriend providers set-ports pi 8080,11434 (kept)" in text
+    # The one-run flag names only what was blocked.
+    assert "allow it with --allow-port 8080 (this run)" in text
+
+
+def test_the_kept_command_with_no_configured_ports_lists_only_the_blocked_one():
+    text = egresshint.hint((8080,), "pi", configured=())
+    assert "afriend providers set-ports pi 8080 (kept)" in text
+
+
+def test_a_blocked_port_already_in_the_configured_list_is_not_repeated():
+    text = egresshint.hint((8080, 9000), "pi", configured=(9000, 11434, 8080))
+    assert "afriend providers set-ports pi 8080,9000,11434 (kept)" in text
+
+
+def test_invalid_configured_ports_are_dropped_from_the_kept_command():
+    text = egresshint.hint((8080,), "pi", configured=(0, 70000, True, 11434))  # type: ignore[arg-type]
+    assert "afriend providers set-ports pi 8080,11434 (kept)" in text

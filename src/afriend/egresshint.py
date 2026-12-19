@@ -91,6 +91,10 @@ _CURL_FAILED_RE = re.compile(r"\bFailed to connect to \S+ port " + _PORT)
 _PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
+def _int_port(value: object) -> TypeGuard[int]:
+    return type(value) is int and 1 <= value <= 65535
+
+
 def _valid(port: int | None) -> int | None:
     return port if port is not None and 1 <= port <= 65535 else None
 
@@ -169,11 +173,24 @@ def for_outcome(outcome: "SpawnResult") -> tuple[int, ...]:
     )
 
 
-def hint(ports: Iterable[int], provider: object) -> str:
-    """The report line for blocked `ports`; built from digits and a checked name."""
-    listed = sorted({port for port in ports if _valid(port) is not None})
+def annotate(outcome: "SpawnResult", provider_ports: Iterable[int]) -> None:
+    """Record blocked ports, and the provider's own configured ports the
+    kept command must preserve, on a dispatched friend's result."""
+    outcome.blocked_ports = for_outcome(outcome)
+    outcome.provider_ports = tuple(provider_ports)
+
+
+def hint(ports: Iterable[int], provider: object, configured: Iterable[int] = ()) -> str:
+    """The report line for blocked `ports`; built from digits and a checked name.
+
+    `configured` is the provider's own `set-ports` list. That command
+    replaces the list, so the kept command names it merged with the blocked
+    ports -- following the hint must not drop a port already configured.
+    """
+    listed = sorted({port for port in ports if _int_port(port)})
+    kept = sorted(set(listed) | {port for port in configured if _int_port(port)})
     name = provider if isinstance(provider, str) and _PROVIDER_RE.fullmatch(provider) else None
-    keep = f"afriend providers set-ports {name or '<provider>'} {','.join(map(str, listed))}"
+    keep = f"afriend providers set-ports {name or '<provider>'} {','.join(map(str, kept))}"
     flags = " ".join(f"--allow-port {port}" for port in listed)
     if len(listed) == 1:
         text = (
@@ -190,10 +207,6 @@ def hint(ports: Iterable[int], provider: object) -> str:
     return text
 
 
-def _int_port(value: object) -> TypeGuard[int]:
-    return type(value) is int and 1 <= value <= 65535
-
-
 def check_recorded(row: Mapping[str, object]) -> str | None:
     """Why a saved friend row's `blocked_ports` cannot be true, or None.
 
@@ -202,7 +215,7 @@ def check_recorded(row: Mapping[str, object]) -> str | None:
     port the friend already had.
     """
     if "blocked_ports" not in row:
-        return None
+        return "provider_ports needs blocked_ports" if "provider_ports" in row else None
     raw = row["blocked_ports"]
     ports = [port for port in raw if _int_port(port)] if type(raw) is list else []
     if type(raw) is not list or not raw or len(ports) != len(raw):
@@ -224,6 +237,17 @@ def check_recorded(row: Mapping[str, object]) -> str | None:
             for span in spans
         ):
             return "blocked_ports names a port inside an allowed range"
+    if "provider_ports" in row:
+        configured = row["provider_ports"]
+        valid = [port for port in configured if _int_port(port)] if type(configured) is list else []
+        if (
+            type(configured) is not list
+            or len(valid) != len(configured)
+            or valid != sorted(set(valid))
+            or not isinstance(allowed, list)
+            or any(port not in allowed for port in valid)
+        ):
+            return "provider_ports must be sorted, unique ports the friend was allowed"
     return None
 
 
@@ -236,7 +260,16 @@ def recorded(row: Mapping[str, object]) -> tuple[int, ...]:
     return tuple(port for port in raw if _int_port(port))
 
 
+def recorded_provider_ports(row: Mapping[str, object]) -> tuple[int, ...]:
+    """A row's configured provider ports, or () when absent or invalid."""
+    raw = row.get("provider_ports")
+    if not recorded(row) or type(raw) is not list:
+        return ()
+    return tuple(port for port in raw if _int_port(port))
+
+
 def row_hint(row: Mapping[str, object]) -> str | None:
     """The hint for a saved friend row, built only from validated digits."""
     ports = recorded(row)
-    return hint(ports, row.get("provider", row.get("cli"))) if ports else None
+    provider = row.get("provider", row.get("cli"))
+    return hint(ports, provider, recorded_provider_ports(row)) if ports else None

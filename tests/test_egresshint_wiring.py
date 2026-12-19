@@ -240,3 +240,81 @@ def test_dispatch_leaves_blocked_ports_empty_for_a_friend_that_succeeded(tmp_pat
         _spec_for(), tmp_path, registry, None, prompt, tmp_path / "s.json"
     )
     assert outcome.blocked_ports == ()
+
+
+def test_a_failed_friend_row_records_its_providers_configured_ports(tmp_path):
+    outcome = _outcome(failed=True)
+    outcome.allowed_ports = (53, 443, 11434)
+    outcome.provider_ports = (11434,)
+    row = _persist(tmp_path, outcome)
+    assert row["provider_ports"] == [11434]
+    assert runmeta_contract.normalize_friend_rows([row], {"pi-ops-0"})[0]["provider_ports"] == [
+        11434
+    ]
+
+
+def test_no_provider_ports_field_without_blocked_ports(tmp_path):
+    outcome = _outcome(failed=True, blocked=())
+    outcome.provider_ports = (11434,)
+    assert "provider_ports" not in _persist(tmp_path, outcome)
+
+
+@pytest.mark.parametrize("bad", [[0], ["11434"], "11434", [11434, 11434], [9999]])
+def test_run_json_rejects_malformed_provider_ports(bad):
+    """Configured ports were allowed, so each must be in allowed_ports."""
+    with pytest.raises(UsageError, match="provider_ports"):
+        runmeta_contract.normalize_friend_rows(
+            [_row(allowed_ports=[53, 443, 11434], blocked_ports=[8080], provider_ports=bad)],
+            {"pi-ops-0"},
+        )
+
+
+def test_run_json_rejects_provider_ports_without_blocked_ports():
+    with pytest.raises(UsageError, match="provider_ports"):
+        runmeta_contract.normalize_friend_rows(
+            [_row(allowed_ports=[53, 443, 11434], provider_ports=[11434])], {"pi-ops-0"}
+        )
+
+
+def test_report_and_status_keep_the_providers_configured_ports(tmp_path, capsys):
+    row = _row(allowed_ports=[53, 443, 11434], blocked_ports=[8080], provider_ports=[11434])
+    text = "\n".join(report._friends_section_lines({"friends": [row]}))
+    assert "afriend providers set-ports pi 8080,11434 (kept)" in text
+    root = tmp_path / "runs"
+    _status_run(root, row)
+    assert status.cmd_status(_args("run-status", out=root)) == 0
+    assert "afriend providers set-ports pi 8080,11434 (kept)" in capsys.readouterr().out
+
+
+def test_dispatch_records_only_the_providers_own_configured_ports(tmp_path, monkeypatch):
+    """Not the run's --allow-port nor the all-provider defaults: those are not
+    in the provider's set-ports list, so they must not be written into it."""
+    from test_sandbox import _spec_for, _unconfinable_adapter
+
+    from afriend import dispatch, egresshint
+    from afriend.authority import AuthorityPolicy
+
+    def _fake_run(argv, *_a, **_k):
+        result = _outcome(failed=True)
+        result.argv = argv
+        return result
+
+    monkeypatch.setattr(dispatch, "run_process", _fake_run)
+    monkeypatch.setattr(egresshint, "for_outcome", lambda _o: (8080,))
+    authority = AuthorityPolicy(
+        run_net_ports=(9000,), user_net_ports=(("*", (8443,)), ("unconfinable", (11434,)))
+    )
+    registry = {"unconfinable": _unconfinable_adapter(binary=sys.executable)}
+    prompt = tmp_path / "p.prompt"
+    prompt.write_text("hi")
+    _spec, _cap, outcome, _policy = dispatch._dispatch(
+        _spec_for(),
+        tmp_path,
+        registry,
+        None,
+        prompt,
+        tmp_path / "s.json",
+        authority_policy=authority,
+    )
+    assert outcome.blocked_ports == (8080,)
+    assert outcome.provider_ports == (11434,)

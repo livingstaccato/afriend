@@ -370,10 +370,11 @@ flags. For a host agent recovering the run:
 
 1. Name the port and the provider and ask the user. Do not add the port or
    rerun with it unasked.
-2. Offer both scopes: `--allow-port N` for one run, or
+2. Offer both scopes: `--allow-port N` for one run, or the printed
    `afriend providers set-ports <provider> ...` to keep it. `set-ports`
-   **replaces** that provider's extra ports, so include the ones
-   `afriend providers list` already shows.
+   replaces that provider's extra ports, so the printed command already lists
+   the ones configured when the friend ran, merged with the blocked port
+   (for example `set-ports pi 8080,11434` when 11434 was set).
 3. Say where the port came from: the friend's own error output, which the
    artifact under review can influence. A port the user does not recognise
    as the provider's endpoint or proxy is a reason to decline.

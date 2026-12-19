@@ -33,7 +33,9 @@ spellings), the friend's run.json row gains `blocked_ports`, and its status in
 report.md and `afriend status` adds `network: a connection to port 8080 was
 blocked by the egress policy; allow it with --allow-port 8080 (this run) or
 afriend providers set-ports <provider> 8080 (kept)`, with a cloud-metadata
-warning for port 80. Only the digits come from the friend's output; a port
+warning for port 80. Because `set-ports` replaces a provider's list, the kept
+command also names the ports that provider already had configured (recorded
+as `provider_ports`), so following it drops nothing. Only the digits come from the friend's output; a port
 that was already allowed is never suggested. Nothing is allowed automatically:
 the review skill now tells the host agent to ask the user, name the port and
 provider, and start a new run on a yes. Clients that print no port (Python's
