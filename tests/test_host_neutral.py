@@ -14,10 +14,11 @@ remedies that work for that host.
 from dataclasses import replace
 import json
 from pathlib import Path
+import shutil
 
 import pytest
 
-from afriend import adapters, readiness, roster
+from afriend import adapters, execresolve, readiness, roster
 from afriend.authority import AuthorityPolicy
 from afriend.cliargs import build_parser
 from afriend.commands import friends as friends_module
@@ -93,11 +94,15 @@ def _only(monkeypatch, host):
             {name: ProviderSetting(enabled=name == host, model=None) for name in registry}
         ),
     )
+    real_git = shutil.which("git")
     monkeypatch.setattr(
         friends_module.execresolve,
         "safe_which",
-        lambda name: f"/usr/bin/{name}" if name == host else None,
+        lambda name: real_git if name == "git" else f"/usr/bin/{name}" if name == host else None,
     )
+    # `execresolve` caches the git lookup for the process; restore whatever
+    # it held so this file cannot leave a stale answer for later tests.
+    monkeypatch.setattr(execresolve, "_git_cache", execresolve._git_cache)
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
     if host in MARKERS:
         monkeypatch.setenv(MARKERS[host], "session")
