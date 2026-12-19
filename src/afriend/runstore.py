@@ -44,6 +44,31 @@ from .secureio import (
 from .trust import contain_path
 
 
+def run_lock_is_held(run_dir: Path, *, root: Path) -> bool:
+    """Report whether a live writer holds ``run_dir/.lock``, without creating it.
+
+    `RunStore.lock` takes this lock before a run's first lifecycle event and
+    the OS drops it however the writer exits, SIGKILL included, so an unheld
+    lock beside an unfinished event log means the writer is gone. The probe
+    takes the lock non-blockingly for an instant and releases it at once; a
+    resume racing that instant gets `RunLocked` and can simply retry.
+    """
+    try:
+        descriptor = secure_open_read(run_dir / ".lock", root=root)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            filelock.lock_exclusive(descriptor, blocking=False)
+        except BlockingIOError:
+            return True
+        with contextlib.suppress(OSError):
+            filelock.unlock(descriptor)
+    finally:
+        os.close(descriptor)
+    return False
+
+
 def default_root() -> Path:
     state = os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")
     return Path(state) / "afriend" / "runs"

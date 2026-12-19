@@ -572,7 +572,12 @@ def test_status_summarizes_a_live_event_first_run_before_run_json_exists(tmp_pat
         )
     )
 
-    assert status.cmd_status(_args("run-status", out=root, json_output=True)) == 0
+    # A live writer holds the run lock for its whole lifetime (RunStore.lock).
+    child = _hold_lock_in_child(run)
+    try:
+        assert status.cmd_status(_args("run-status", out=root, json_output=True)) == 0
+    finally:
+        child.communicate(input="", timeout=10)
 
     summary = json.loads(capsys.readouterr().out)
     assert summary["state"] == "live"
@@ -737,3 +742,139 @@ def test_repo_started_run_keeps_its_scope_after_a_friend_event(tmp_path, capsys)
     summary = json.loads(capsys.readouterr().out)
     assert summary["scope"] == "repo"
     assert summary["friends"]["rows"][0]["scope"] == "unknown"
+
+
+_LOCK_HOLDER = """
+import os, sys
+from afriend import filelock
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+filelock.lock_exclusive(fd, blocking=False)
+print("held", flush=True)
+sys.stdin.read()
+"""
+
+
+def _hold_lock_in_child(run: Path) -> subprocess.Popen[str]:
+    child = subprocess.Popen(
+        [sys.executable, "-c", _LOCK_HOLDER, str(run / ".lock")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert child.stdout is not None
+    assert child.stdout.readline().strip() == "held"
+    return child
+
+
+def _started_only_run(root: Path) -> Path:
+    run = root / "run-status"
+    run.mkdir(parents=True)
+    writer = EventWriter(run / "events.jsonl", root, "run-status")
+    writer.append(
+        EventRecord.create(
+            "run_started",
+            {"mode": "report", "profile": "quick", "status": "started"},
+            run_id="run-status",
+        )
+    )
+    return run
+
+
+def test_status_reports_a_run_whose_writer_died_as_interrupted_not_live(tmp_path, capsys):
+    """run_started without run_finished and no lock holder: the writer is gone."""
+    root = tmp_path / "runs"
+    run = _started_only_run(root)
+    (run / ".lock").write_text("12345\n", encoding="utf-8")  # stale, unheld
+
+    summary = status.summarize(run, root=root)
+
+    assert summary["state"] == "interrupted"
+    assert summary["next_action"] == "resume"
+    assert summary["rounds"] == {"current": 0, "final": None}
+
+
+def test_status_reports_live_while_another_process_holds_the_run_lock(tmp_path):
+    root = tmp_path / "runs"
+    run = _started_only_run(root)
+    child = _hold_lock_in_child(run)
+    try:
+        summary = status.summarize(run, root=root)
+    finally:
+        child.communicate(input="", timeout=10)
+
+    assert summary["state"] == "live"
+    assert summary["next_action"] == "watch"
+
+
+def test_watch_on_an_interrupted_run_returns_nonzero_without_waiting(tmp_path, capsys):
+    root = tmp_path / "runs"
+    _started_only_run(root)
+
+    assert status.cmd_status(_args("run-status", out=root, watch=True)) == 1
+
+    captured = capsys.readouterr()
+    assert "interrupted" in captured.out
+    assert "without run_finished" in captured.err
+
+
+def test_watch_returns_nonzero_promptly_when_the_writer_dies_mid_watch(tmp_path, capsys):
+    """A SIGKILLed writer must not leave --watch polling forever."""
+    import threading
+
+    root = tmp_path / "runs"
+    run = _started_only_run(root)
+    child = _hold_lock_in_child(run)
+    result: list[int] = []
+    watcher = threading.Thread(
+        target=lambda: result.append(status.cmd_status(_args("run-status", out=root, watch=True))),
+        daemon=True,
+    )
+    try:
+        watcher.start()
+        watcher.join(timeout=0.5)
+        assert watcher.is_alive(), "watch must keep waiting while the writer lives"
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+    watcher.join(timeout=10)
+
+    assert not watcher.is_alive(), "watch never returned after the writer died"
+    assert result == [1]
+    assert "without run_finished" in capsys.readouterr().err
+
+
+def test_watch_events_stops_when_the_writer_disappears(tmp_path):
+    root = tmp_path / "runs"
+    run = _run(root, state="running", events=False)
+    started = _event("run_started", {"mode": "report", "profile": "quick", "status": "started"})
+    liveness = iter([True, False])
+
+    with pytest.raises(status.WatchInterrupted):
+        list(
+            status.watch_events(
+                run / "events.jsonl",
+                root=root,
+                poll_s=0,
+                snapshots=[started + "\n"] * 5,
+                writer_alive=lambda: next(liveness),
+            )
+        )
+
+
+def test_watch_events_still_yields_a_finish_written_just_before_the_lock_dropped(tmp_path):
+    root = tmp_path / "runs"
+    run = _run(root, state="running", events=False)
+    started = _event("run_started", {"mode": "report", "profile": "quick", "status": "started"})
+    finished = _event("run_finished", {"status": "completed", "next_action": "inspect_report"})
+
+    observed = list(
+        status.watch_events(
+            run / "events.jsonl",
+            root=root,
+            poll_s=0,
+            snapshots=[started + "\n", started + "\n" + finished + "\n"],
+            writer_alive=iter([True, False]).__next__,
+        )
+    )
+
+    assert [event.type for event in observed] == ["run_started", "run_finished"]

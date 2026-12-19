@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 import json
 from pathlib import Path
 import sys
@@ -16,12 +16,18 @@ from ..ids import FRIEND_NAME_RE
 from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
 from ..ledger import Alias, Claim, Resolution, record_from_dict
 from ..reviewcompleteness import from_friends
-from ..runstore import default_root
+from ..runstore import default_root, run_lock_is_held
 from ..secureio import secure_read_bytes, secure_regular_exists, secure_validate_directory
 from ..verdicts import CONTESTED, INCOMPLETE, SETTLED_REFUTED, TERMINAL_STATES, UNPROVEN
 
 STATUS_SCHEMA_VERSION = 4
 _POLL_S = 0.25
+
+
+class WatchInterrupted(Exception):
+    """The run's writer released its lock without a terminal event."""
+
+
 _MAX_LEDGER_BYTES = 128 * 1024 * 1024
 _CLAIM_STATES = TERMINAL_STATES | {CONTESTED, UNPROVEN, INCOMPLETE}
 
@@ -499,7 +505,7 @@ def _next_action(
 ) -> str:
     if reported is not None:
         return reported
-    if state == "halted":
+    if state in {"halted", "interrupted"}:
         return "resume"
     by_status = claims["by_status"]
     if (
@@ -533,6 +539,11 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(started.payload.get("profile"), str):
             profile = started.payload["profile"]
     state, outcome, reported_action = _state(meta, events)
+    if state == "live" and not _writer_alive(run_dir, root=root):
+        # The writer holds .lock for its whole lifetime and the OS drops it on
+        # any exit, SIGKILL included: unfinished events without a holder mean
+        # the run died mid-flight and will never write run_finished.
+        state = "interrupted"
     downgrades = meta.get("downgrades")
     raw_qualification = meta.get("qualification")
     qualification: dict[str, object] | None = None
@@ -575,6 +586,13 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
     }
 
 
+def _writer_alive(run_dir: Path, *, root: Path) -> bool:
+    try:
+        return run_lock_is_held(run_dir, root=root)
+    except OSError as exc:
+        raise UsageError(f"cannot probe the run lock in {run_dir}: {exc}") from exc
+
+
 def watch_events(
     path: Path,
     *,
@@ -582,8 +600,14 @@ def watch_events(
     poll_s: float = _POLL_S,
     snapshots: Iterable[str] | None = None,
     start_at_end: bool = False,
+    writer_alive: Callable[[], bool] | None = None,
 ) -> Iterator[EventRecord]:
     """Yield each complete event once and stop at ``run_finished``.
+
+    ``writer_alive`` is probed every poll BEFORE the log is reread: the writer
+    appends run_finished before it releases its lock, so a log read after a
+    "gone" probe is final. If it still lacks run_finished, the run was killed
+    and ``WatchInterrupted`` is raised instead of polling forever.
 
     The optional snapshots seam is solely for deterministic tests of a writer
     completing a torn tail. Production always rereads the bounded event log.
@@ -594,6 +618,7 @@ def watch_events(
     initial = True
     source = iter(snapshots) if snapshots is not None else None
     while True:
+        alive = writer_alive() if writer_alive is not None else True
         if source is None:
             events = _read_events(path, root=root)
         else:
@@ -624,6 +649,8 @@ def watch_events(
             if event.type == "run_finished":
                 return
         emitted = max(emitted, len(events))
+        if not alive:
+            raise WatchInterrupted(f"{path.parent.name}: writer exited without run_finished")
         time.sleep(poll_s)
 
 
@@ -703,9 +730,27 @@ def cmd_status(args: argparse.Namespace) -> int:
     events_path = run_dir / "events.jsonl"
     if getattr(args, "watch", False) and not secure_regular_exists(events_path, root=root):
         print("afriend: live events unavailable; status cannot watch this run.", file=sys.stderr)
+    elif getattr(args, "watch", False) and summary["state"] == "interrupted":
+        print(_INTERRUPTED_NOTE.format(run_id=run_dir.name), file=sys.stderr)
+        return 1
     elif getattr(args, "watch", False) and summary["state"] == "live":
-        for event in watch_events(events_path, root=root, start_at_end=True):
-            safe_type = sanitize_display(event.type)
-            safe_payload = sanitize_display(str(dict(event.payload)))
-            print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
+        try:
+            for event in watch_events(
+                events_path,
+                root=root,
+                start_at_end=True,
+                writer_alive=lambda: _writer_alive(run_dir, root=root),
+            ):
+                safe_type = sanitize_display(event.type)
+                safe_payload = sanitize_display(str(dict(event.payload)))
+                print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
+        except WatchInterrupted:
+            print(_INTERRUPTED_NOTE.format(run_id=run_dir.name), file=sys.stderr)
+            return 1
     return 0
+
+
+_INTERRUPTED_NOTE = (
+    "afriend: {run_id} interrupted: its writer exited without run_finished; "
+    "next action: afriend run --resume {run_id}"
+)

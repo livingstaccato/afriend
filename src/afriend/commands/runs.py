@@ -17,7 +17,7 @@ from typing import Any
 from .. import filelock
 from ..errors import UsageError
 from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
-from ..runstore import default_root
+from ..runstore import default_root, run_lock_is_held
 from ..secureio import (
     secure_open_append,
     secure_open_directory,
@@ -166,25 +166,6 @@ def _inventory(root: Path) -> tuple[list[dict[str, object]], list[str]]:
     return records, warnings
 
 
-def _lock_is_held(run_dir: Path, *, root: Path) -> bool:
-    """Check an existing writer lock without creating or changing it."""
-    try:
-        descriptor = secure_open_read(run_dir / ".lock", root=root)
-    except FileNotFoundError:
-        return False
-    try:
-        try:
-            filelock.lock_exclusive(descriptor, blocking=False)
-        except BlockingIOError:
-            return True
-        finally:
-            with contextlib.suppress(OSError):
-                filelock.unlock(descriptor)
-    finally:
-        os.close(descriptor)
-    return False
-
-
 def _eligible(record: dict[str, object], meta: dict[str, Any], *, cutoff: datetime) -> bool:
     """Keep age selection intentionally narrower than display inventory."""
     _shown, timestamp = _finished_timestamp(meta)
@@ -209,7 +190,7 @@ def _candidates(root: Path, *, older_than_days: int) -> tuple[list[dict[str, obj
         run_dir = root / name
         try:
             meta = _optional_metadata(run_dir, root=root)
-            if _lock_is_held(run_dir, root=root):
+            if run_lock_is_held(run_dir, root=root):
                 continue
         except (OSError, UsageError, ValueError, TypeError):
             warnings.append(f"skipped directory {name!r}: invalid or unreadable run artifacts")

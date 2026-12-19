@@ -27,7 +27,10 @@ The default run root is
 `--out` for a run written elsewhere. Status reports lifecycle state, mode,
 scope, profile, per-friend completion/failure, current round, claims,
 downgrades, and a next action. `--watch` renders only new lifecycle events
-until the terminal event and tolerates a partially written final event. It
+until the terminal event and tolerates a partially written final event.
+A run whose writer died before its terminal event (nothing holds its
+`.lock`) is reported `interrupted` with next action `resume`, and `--watch`
+on it exits 1 instead of waiting forever. It
 falls back to `run.json` and `claims.jsonl` for what can still be
 summarized when a run has no events; it never invents a run identity or
 reads a report as lifecycle evidence.
