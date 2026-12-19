@@ -17,6 +17,9 @@ NONE = Location(None, None, None)
         ("src/a.py:34 (in foo())", ("src/a.py", 34, None)),
         ("a.py:38, b.py:12", ("a.py", 38, None)),
         ("./src/a.py:3", ("src/a.py", 3, None)),
+        ("src/Makefile:3", ("src/Makefile", 3, None)),
+        (".gitignore", (".gitignore", None, None)),
+        (".github/workflows/ci.yml:7", (".github/workflows/ci.yml", 7, None)),
     ],
 )
 def test_parse_location(raw, expected):
@@ -42,6 +45,12 @@ def test_parse_location(raw, expected):
         "lines 34-45 of src/a.py",
         "**src/a.py**",
         "Overall",
+        "and/or",
+        "yes/no",
+        "e.g.",
+        "3.2",
+        "Makefile",
+        "src/Makefile",
     ],
 )
 def test_rejects_unsafe_or_invalid(raw):
