@@ -82,12 +82,13 @@ def test_exact_identity_needs_three_samples_and_scales_with_artifact_size(tmp_pa
     assert two.tokens is None
     _write_run(tmp_path, 3, [(SPEC, 6000)])
     three = estimate.estimate(SPEC, 2000, estimate.load_history(tmp_path))
-    # median 5 tokens per artifact byte, times a 2,000-byte artifact
+    # median 5 tokens per artifact byte, times a 2,000-byte artifact; the
+    # quartiles of 4, 5 and 6 are 4.5 and 5.5
     assert three.tokens == 10000
+    assert (three.low, three.high) == (9000, 11000)
     assert three.basis == "exact"
     assert three.samples == 3
-    assert "~10,000 tokens" in estimate.describe(three)
-    assert "3 past runs" in estimate.describe(three)
+    assert estimate.describe(three) == "~9,000\u201311,000 tokens (3 past runs)"
 
 
 def test_falls_back_to_cli_and_model_and_says_so(tmp_path):
@@ -99,11 +100,46 @@ def test_falls_back_to_cli_and_model_and_says_so(tmp_path):
     result = estimate.estimate(SPEC, 1000, estimate.load_history(tmp_path))
     assert result.basis == "cli+model"
     assert result.tokens == 3000
+    # rates 3, 3, 3 and 1 tokens per byte: the quartiles are 2.5 and 3
+    assert (result.low, result.high) == (2500, 3000)
     assert result.samples == 4
     assert result.exact_samples == 1
     text = estimate.describe(result)
+    assert text.startswith("~2,500\u20133,000 tokens (codex+gpt-6 history only")
     assert "codex+gpt-6 history only" in text
     assert "1 with this lens/effort/scope" in text
+
+
+def _rates_history(rates):
+    return [
+        estimate.Sample(SPEC.cli, SPEC.model, SPEC.lens, SPEC.effort, SPEC.scope, rate)
+        for rate in rates
+    ]
+
+
+def test_the_range_is_the_interquartile_range_of_the_recent_samples():
+    # Newest first, as load_history returns them: twenty recent samples count,
+    # and the older outliers behind them do not.
+    recent = [float(n) for n in range(1, 21)]
+    history = _rates_history([*recent, 1000.0, 0.001])
+    result = estimate.estimate(SPEC, 100, history)
+    assert result.samples == 20
+    # inclusive quartiles of 1..20 are 5.75, 10.5 and 15.25 tokens per byte
+    assert (result.low, result.tokens, result.high) == (580, 1000, 1500)
+    assert result.low <= result.tokens <= result.high
+    assert estimate.describe(result) == "~580\u20131,500 tokens (20 past runs)"
+
+
+def test_a_spread_that_rounds_to_one_figure_is_shown_as_one_figure():
+    result = estimate.estimate(SPEC, 1000, _rates_history([3.0, 3.0, 3.0, 3.0]))
+    assert (result.low, result.tokens, result.high) == (3000, 3000, 3000)
+    assert estimate.describe(result) == "~3,000 tokens (4 past runs)"
+
+
+def test_a_range_is_never_inverted_or_negative_whatever_the_samples():
+    for rates in ([0.0, 0.0, 0.0], [0.0, 5.0, 9.0], [100.0, 0.1, 100.0], [2.0, 2.0, 40.0]):
+        result = estimate.estimate(SPEC, 777, _rates_history(rates))
+        assert 0 <= result.low <= result.tokens <= result.high
 
 
 def test_only_critique_rows_with_reported_usage_count(tmp_path):
@@ -183,18 +219,38 @@ def test_history_scan_is_fast_enough_to_run_before_every_review(tmp_path):
 def test_roster_prints_per_friend_estimates_and_a_total():
     stream = io.StringIO()
     progress = Progress(stream=stream)
-    known = estimate.Estimate(name="a", tokens=4200, samples=12, basis="exact", exact_samples=12)
+    known = estimate.Estimate(
+        name="a", tokens=4200, samples=12, basis="exact", exact_samples=12, low=2100, high=9800
+    )
     fallback = estimate.Estimate(
-        name="b", tokens=1000, samples=3, basis="cli+model", exact_samples=0, cli="pi", model=None
+        name="b",
+        tokens=1000,
+        samples=3,
+        basis="cli+model",
+        exact_samples=0,
+        cli="pi",
+        model=None,
+        low=800,
+        high=1200,
     )
     unknown = estimate.Estimate(name="c", tokens=None, samples=0, basis=None, exact_samples=0)
     progress.token_estimates([known, fallback, unknown])
     text = stream.getvalue()
     assert "afriend: token estimate (informational, from past runs):" in text
-    assert "afriend:   a: ~4,200 tokens (12 past runs)" in text
-    assert "afriend:   b: ~1,000 tokens (pi+cli-default history only" in text
+    assert "afriend:   a: ~2,100\u20139,800 tokens (12 past runs)" in text
+    assert "afriend:   b: ~800\u20131,200 tokens (pi+cli-default history only" in text
     assert "afriend:   c: no estimate yet" in text
-    assert "afriend:   total: ~5,200 tokens for 2 of 3 friends (c: no estimate yet)" in text
+    # The sum of each friend's range, not a range of the sum.
+    assert (
+        "afriend:   total: ~2,900\u201311,000 tokens for 2 of 3 friends (c: no estimate yet)"
+        in text
+    )
+
+
+def test_an_estimate_without_a_range_reads_as_a_point():
+    point = estimate.Estimate(name="a", tokens=4200, samples=3, basis="exact", exact_samples=3)
+    assert estimate.describe(point) == "~4,200 tokens (3 past runs)"
+    assert estimate.total_line([point]) == "total: ~4,200 tokens for 1 of 1 friends"
 
 
 def test_roster_total_with_no_estimates_says_so():

@@ -541,17 +541,23 @@ reports none). Runs written before these fields existed still load in
 
 ```text
 afriend: token estimate (informational, from past runs):
-afriend:   codex-security-0: ~15,000 tokens (12 past runs)
-afriend:   pi-ops-1: ~4,200 tokens (pi+glm-5.2 history only: 5 past runs; 1 with this lens/effort/scope)
+afriend:   codex-security-0: ~9,100–22,000 tokens (12 past runs)
+afriend:   pi-ops-1: ~2,100–9,800 tokens (pi+glm-5.2 history only: 5 past runs; 1 with this lens/effort/scope)
 afriend:   kimi-security-2: no estimate yet
-afriend:   total: ~19,000 tokens for 2 of 3 friends (kimi-security-2: no estimate yet)
+afriend:   total: ~11,000–32,000 tokens for 2 of 3 friends (kimi-security-2: no estimate yet)
 ```
 
 A sample is one past round-1 (critique) friend run with reported usage: its
 `total_tokens` divided by that run's `artifact_bytes` (recorded in run.json),
-keyed by cli, model, lens, effort and scope. The estimate is the median of the
-20 most recent matching samples times this artifact's size, rounded to two
-significant figures. It needs 3 samples of the exact identity; with fewer it
+keyed by cli, model, lens, effort and scope. The estimate is a range, the first
+to third quartile (p25 to p75) of the 20 most recent matching samples times
+this artifact's size, rounded to two significant figures; a single figure
+appears when the samples do not differ. Tokens per byte vary a great deal
+between runs (turns, not size, dominate), so a point would claim precision the
+history does not have. The range is the typical spread, about half of past
+runs, not a bound: backtested on the author's own store it held the next run
+44% of the time, where p10 to p90 held 69% at nearly three times the width. The
+total is the sum of each friend's range. It needs 3 samples of the exact identity; with fewer it
 falls back to 3 of the same cli and model and says so; with fewer still it
 prints `no estimate yet`. The scan reads only the 50 most recent run
 directories and skips anything that is not a readable, regular run.json of the

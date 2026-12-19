@@ -9,8 +9,16 @@ round 1 is always the critique, and later rounds are judging prompts of a
 different size and shape, which would skew what the startup roster is
 predicting.
 
-The estimate is the median tokens-per-artifact-byte of the most recent
-matching samples, times this artifact's size. It needs MIN_SAMPLES samples
+The estimate is a range: the first and third quartiles (p25 to p75) of the
+tokens-per-artifact-byte of the most recent matching samples, times this
+artifact's size, with the median kept as the point value. Quartiles, not
+p10-p90, because of what the author's own run store showed when each friend's
+next round-1 run was predicted from the runs before it (752 predictions): the
+interquartile range held the actual figure 44% of the time at a median spread
+of 2.9x from low end to high end, where p10-p90 held it 69% of the time at
+8.0x (p90 over p10 reached 89x). With MIN_SAMPLES samples p10 and p90 are
+close to the extremes anyway. So the range is the typical spread, about half
+of past runs, not a bound. It needs MIN_SAMPLES samples
 of the exact identity; failing that, MIN_SAMPLES of the same cli and model
 whatever their lens, effort and scope, and it says so; failing that, there
 is no estimate yet. A number from too little data would read as knowledge.
@@ -64,6 +72,10 @@ class Estimate:
     exact_samples: int
     cli: str = ""
     model: str | None = None
+    # The quartile range around `tokens` (the median). None for an estimate
+    # built without one, which then reads as a point.
+    low: int | None = None
+    high: int | None = None
 
 
 def _run_names(root: Path) -> list[str]:
@@ -167,9 +179,14 @@ def _round(tokens: float) -> int:
     return int(round(whole, 2 - len(str(whole))))
 
 
-def _predict(rates: Iterable[float], artifact_bytes: int) -> int:
+def _predict(rates: Iterable[float], artifact_bytes: int) -> tuple[int, int, int]:
+    """(low, median, high) tokens: p25, p50 and p75 of the newest samples."""
     recent = list(rates)[:MAX_SAMPLES]
-    return _round(statistics.median(recent) * artifact_bytes)
+    low, middle, high = (
+        _round(rate * artifact_bytes)
+        for rate in statistics.quantiles(recent, n=4, method="inclusive")
+    )
+    return low, middle, high
 
 
 def estimate(spec: FriendSpec, artifact_bytes: int, history: list[Sample]) -> Estimate:
@@ -186,14 +203,19 @@ def estimate(spec: FriendSpec, artifact_bytes: int, history: list[Sample]) -> Es
         basis, chosen = "exact", exact
     elif len(broad) >= MIN_SAMPLES:
         basis, chosen = "cli+model", broad
+    low = middle = high = None
+    if chosen:
+        low, middle, high = _predict((s.tokens_per_byte for s in chosen), artifact_bytes)
     return Estimate(
         name=spec.name,
-        tokens=_predict((s.tokens_per_byte for s in chosen), artifact_bytes) if chosen else None,
+        tokens=middle,
         samples=min(len(chosen), MAX_SAMPLES),
         basis=basis,
         exact_samples=len(exact),
         cli=spec.cli,
         model=spec.model,
+        low=low,
+        high=high,
     )
 
 
@@ -205,11 +227,18 @@ def roster_estimates(
     return [estimate(spec, artifact_bytes, history) for spec in specs]
 
 
+def _amount(tokens: int, low: int | None, high: int | None) -> str:
+    """`~2,100\u20139,800 tokens`, or `~3,000 tokens` when there is no spread to show."""
+    if low is None or high is None or low == high:
+        return f"~{tokens:,} tokens"
+    return f"~{low:,}\u2013{high:,} tokens"
+
+
 def describe(result: Estimate) -> str:
     """One friend's estimate in words, for the startup roster."""
     if result.tokens is None:
         return NO_ESTIMATE
-    amount = f"~{result.tokens:,} tokens"
+    amount = _amount(result.tokens, result.low, result.high)
     if result.basis == "exact":
         return f"{amount} ({result.samples} past runs)"
     model = result.model or "cli-default"
@@ -220,14 +249,20 @@ def describe(result: Estimate) -> str:
 
 
 def total_line(results: list[Estimate]) -> str:
-    """The roster's total, naming every friend it leaves out."""
+    """The roster's total, naming every friend it leaves out.
+
+    The sum of each friend's own range: a plain sum of lows and of highs, not
+    a range for the total itself.
+    """
     known = [r for r in results if r.tokens is not None]
     if not known:
         return f"total: {NO_ESTIMATE}"
-    text = (
-        f"total: ~{sum(r.tokens or 0 for r in known):,} tokens "
-        f"for {len(known)} of {len(results)} friends"
+    amount = _amount(
+        sum(r.tokens or 0 for r in known),
+        sum(r.tokens if r.low is None else r.low for r in known if r.tokens is not None),
+        sum(r.tokens if r.high is None else r.high for r in known if r.tokens is not None),
     )
+    text = f"total: {amount} for {len(known)} of {len(results)} friends"
     missing = [r.name for r in results if r.tokens is None]
     if missing:
         text += f" ({', '.join(missing)}: {NO_ESTIMATE})"

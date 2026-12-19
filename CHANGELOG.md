@@ -41,6 +41,16 @@ opencode 2.5.1; the CLI exited 0 right after its answer, and afriend, which has
 no early stop for opencode, did not cut the stream. The 10 runs on 2.5.1 all
 have it.
 
+**Token estimates are ranges (#8).** The startup roster prints the first to
+third quartile of the matching past runs, for example `~2,100–9,800 tokens
+(12 past runs)`, instead of the median alone; one figure shows when the samples
+agree. Tokens per artifact byte vary by 18 to 23x between runs, so a point
+estimate claimed precision it did not have. Quartiles rather than p10 to p90:
+replayed against the author's store (752 predictions), they held the actual
+figure 44% of the time at a median spread of 2.9x, where p10 to p90 held it 69%
+at 8.0x. The total is the sum of each friend's range. The minimum of three
+samples and the cli+model fallback are unchanged.
+
 **A judge's verdicts in the wrong container are re-read instead of discarded
 (#8).** In a store of 408 runs, the main judging contract failure was "no
 'verdicts' array", mostly pi and kimi on Verda. The judge prompt now ends by
