@@ -29,6 +29,7 @@ from typing import TextIO
 
 from .adapters import FriendSpec
 from .errors import UsageError
+from .estimate import Estimate, describe, total_line
 from .events import EventRecord, EventWriter
 from .modeldisplay import MODEL_SOURCE_LABELS, PROVIDER_DISPLAY_NAMES
 from .qualification import Qualification
@@ -161,6 +162,19 @@ class Progress:
                 f"afriend: qualification policy: {qualification.policy} ({state}); "
                 f"provider families: {', '.join(qualification.provider_families) or 'none'}"
             )
+
+    def token_estimates(self, estimates: list[Estimate]) -> None:
+        """Predicted token usage per friend, then the total (#7).
+
+        Human-only progress, like the roster above it: informational, never
+        a lifecycle event, and never a question.
+        """
+        if not estimates:
+            return
+        self._emit("afriend: token estimate (informational, from past runs):")
+        for result in estimates:
+            self._emit(f"afriend:   {result.name}: {describe(result)}")
+        self._emit(f"afriend:   {total_line(estimates)}")
 
     def _event(self, event_type: str, payload: dict[str, object]) -> None:
         """Best-effort telemetry that cannot change review execution."""

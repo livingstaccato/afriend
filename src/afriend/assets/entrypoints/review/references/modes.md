@@ -528,6 +528,29 @@ is incomplete. Runs written before these fields existed still load in
 `status`, `runs list`, `runs prune`, `--resume` and `plan`; their rows read as
 "not recorded".
 
+**Token estimate before a run.** Below the `friends ready:` roster on stderr,
+`afriend run` predicts each friend's usage from your own run store (the same
+`--out` root, by default `${XDG_STATE_HOME:-~/.local/state}/afriend/runs`):
+
+```text
+afriend: token estimate (informational, from past runs):
+afriend:   codex-security-0: ~15,000 tokens (12 past runs)
+afriend:   pi-ops-1: ~4,200 tokens (pi+glm-5.2 history only: 5 past runs; 1 with this lens/effort/scope)
+afriend:   kimi-security-2: no estimate yet
+afriend:   total: ~19,000 tokens for 2 of 3 friends (kimi-security-2: no estimate yet)
+```
+
+A sample is one past round-1 (critique) friend run with reported usage: its
+`total_tokens` divided by that run's `artifact_bytes` (recorded in run.json),
+keyed by cli, model, lens, effort and scope. The estimate is the median of the
+20 most recent matching samples times this artifact's size, rounded to two
+significant figures. It needs 3 samples of the exact identity; with fewer it
+falls back to 3 of the same cli and model and says so; with fewer still it
+prints `no estimate yet`. The scan reads only the 50 most recent run
+directories and skips anything that is not a readable, regular run.json of the
+expected shape. The estimate never blocks a run and never prompts; `--no-progress`
+skips it along with the rest of the progress output.
+
 Resuming is narrower than it looks. `--resume` takes an orchestrator halt and
 nothing else — a run that ended any other way starts over.
 

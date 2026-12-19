@@ -15,6 +15,16 @@ zero stays zero. A finished run's `token_usage` holds overall and per-friend
 sums and says whether they are complete, and report.md gains a Token usage
 section. The fields are optional, so runs written before them still load.
 
+**The startup roster now predicts each friend's token usage (#7).** Below
+`friends ready:`, `afriend run` prints an informational estimate per friend and
+a total, built from round-1 usage in your own run store: the median
+tokens-per-artifact-byte of the most recent matching runs, keyed by cli, model,
+lens, effort and scope, times this artifact's size. It needs three past runs of
+that exact friend, falls back to three of the same cli and model and says so,
+and otherwise prints "no estimate yet". The scan reads at most the 50 most
+recent runs, skips anything unreadable or foreign, never blocks and never
+prompts. run.json now records `artifact_bytes` for the estimate to divide by.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own

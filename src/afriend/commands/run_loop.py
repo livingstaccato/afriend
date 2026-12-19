@@ -103,6 +103,10 @@ class RunLoopState:
     successful_friend_ids: list[str] = field(default_factory=list)
     theme_proposals: list[ThemeProposal] = field(default_factory=list)
     produced_new_themes: bool = False
+    # The reviewed artifact's size when round 1 ran: the denominator the
+    # token estimate (#7) divides round-1 usage by. Fixed at start, because
+    # a loop's later revisions are not what round 1 reviewed.
+    artifact_bytes: int = 0
     any_success: bool = False
     succeeded_friends: int | None = None
     auth_abort: str | None = None
@@ -155,6 +159,7 @@ class RunLoopState:
             repository_scope_mode=ctx.repository_scope_mode,
             qualification=ctx.setup.resolved.qualification,
         )
+        meta["artifact_bytes"] = self.artifact_bytes
         if ctx.review_context is not None:
             meta["review_context"] = ctx.review_context
         if ctx.repository_scope_audit is not None:
@@ -195,6 +200,7 @@ def _init_loop_state(
         frozen=frozen,
         digest=digest,
         artifact_text=artifact_text,
+        artifact_bytes=len(artifact_text.encode("utf-8")),
         snapshot=snapshot,
         snapshot_history=snapshot_history,
         snapshot_sha=snapshot.commit,

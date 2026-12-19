@@ -18,6 +18,7 @@ from ..authority import AuthorityPolicy, ExternalToolPolicy
 from ..ceilings import Budget, derive_max_calls, warn_if_unreachable
 from ..claimschema import schema_path
 from ..errors import AfError
+from ..estimate import roster_estimates
 from ..failures import RepeatTracker
 from ..orchestrator import NeedsOrchestrator, write_request
 from ..reviewstate import ReviewState
@@ -158,6 +159,21 @@ def _initialize_store_inputs(
     )
 
 
+def _announce_estimates(
+    setup: RunSetup, specs: list[FriendSpec], artifact_text: str, store: RunStore
+) -> None:
+    """Print each friend's predicted token usage (#7); informational only.
+
+    Skipped when progress is off, so a quiet run does not scan history.
+    """
+    if setup.reporter.enabled:
+        setup.reporter.token_estimates(
+            roster_estimates(
+                specs, len(artifact_text.encode("utf-8")), store.root, exclude=store.run_dir.name
+            )
+        )
+
+
 def _prepare_run_context(
     *,
     raw_args: argparse.Namespace,
@@ -249,6 +265,7 @@ def _prepare_run_context(
         ),
         qualification=setup.resolved.qualification,
     )
+    _announce_estimates(setup, specs, artifact_text, store)
     setup.reporter.run_started(
         args.mode,
         str(getattr(args, "profile", None) or "none"),
