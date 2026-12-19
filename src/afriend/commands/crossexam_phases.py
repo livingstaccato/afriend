@@ -20,6 +20,7 @@ from ..ceilings import Budget, within_deadline
 from ..dispatch import argv_size_warning
 from ..errors import UsageError
 from ..failures import RepeatTracker
+from ..guarantees import effort_report_for
 from ..judgebatch import (
     RecoveredJudgeBatch,
     persist_judging_batch,
@@ -538,6 +539,7 @@ def _apply_round_results(
             transport,
             provider_policy,
             usage_spec=spec_for(spec.cli, registry),
+            effort_report=effort_report_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)
         if result.failure_reason is not None:

@@ -83,6 +83,31 @@ def test_usage_is_recorded_per_friend_in_meta_run_json_and_report(tmp_path):
     assert "at least 1,750 tokens" in report
 
 
+def test_each_friend_row_and_the_report_state_its_output_guarantees(tmp_path):
+    """The fake friend is handed no schema and no effort, so it is the
+    prompt-only, CLI-default case; its usage decides the last column."""
+    result = run_af(
+        tmp_path, _artifact(tmp_path), "--friend", "fake:usage", "--friend", "fake:good"
+    )
+    assert result.returncode == 0, result.stderr
+    run_dir = _only_run(tmp_path)
+    rows = {row["name"]: row for row in json.loads((run_dir / "run.json").read_text())["friends"]}
+    assert rows["fake-usage-0"]["guarantees"] == {
+        "output_schema": "prompt-only",
+        "effort": "cli-default",
+        "usage": "reported",
+    }
+    assert rows["fake-good-1"]["guarantees"]["usage"] == "unavailable"
+    friend_meta = (run_dir / "round-1" / "fake-usage-0.meta").read_text()
+    assert "guarantees=effort=cli-default output_schema=prompt-only usage=reported\n" in (
+        friend_meta
+    )
+    report = (run_dir / "report.md").read_text()
+    assert "## Output guarantees" in report
+    assert "| fake-usage-0 | 1 | prompt-only | cli-default | reported |" in report
+    assert "| fake-good-1 | 1 | prompt-only | cli-default | unavailable |" in report
+
+
 def test_a_row_without_reasoning_or_turns_shows_a_dash_not_a_zero(tmp_path):
     result = run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:usage_zero")
     assert result.returncode == 0, result.stderr
@@ -112,6 +137,7 @@ def test_runs_written_before_usage_existed_still_load(tmp_path):
     for row in meta["friends"]:
         row.pop("usage", None)
         row.pop("usage_unavailable", None)
+        row.pop("guarantees", None)
     meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True))
 
     status = _af("status", str(run_dir), "--out", str(tmp_path / "runs"), "--json")

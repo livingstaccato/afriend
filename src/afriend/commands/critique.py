@@ -21,6 +21,7 @@ from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import DENY_ALL, AuthorityPolicy
 from ..dispatch import argv_size_warning
 from ..failures import RepeatTracker
+from ..guarantees import effort_report_for
 from ..ids import format_claim_id
 from ..ledger import Alias, Claim
 from ..merge import exact_merge
@@ -322,6 +323,7 @@ def _record_round_results(
                 transport,
                 provider_policy,
                 usage_spec=spec_for(spec.cli, registry),
+                effort_report=effort_report_for(spec.cli, registry),
             )
         )
         if result.failure_reason is not None:

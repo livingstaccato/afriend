@@ -17,6 +17,7 @@ from typing import Any
 from .. import (
     execresolve,
     filelock,
+    guarantees,
     http_transport,
     netpolicy,
     providerconfig,
@@ -164,6 +165,7 @@ def _rows(
                     "schema": cap.schema,
                     "readonly": cap.readonly,
                     "effort": cap.effort,
+                    **guarantees.declared(adapter),
                     "external_tools": cap.external_tools,
                     "where": assessed.where,
                     "model": assessed.model,
@@ -182,6 +184,7 @@ def _rows(
                     "schema": cap.schema,
                     "readonly": cap.readonly,
                     "effort": cap.effort,
+                    **guarantees.declared(adapter),
                     "external_tools": cap.external_tools,
                     "where": assessed.where,
                     "model": assessed.model,
@@ -204,6 +207,7 @@ def _rows(
                     "schema": cap.schema,
                     "readonly": cap.readonly,
                     "effort": cap.effort,
+                    **guarantees.declared(adapter),
                     "external_tools": cap.external_tools,
                     "where": assessed.where,
                     "model": assessed.model,
@@ -236,6 +240,7 @@ def _rows(
                 "schema": cap.schema,
                 "readonly": cap.readonly,
                 "effort": cap.effort,
+                **guarantees.declared(adapter),
                 "external_tools": cap.external_tools,
                 "where": assessed.where,
                 "model": assessed.model,
@@ -300,8 +305,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         for row in rows:
             print(
                 f"{row['name']:10} {row['status']:12} state={row['state']} "
-                f"schema={row['schema']} readonly={row['readonly']} "
-                f"effort={row['effort']} external_tools={row['external_tools']} "
+                f"schema={row['output_schema']} readonly={row['readonly']} "
+                f"effort={row['effort']} usage={row['usage']} "
+                f"external_tools={row['external_tools']} "
                 f"where={row['where']} "
                 f"model={row['model']} reason={row['reason']}"
             )
