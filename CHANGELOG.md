@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**A repository can no longer start MCP servers in a confined agy.** agy
+starts servers from the reviewed repository's `.agents/` and `.agent/`
+directories. The OS sandbox now masks `.agents/`, `.agent/`, `_agents/` and
+`_agent/` in the friend's workspace (an empty read-only tmpfs under bwrap, a
+read deny under sandbox-exec), binding afriend's staged reviewer agent back
+in, whether or not agy holds a grant. Measured with canaries in two one-word
+live turns: unmasked, both repository servers started; masked, neither did.
+agy still needs an external-tools grant: its own built-in messaging,
+scheduling, web, browser and image tools cannot be turned off.
+
 **A resume uses exactly the grants its run recorded.** It used to repeat the
 run-flag grants, re-read the user configuration (so a grant made after the run
 started applied to it) and drop a profile's grants (so a run granted agy by

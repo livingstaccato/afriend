@@ -192,11 +192,13 @@ friend actually had.
 run's isolated workspace; it does not edit global Antigravity configuration.
 The staged agent and `--sandbox` are defense in depth, but sandbox does not
 mean external tools were denied. Antigravity remains
-`external_tools=uncontrolled`: measured on agy 1.6.1, a print-mode run starts
-the MCP servers in the user's `~/.gemini` configuration *and* in the reviewed
-repository's `.agents/` / `.agent/` directories, its agent always offers
-built-in web, browser, image and messaging tools, and no flag or `--settings`
-key turns those off. agy is policy-blocked until you grant it, per run with
+`external_tools=uncontrolled`. Measured on agy 1.6.1, a print-mode run starts
+the MCP servers in the user's `~/.gemini` configuration and in the reviewed
+repository's `.agents/` / `.agent/` directories. A confined friend gets
+neither: its private home carries no MCP configuration, and the OS sandbox
+masks the repository's agent directories (afriend's staged reviewer kept).
+But its agent always offers built-in web, browser, image and messaging
+tools, and no flag or `--settings` key turns those off. agy is policy-blocked until you grant it, per run with
 `--allow-external-tools=agy` or standing with
 `afriend providers allow-external-tools agy`; either is recorded as
 `explicitly-allowed` with its source. An agy agent's shell is auto-detected as

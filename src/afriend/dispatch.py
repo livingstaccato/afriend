@@ -293,6 +293,7 @@ def _confined_policy(
             else ()
         ),
         mask_paths=setup.mask_paths,
+        mask_keep=setup.mask_keep,
     )
 
 

@@ -68,9 +68,12 @@ for a provider whose own MCP servers, plugins or built-in tools afriend cannot
 switch off. The reviewed artifact is untrusted text that could steer such a
 friend into those tools, with your credentials, and the OS sandbox limits file
 reads rather than what a tool does over the network. Today that is `agy`
-only: measured on agy 1.6.1, it starts the MCP servers in `~/.gemini` and in
-the reviewed repository's `.agents/` / `.agent/` directories, and no flag or
-`--settings` key turns them off.
+only. Measured on agy 1.6.1: the MCP servers in `~/.gemini` never reach a
+confined friend (its private home is seeded without them), and the reviewed
+repository's `.agents/` / `.agent/` directories are masked by the OS sandbox,
+so a repository's servers no longer start either -- but agy's own built-in
+tools (messaging, scheduling, web and browser automation, image generation)
+stay on, and no flag or `--settings` key turns them off.
 
 OpenCode and Kimi Code are no longer in that list. afriend launches each on a
 private configuration seeded from yours: OpenCode on its own

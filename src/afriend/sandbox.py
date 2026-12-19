@@ -312,20 +312,48 @@ class SandboxPolicy:
     # them: a configuration source the CLI always loads and no flag turns off.
     # Each must be a real directory when the policy is built (see `mask_argv`).
     mask_paths: tuple[Path, ...] = ()
+    # Files inside a masked directory shown again, read-only: what afriend
+    # itself staged there (agy's reviewer agent lives under `.agents/`).
+    mask_keep: tuple[Path, ...] = ()
 
 
-def mask_argv(paths: tuple[Path, ...]) -> list[str]:
-    """bwrap arguments covering each directory in `paths` with an empty tmpfs.
+def _masked(paths: tuple[Path, ...]) -> list[Path]:
+    return [path for path in paths if path.is_dir() and not path.is_symlink()]
+
+
+def _darwin_kept(policy: "SandboxPolicy") -> list[Path]:
+    """Each kept file plus the directories between it and its mask, so the
+    CLI can list its way down to it (unverified on macOS: no host to run on)."""
+    kept: list[Path] = []
+    for path in policy.mask_keep:
+        mask = next((m for m in policy.mask_paths if m in path.parents), None)
+        if mask is None:
+            continue
+        chain = [path, *[p for p in path.parents if p == mask or mask in p.parents]]
+        kept += [p for p in reversed(chain) if p not in kept]
+    return kept
+
+
+def mask_argv(paths: tuple[Path, ...], keep: tuple[Path, ...] = ()) -> list[str]:
+    """bwrap arguments covering each directory in `paths` with an empty,
+    read-only tmpfs, with each regular file in `keep` bound back inside it.
 
     Only a real directory is covered: a tmpfs over a symbolic link would
     follow it to wherever it leads, and a path that is not there has nothing
     to hide. Callers that need a missing or linked path hidden must refuse
-    the launch instead (opencodehome.isolation_gap does).
+    the launch instead (opencodehome.isolation_gap does). Read-only so the
+    friend cannot plant configuration of its own in the covered view.
     """
+    masked = _masked(paths)
     argv: list[str] = []
-    for path in paths:
-        if path.is_dir() and not path.is_symlink():
-            argv += ["--tmpfs", str(path)]
+    for path in masked:
+        argv += ["--tmpfs", str(path)]
+    for kept in keep:
+        inside = any(mask in kept.parents for mask in masked)
+        if inside and kept.is_file() and not kept.is_symlink():
+            argv += ["--ro-bind", str(kept), str(kept)]
+    for path in masked:
+        argv += ["--remount-ro", str(path)]
     return argv
 
 
@@ -420,9 +448,18 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         *(
             [
                 "; Masked: always-loaded configuration the friend must not read.",
-                "(deny file-read* "
+                "(deny file-read* file-write* "
                 + " ".join(f"(subpath {_sbpl_string(p)})" for p in policy.mask_paths)
                 + ")",
+                *(
+                    [
+                        "(allow file-read* "
+                        + " ".join(f"(literal {_sbpl_string(p)})" for p in _darwin_kept(policy))
+                        + ")"
+                    ]
+                    if policy.mask_keep
+                    else []
+                ),
                 "",
             ]
             if policy.mask_paths
@@ -484,7 +521,7 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
         # still tries, and a failure surfaces there rather than as a crash.
         argv += ["--bind-try", str(write_path), str(write_path)]
     # Last, so no later bind uncovers a masked directory.
-    argv += mask_argv(policy.mask_paths)
+    argv += mask_argv(policy.mask_paths, policy.mask_keep)
     argv.append("--")
     return argv
 
@@ -683,6 +720,7 @@ def policy_for(
     net_loopback_ports: tuple[int, ...] = (),
     net_port_ranges: tuple[tuple[int, int], ...] = (),
     mask_paths: tuple[str, ...] = (),
+    mask_keep: tuple[str, ...] = (),
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -782,4 +820,6 @@ def policy_for(
         mask_paths=tuple(
             Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths
         ),
+        # The leaf is not followed: a kept path that is a link is not kept.
+        mask_keep=tuple(Path(p).parent.resolve() / Path(p).name for p in mask_keep),
     )

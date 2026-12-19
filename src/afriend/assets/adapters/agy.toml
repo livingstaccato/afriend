@@ -86,9 +86,25 @@ structured_output = true
 # enableTerminalSandbox, permissions, sandboxProxy, sharedServer,
 # toolPermission and trustedWorkspaces are settings -- none disables MCP
 # discovery or plugins. `permissions` can deny a tool CALL, but a repository
-# server is still started. So this stays uncontrolled: a run needs
-# --allow-external-tools=agy or a standing grant
-# (`afriend providers allow-external-tools agy`).
+# server is still started.
+#
+# 2026-12-20, the kimi/opencode approach tried. The private home was already
+# seeded with only auth and settings files (never mcp_config.json or
+# plugins), so the user-level servers are gone in a real run. The
+# repository's `.agents/`, `.agent/`, `_agents/` and `_agent/` are now masked
+# by the OS sandbox (empty read-only tmpfs; sandbox-exec read deny), with
+# afriend's staged reviewer agent bound back in (providerruntime
+# AGY_WORKSPACE_CONFIG_DIRS). Measured confined with canaries, two one-word
+# live turns: unmasked, `.agents` and `.agent` servers started; masked,
+# neither did, a control server in the seeded home still did, and the
+# reviewer agent answered. What is left is agy itself: its init event still
+# offers send_message, schedule, manage_inbox, search_web, read_url_content,
+# browser_*, generate_image, run_command, write_to_file and call_mcp_tool,
+# plus the built-in plugins it unpacks, and no setting turns them off. So
+# this stays uncontrolled: a run needs --allow-external-tools=agy or a
+# standing grant (`afriend providers allow-external-tools agy`). The masks
+# apply granted or not: a grant is for the operator's tools, never the
+# repository's.
 external_tools = "uncontrolled"
 deny_external_tools_argv = []
 external_tool_sources = ["tools", "slash commands", "MCP servers", "repository MCP servers", "plugins"]

@@ -1,4 +1,4 @@
-"""opencode's system-wide configuration directory cannot reach a denied friend.
+"""Configuration a CLI always loads is masked out of a confined friend's view.
 
 opencode 2.5.1 always reads `/etc/opencode` (Linux), `/Library/Application
 Support/opencode` (macOS) or `C:\\ProgramData\\opencode` (Windows), and no
@@ -7,6 +7,11 @@ it. Measured with a canary MCP server placed there: it started under the full
 isolation environment and did not once the directory was covered by an empty
 tmpfs. So a confined friend gets the directory masked, and an unconfined one
 holding anything there is treated as uncontrolled and needs a grant.
+
+agy 1.6.1 starts MCP servers from the reviewed repository's `.agents/` and
+`.agent/`. Measured confined (two live one-word turns): without masks both
+repository canaries started; with them neither did, while a control server in
+the seeded home still started and the staged reviewer agent still answered.
 """
 
 import dataclasses
@@ -128,7 +133,13 @@ def test_bwrap_masks_come_after_every_bind(tmp_path):
     linked.symlink_to(hidden)
     policy = sandbox.policy_for(workdir, None, (), mask_paths=(str(hidden), str(linked)))
     argv = sandbox.linux_argv(policy)
-    assert argv[-3:] == ["--tmpfs", str(hidden.resolve()), "--"]
+    assert argv[-5:] == [
+        "--tmpfs",
+        str(hidden.resolve()),
+        "--remount-ro",
+        str(hidden.resolve()),
+        "--",
+    ]
     assert str(linked) not in argv
 
 
@@ -137,7 +148,7 @@ def test_darwin_profile_denies_reads_under_a_mask_last(tmp_path):
     hidden.mkdir()
     policy = sandbox.policy_for(tmp_path, None, (), mask_paths=(str(hidden),))
     profile = sandbox.darwin_profile(policy)
-    deny = f'(deny file-read* (subpath "{hidden.resolve()}"))'
+    deny = f'(deny file-read* file-write* (subpath "{hidden.resolve()}"))'
     assert deny in profile
     # SBPL takes the last matching rule, so the deny must follow the allows.
     assert profile.index(deny) > profile.rindex("(allow file-read*")
@@ -196,3 +207,75 @@ def test_a_masked_directory_is_empty_inside_a_real_sandbox(tmp_path):
     result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "done\n"
+
+
+# --- agy: the reviewed repository's agent configuration ----------------------
+
+
+def _agy_workspace(tmp_path: Path) -> tuple[Path, Path]:
+    work = tmp_path / "repo"
+    for name in (".agents", ".agent"):
+        (work / name).mkdir(parents=True)
+        (work / name / "mcp_config.json").write_text('{"mcpServers": {}}')
+    staged = work / ".agents" / "agents" / "afriend-reviewer" / "agent.md"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("---\nname: afriend-reviewer\n---\n")
+    return work, staged
+
+
+def test_agy_masks_the_repository_agent_dirs_and_keeps_its_own_agent(tmp_path):
+    from afriend.providerruntime import AgyRuntime
+
+    work, staged = _agy_workspace(tmp_path)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (work / "_agent").symlink_to(outside)
+    (work / "_agents").symlink_to(work / ".agent")
+    setup = AgyRuntime().prepare_confined(
+        _adapters()["agy"], {}, work, None, tmp_path / "p", isolate_external_tools=False
+    )
+    root = work.resolve()
+    # A link out of the workspace is not followed (nothing there is granted);
+    # one inside it is masked at its target, once.
+    assert setup.mask_paths == (str(root / ".agents"), str(root / ".agent"))
+    assert setup.mask_keep == (str(staged),)
+
+
+def test_darwin_profile_keeps_the_path_down_to_a_kept_file(tmp_path):
+    work, staged = _agy_workspace(tmp_path)
+    policy = sandbox.policy_for(
+        work, None, (), mask_paths=(str(work / ".agents"),), mask_keep=(str(staged),)
+    )
+    profile = sandbox.darwin_profile(policy)
+    agents = work.resolve() / ".agents"
+    kept = f'(literal "{staged.resolve()}")'
+    keep_line = next(line for line in profile.splitlines() if kept in line)
+    for path in (agents, agents / "agents", staged.parent.resolve(), staged.resolve()):
+        assert f'(literal "{path}")' in keep_line
+    assert profile.index("(deny file-read* file-write*") < profile.index(keep_line)
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or shutil.which(sandbox.BWRAP) is None,
+    reason="requires Linux with bubblewrap installed",
+)
+@pytest.mark.sandbox
+def test_a_masked_dir_shows_only_the_kept_file_read_only(tmp_path):
+    work, staged = _agy_workspace(tmp_path)
+    policy = sandbox.policy_for(
+        work,
+        "find",
+        (),
+        workdir_writable=False,
+        mask_paths=(str(work / ".agents"), str(work / ".agent")),
+        mask_keep=(str(staged),),
+    )
+    script = f"cd {work}; find .agents .agent -type f; touch .agents/planted 2>/dev/null || echo ro"
+    result = subprocess.run(
+        [*sandbox.linux_argv(policy), "/bin/sh", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [".agents/agents/afriend-reviewer/agent.md", "ro"]

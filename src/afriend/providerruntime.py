@@ -50,6 +50,33 @@ class ConfinedSetup:
     # turns off. Ignored unconfined, where authority refuses the launch
     # instead (authority.isolation_gap).
     mask_paths: tuple[str, ...] = ()
+    # Files inside a masked directory shown again read-only (sandbox
+    # `mask_keep`): what afriend itself staged there.
+    mask_keep: tuple[str, ...] = ()
+
+
+# The workspace directories agy 1.6.1 looks up for its agent configuration
+# (strace of a print run). `.agents/` and `.agent/` were measured starting a
+# repository's `mcp_config.json` servers; all four are masked for a confined
+# friend, afriend's own staged reviewer agent kept.
+AGY_WORKSPACE_CONFIG_DIRS = (".agents", ".agent", "_agents", "_agent")
+
+
+def _workspace_masks(cwd: Path, names: tuple[str, ...]) -> tuple[str, ...]:
+    """The real directories under `cwd` to mask, a link followed only while it
+    stays inside `cwd` (outside it, the sandbox grants nothing to read)."""
+    root = cwd.resolve()
+    masks: list[str] = []
+    for name in names:
+        candidate = cwd / name
+        if not candidate.is_dir():
+            continue
+        resolved = candidate.resolve()
+        if candidate.is_symlink() and root not in resolved.parents:
+            continue
+        if str(resolved) not in masks:
+            masks.append(str(resolved))
+    return tuple(masks)
 
 
 class ProviderRuntime:
@@ -398,13 +425,18 @@ class AgyRuntime(ProviderRuntime):
         *,
         isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        del child_env, cwd, executable, isolate_external_tools
+        del child_env, executable, isolate_external_tools
         # Only the path here; the copy is made inside the cleanup scope.
         agy_home = private_root / "agy-home"
+        # The reviewed repository's own agent configuration, which agy starts
+        # MCP servers from, is masked whether or not agy holds a grant: a
+        # grant is for the operator's tools, never the repository's.
         return ConfinedSetup(
             adapter_reads=adapter.sandbox_read,
             env_overrides={"HOME": str(agy_home)},
             seeded_home=agy_home,
+            mask_paths=_workspace_masks(cwd, AGY_WORKSPACE_CONFIG_DIRS),
+            mask_keep=tuple(str(cwd / asset.target) for asset in adapter.workspace_assets),
         )
 
     def seed_before_launch(
