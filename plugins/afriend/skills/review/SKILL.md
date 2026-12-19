@@ -324,9 +324,10 @@ your obligation as the host, not something the CLI enforces. `afriend run
 caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
-Claude Code, Codex, OpenCode, and oh-my-pi (`OMPCODE`) are auto-detected; a
-host with no environment marker afriend detects (Kimi Code, Antigravity) passes
-`--host-provider NAME` on every `afriend run`, or its own CLI counts as
+Claude Code, Codex, OpenCode, oh-my-pi (`OMPCODE`) and an Antigravity agent
+(`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected. Kimi Code exports no
+environment marker to the commands it runs, so a Kimi Code host passes
+`--host-provider kimi` on every `afriend run`, or its own CLI counts as
 independent. `--include-self` and `--exclude-self` are mutually exclusive
 per-run overrides. An explicit `--friend` roster remains a deliberate
 selection and may name a disabled provider. A `--friend` naming the host is

@@ -24,6 +24,14 @@ from .workspaceassets import validate_workspace_assets
 # sets OMPCODE alongside the compatibility CLAUDECODE=1 marker, so OMPCODE must
 # win over bare CLAUDECODE while CLAUDE_CODE_SESSION still identifies Claude
 # Code launched inside an omp shell.
+#
+# Antigravity (agy 1.6.1, measured 2026-12-20 by having its agent run `env`)
+# exports ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_TRAJECTORY_ID into every
+# command its agent runs; both name an agent conversation, so neither is set
+# in a plain IDE terminal. They come last: a harness started *from* an agy
+# agent's shell is the nearer host and keeps its own marker. Kimi Code (2.5.0)
+# exports nothing of its own to child commands -- only HOME, PATH, SHELL and
+# the like -- so it has no marker and still needs `--host-provider kimi`.
 HOST_ENV_MARKERS: dict[str, str] = {
     "CLAUDE_CODE_SESSION": "claude",
     "OMPCODE": "omp",
@@ -33,6 +41,8 @@ HOST_ENV_MARKERS: dict[str, str] = {
     "CODEX_SANDBOX": "codex",
     "CODEX_COMPANION_SESSION_ID": "codex",
     "OPENCODE_SERVER_PASSWORD": "opencode",
+    "ANTIGRAVITY_CONVERSATION_ID": "agy",
+    "ANTIGRAVITY_TRAJECTORY_ID": "agy",
 }
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
 DENY_PROBE_TIMEOUT_S = 2.0
@@ -330,7 +340,7 @@ def can_be_host_provider(provider: object) -> bool:
     """Whether the host-detection contract can identify this real provider.
 
     Explicit host selection deliberately supports every provider in the
-    registry, including providers such as Agy that have no automatic
+    registry, including providers such as Kimi that have no automatic
     environment marker. ``fake`` is test-only and cannot be selected through
     the validated ``--host-provider`` path.
     """

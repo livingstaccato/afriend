@@ -26,12 +26,13 @@ from afriend.errors import NoFriendsError
 from afriend.paths import ADAPTER_DIR
 from afriend.providerconfig import ProviderPolicy, ProviderSetting
 
-HOSTS = ["codex", "claude", "opencode", "omp", "kimi"]
+HOSTS = ["codex", "claude", "opencode", "omp", "kimi", "agy"]
 MARKERS = {
     "codex": "CODEX_SESSION_ID",
     "claude": "CLAUDECODE",
     "opencode": "OPENCODE_SERVER_PASSWORD",
     "omp": "OMPCODE",
+    "agy": "ANTIGRAVITY_CONVERSATION_ID",
 }
 
 
@@ -121,10 +122,11 @@ def _args(tmp_path, host, *extra):
 def test_host_only_report_runs_a_fresh_worker_as_a_recorded_downgrade(monkeypatch, tmp_path, host):
     registry = _only(monkeypatch, host)
     downgrades: list[str] = []
-    # opencode and kimi cannot deny external tools, so under the default
-    # deny-all authority they are policy-blocked as any friend, host or not;
-    # the grant is the same one they need everywhere else.
-    grants = [] if registry[host].external_tools in {"none", "deny-argv"} else [host]
+    # agy cannot deny external tools, so under the default deny-all authority
+    # it is policy-blocked as any friend, host or not; the grant is the same
+    # one it needs everywhere else.
+    denies = {"none", "deny-argv", "isolated-config"}
+    grants = [] if registry[host].external_tools in denies else [host]
     args = _args(tmp_path, host, *(f"--allow-external-tools={name}" for name in grants))
 
     resolved, specs = friends_module.roster_for_run(
@@ -428,3 +430,27 @@ def test_an_unready_friend_list_names_the_hosts_provider(monkeypatch, tmp_path):
     assert "--friend claude:" in message
     assert "--fresh-host-worker" in message
     assert "name a ready provider with --friend" in message
+
+
+# --- Antigravity's agent marks the commands it runs -------------------------
+#
+# Measured on agy 1.6.1: a command run by the agent sees
+# ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_TRAJECTORY_ID. Kimi Code 2.5.0
+# exports no variable of its own, so it stays `--host-provider kimi`.
+
+
+@pytest.mark.parametrize("marker", ["ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID"])
+def test_an_antigravity_agent_shell_is_detected_as_the_agy_host(marker):
+    assert readiness.detect_host({marker: "c0ffee"}) == "agy"
+
+
+def test_a_harness_started_from_an_agy_agent_shell_is_the_nearer_host():
+    env = {"ANTIGRAVITY_CONVERSATION_ID": "c0ffee", "CLAUDECODE": "1"}
+
+    assert readiness.detect_host(env) == "claude"
+
+
+def test_kimi_has_no_environment_marker():
+    assert "kimi" not in readiness.HOST_ENV_MARKERS.values()
+    assert readiness.detect_host({"KIMI_CODE_HOME": "/home/me/.kimi-code"}) is None
+    assert readiness.detect_host({}, host_provider="kimi") == "kimi"
