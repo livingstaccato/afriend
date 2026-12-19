@@ -21,6 +21,7 @@ from .adapterschema import (
 from .authority import AuthorityDecision, ExternalToolPolicy, enforce
 from .envelopes import Envelope, parse_envelope
 from .errors import UsageError
+from .outputcontrols import OutputControls, parse_output_controls
 from .usage import UsageSpec, parse_usage
 from .workspaceassets import WorkspaceAsset, WorkspaceAssetAudit, parse_workspace_assets
 
@@ -142,7 +143,7 @@ class Adapter:
     schema_flag: str
     model_flag: str
     internal_timeout_flag: str
-    effort_kind: str  # native | unverified | none
+    effort_kind: str  # native | reported | unverified | none
     # Whether schema_flag takes the schema TEXT rather than a path to it.
     # claude's `--json-schema <schema>` wants the JSON itself; handed a
     # path it fails before the model sees anything ("--json-schema is not
@@ -169,6 +170,9 @@ class Adapter:
     # (see usage.py). None only for an Adapter built in code; every shipped
     # TOML declares one or the other.
     usage: UsageSpec | None = None
+    # Schema and effort routes other than a plain flag: effort read back from
+    # the output, effort as a model variant, and HTTP request-body fields.
+    controls: OutputControls = field(default_factory=OutputControls)
     # §12.2: paths this CLI genuinely needs to read when it runs under OS
     # confinement -- its configuration and credential locations. Declared
     # per-adapter rather than guessed, because a sandbox missing a
@@ -346,7 +350,7 @@ class Adapter:
 class Capability:
     schema: bool
     readonly: bool
-    effort: str  # native | unverified | none
+    effort: str  # native | reported | unverified | none
     external_tools: str = "unknown"
     external_tool_sources: tuple[str, ...] = ()
     deny_external_tools_argv: tuple[str, ...] = ()
@@ -548,8 +552,18 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     }:
         raise UsageError(f"{path}: prompt_mode must be 'stdin', 'trailing-arg', or 'flag-value'")
     effort_kind = data.get("effort_kind", "none")
-    if not isinstance(effort_kind, str) or effort_kind not in {"native", "unverified", "none"}:
-        raise UsageError(f"{path}: effort_kind must be 'native', 'unverified', or 'none'")
+    if not isinstance(effort_kind, str) or effort_kind not in {
+        "native",
+        "reported",
+        "unverified",
+        "none",
+    }:
+        raise UsageError(
+            f"{path}: effort_kind must be 'native', 'reported', 'unverified', or 'none'"
+        )
+    controls = parse_output_controls(
+        data, source=path, transport=transport, effort_kind=effort_kind, effort=effort_levels
+    )
     schema_inline = data.get("schema_inline", False)
     if not isinstance(schema_inline, bool):
         raise UsageError(f"{path}: schema_inline must be a boolean")
@@ -617,6 +631,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         structured_output=structured_output,
         envelope=parse_envelope(data.get("envelope")),
         usage=parse_usage(data.get("usage"), source=path),
+        controls=controls,
         external_tools=external_tools,
         deny_external_tools_argv=tuple(deny_argv),
         external_tool_sources=tuple(tool_sources),
@@ -650,13 +665,33 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
     return registry
 
 
-def validate_effort(adapter: Adapter, effort: str | None) -> None:
+def validate_effort(adapter: Adapter, effort: str | None, model: str | None = None) -> None:
     """Refuse an unsupported effective effort without reading files or launching a CLI."""
     if effort and effort not in adapter.effort:
         raise UsageError(
             f"{adapter.name} does not support effort {effort!r} "
             f"(available: {sorted(adapter.effort) or 'none'})"
         )
+    suffix = adapter.controls.effort_model_suffix
+    if effort and suffix and not model:
+        raise UsageError(
+            f"{adapter.name} selects effort as a model variant (model{suffix}{effort}), "
+            f"so effort {effort!r} needs an explicit model for this friend"
+        )
+    if effort and suffix and model and suffix in model:
+        raise UsageError(
+            f"{adapter.name} model {model!r} already names a variant; "
+            f"drop it or drop effort {effort!r}"
+        )
+
+
+def effective_model(adapter: Adapter, spec: "FriendSpec") -> str | None:
+    """The model argument as dispatched: with the effort variant attached for
+    an adapter that selects effort that way (opencode's `model#variant`)."""
+    suffix = adapter.controls.effort_model_suffix
+    if spec.effort and suffix and spec.model:
+        return f"{spec.model}{suffix}{spec.effort}"
+    return spec.model
 
 
 def build_argv(
@@ -728,9 +763,10 @@ def build_argv(
         )
         argv += [adapter.schema_flag, schema_value]
 
-    if spec.model and adapter.model_flag:
-        argv += [adapter.model_flag, spec.model]
-    validate_effort(adapter, spec.effort)
+    validate_effort(adapter, spec.effort, spec.model)
+    model = effective_model(adapter, spec)
+    if model and adapter.model_flag:
+        argv += [adapter.model_flag, model]
     if spec.effort:
         argv += adapter.effort[spec.effort]
     if adapter.internal_timeout_flag:

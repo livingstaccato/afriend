@@ -231,6 +231,11 @@ def _render_roster(
                 f"{cli}: effort cannot be verified -- its effort flag accepts "
                 "any value silently, so a --preset makes no promise for it."
             )
+        elif adapter.effort_kind == "reported":
+            notes.append(
+                f"{cli}: its effort flag accepts unknown values with a warning, so "
+                "afriend checks the level it reports having run at after each run."
+            )
         entries.append(entry)
 
     if len(entries) < 2:

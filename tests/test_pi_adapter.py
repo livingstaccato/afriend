@@ -73,7 +73,7 @@ def test_pi_argv_holds_the_measured_flag_set(registry, tmp_path):
     for flag in ("--no-mcp", "--no-context-files", "--no-skills"):
         assert flag in argv
     assert capability.readonly is True
-    assert capability.effort == "unverified"
+    assert capability.effort == "reported"
     assert capability.schema is False
 
 

@@ -252,9 +252,12 @@ def test_capability_for_a_templated_stdin_adapter(registry, files):
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-def test_opencode_rejects_unsupported_effort_before_dispatch(registry, files, effort):
+def test_opencode_effort_needs_an_explicit_model_to_attach_its_variant_to(registry, files, effort):
+    """opencode 2.5.1 selects effort as `provider/model#variant`; with no
+    model there is nothing to attach the variant to, so the friend is refused
+    before dispatch rather than run at an effort it was never given."""
     prompt, schema = files
-    with pytest.raises(UsageError, match=r"opencode does not support effort.*available: none"):
+    with pytest.raises(UsageError, match=r"opencode selects effort as a model variant"):
         _build_argv(
             registry["opencode"],
             spec(cli="opencode", effort=effort),
@@ -263,8 +266,46 @@ def test_opencode_rejects_unsupported_effort_before_dispatch(registry, files, ef
         )
 
 
+@pytest.mark.parametrize("effort", ["low", "max"])
+def test_opencode_effort_is_the_model_variant(registry, files, effort):
+    """Measured against opencode 2.5.1: `--model verda/glm-5-4#low` ran,
+    and an unknown variant exited 1 before any model call."""
+    prompt, schema = files
+    argv, _stdin, cap = _build_argv(
+        registry["opencode"],
+        spec(cli="opencode", model="verda/glm-5-4", effort=effort),
+        prompt_file=prompt,
+        schema_file=schema,
+    )
+    assert cap.effort == "native"
+    assert argv_contains_sequence(argv, ["--model", f"verda/glm-5-4#{effort}"])
+    assert "--variant" not in argv
+
+
+def test_opencode_refuses_an_effort_beside_a_model_that_already_names_a_variant(registry, files):
+    prompt, schema = files
+    with pytest.raises(UsageError, match="already names a variant"):
+        _build_argv(
+            registry["opencode"],
+            spec(cli="opencode", model="verda/glm-5-4#high", effort="low"),
+            prompt_file=prompt,
+            schema_file=schema,
+        )
+
+
+def test_opencode_refuses_a_level_outside_its_vocabulary(registry, files):
+    prompt, schema = files
+    with pytest.raises(UsageError, match="opencode does not support effort 'off'"):
+        _build_argv(
+            registry["opencode"],
+            spec(cli="opencode", model="verda/glm-5-4", effort="off"),
+            prompt_file=prompt,
+            schema_file=schema,
+        )
+
+
 @pytest.mark.parametrize("model", [None, "openai/gpt-5.6-sol"])
-def test_opencode_preserves_model_selection_without_effort_flags(registry, files, model):
+def test_opencode_preserves_model_selection_without_effort(registry, files, model):
     prompt, schema = files
     argv, stdin, cap = _build_argv(
         registry["opencode"],
@@ -272,7 +313,7 @@ def test_opencode_preserves_model_selection_without_effort_flags(registry, files
         prompt_file=prompt,
         schema_file=schema,
     )
-    assert cap.effort == "none"
+    assert cap.effort == "native"
     assert "--variant" not in argv
     assert stdin == "CHALLENGE THIS ARTIFACT"
     if model is None:

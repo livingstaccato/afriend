@@ -53,8 +53,19 @@ readonly_argv = ["--agent-file", ".afriend-kimi/afriend-reviewer.md"]
 # KIMI_MODEL_THINKING_EFFORT override applies only to Moonshot's own provider
 # type, so an effort level afriend emitted could not be honoured for an
 # OpenAI-compatible provider. Presets leave the operator's configuration
-# alone and report no effort levels, as for opencode.
+# alone and report no effort levels.
+#
+# Re-checked against kimi 2.5.0 on 2026-12-19: `kimi --help` still lists no
+# effort or thinking flag, and in the bundle the override is applied by
+# `resolveForcedThinkingEffort`, which returns nothing unless the provider
+# type is "thinking-driven" -- the operator's OpenAI-compatible provider is
+# not. The level kimi DID use is written to its session log
+# (`llm.request.thinkingEffort`, "on" in the measured run), but a level afriend
+# cannot set is not an effort control, so this stays `none`.
 effort_kind = "none"
+# Output schema: none. kimi 2.5.0 has no schema or structured-output option
+# (`kimi --help`; KIMI_MODEL_OUTPUT_FORMAT only chooses text vs stream-json),
+# so the schema reaches kimi only in its prompt -- recorded `prompt-only`.
 # Deliberately empty. kimi 2.5.0 has no model-listing command: `kimi
 # provider list` prints providers and counts, not aliases, and `kimi provider
 # list --json` -- the only form that names the aliases -- prints every

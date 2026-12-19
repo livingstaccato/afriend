@@ -262,6 +262,35 @@ def failure_summary(reason: str) -> str:
     return sanitized[: STDERR_TAIL_CHARS - 1].rstrip() + "…"
 
 
+def _dispatch_http(
+    spec: FriendSpec,
+    adapter: Adapter,
+    prompt_file: Path,
+    schema_file: Path,
+    abort_event: threading.Event | None,
+    contract: PayloadContract,
+    provider_policy: ExternalToolPolicy,
+) -> _DispatchResult:
+    """No process to spawn, so none of spawn.py's machinery applies -- see
+    http_transport's module docstring. It returns the same SpawnResult shape,
+    so everything downstream stays transport-agnostic."""
+    authority = enforce(adapter, provider_policy)
+    return (
+        spec,
+        http_transport.capability_for(adapter, authority),
+        http_transport.run_request(
+            adapter,
+            spec,
+            prompt_file,
+            spec.timeout,
+            contract,
+            abort_event=abort_event,
+            schema_file=schema_file,
+        ),
+        provider_policy,
+    )
+
+
 def _dispatch(
     spec: FriendSpec,
     cwd: Path,
@@ -350,23 +379,13 @@ def _dispatch(
         envelope = None
         structured_output = False
     elif registry[spec.cli].transport == "http":
-        # No process to spawn, so none of spawn.py's machinery applies --
-        # see http_transport's module docstring. It returns the same
-        # SpawnResult shape, so everything downstream stays
-        # transport-agnostic.
-        adapter = registry[spec.cli]
-        authority = enforce(adapter, provider_policy)
-        return (
+        return _dispatch_http(
             spec,
-            http_transport.capability_for(adapter, authority),
-            http_transport.run_request(
-                adapter,
-                spec,
-                prompt_file,
-                spec.timeout,
-                contract,
-                abort_event=abort_event,
-            ),
+            registry[spec.cli],
+            prompt_file,
+            schema_file,
+            abort_event,
+            contract,
             provider_policy,
         )
     else:
