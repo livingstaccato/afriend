@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import childenv, execresolve, http_transport, sandbox
+from . import childenv, execresolve, hostprocess, http_transport, sandbox
 from .adapters import Adapter
 from .authority import AuthorityPolicy, ExternalToolPolicy, enforce as enforce_authority
 from .errors import UsageError
@@ -31,7 +31,8 @@ from .workspaceassets import validate_workspace_assets
 # in a plain IDE terminal. They come last: a harness started *from* an agy
 # agent's shell is the nearer host and keeps its own marker. Kimi Code (2.5.0)
 # exports nothing of its own to child commands -- only HOME, PATH, SHELL and
-# the like -- so it has no marker and still needs `--host-provider kimi`.
+# the like -- so it has no marker; detect_host finds it among the process's
+# ancestors instead (hostprocess), after every marker.
 HOST_ENV_MARKERS: dict[str, str] = {
     "CLAUDE_CODE_SESSION": "claude",
     "OMPCODE": "omp",
@@ -313,13 +314,27 @@ class FriendReadiness:
         return self.state is ReadinessState.READY
 
 
-def detect_host(env: Mapping[str, str], *, host_provider: str | None = None) -> str | None:
+def detect_host(
+    env: Mapping[str, str],
+    *,
+    host_provider: str | None = None,
+    ancestry: Callable[[], str | None] | None = None,
+) -> str | None:
+    """The host harness: `--host-provider`, else an environment marker, else
+    a marker-less host found among this process's ancestors (hostprocess).
+
+    `ancestry` defaults to the real process chain only when `env` IS the live
+    environment; a caller passing any other mapping is asking about that
+    mapping alone, and the chain of the process answering would not match it.
+    """
     if host_provider:
         return host_provider
     for marker, provider in HOST_ENV_MARKERS.items():
         if env.get(marker):
             return provider
-    return None
+    if ancestry is None and env is os.environ:
+        ancestry = hostprocess.detect
+    return ancestry() if ancestry is not None else None
 
 
 def effective_host_inclusion(host: str | None, requested: bool | None = None) -> bool:

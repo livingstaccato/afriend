@@ -337,10 +337,11 @@ caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
 Claude Code, Codex, OpenCode, oh-my-pi (`OMPCODE`) and an Antigravity agent
-(`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected. Kimi Code exports no
-environment marker to the commands it runs, so a Kimi Code host passes
+(`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected from the environment. Kimi
+Code exports no marker, so afriend finds it among its parent processes when no
+marker matched (Linux and macOS); on Windows a Kimi Code host passes
 `--host-provider kimi` on every `afriend run`, or its own CLI counts as
-independent. `--include-self` and `--exclude-self` are mutually exclusive
+independent. `--host-provider` always wins over detection. `--include-self` and `--exclude-self` are mutually exclusive
 per-run overrides. An explicit `--friend` roster remains a deliberate
 selection and may name a disabled provider. A `--friend` naming the host is
 dropped unless `--include-self` (advisory) or `--fresh-host-worker`

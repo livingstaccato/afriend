@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Kimi Code is detected as the host from the process chain.** It exports no
+environment marker, so afriend run from a Kimi Code agent used to treat kimi
+as an independent friend unless `--host-provider kimi` was passed. When no
+marker matches, afriend now walks its parent processes (`/proc` on Linux,
+`ps` on macOS; skipped on Windows) for a process named `kimi-code` -- the
+title Kimi Code gives itself -- or one running its npm package. Verified with
+kimi 2.5.0's own Bash tool driven by a local stub endpoint: the chain showed
+`kimi-code` as the parent and the host came out as `kimi`. An explicit
+`--host-provider` is never overridden, and only providers without a marker
+are looked for.
+
 **A repository can no longer start MCP servers in a confined agy.** agy
 starts servers from the reviewed repository's `.agents/` and `.agent/`
 directories. The OS sandbox now masks `.agents/`, `.agent/`, `_agents/` and
@@ -85,8 +96,8 @@ friends or the refusal; the per-provider table is unchanged.
 **An Antigravity agent is detected as the host.** agy's agent exports
 `ANTIGRAVITY_CONVERSATION_ID` and `ANTIGRAVITY_TRAJECTORY_ID` into the commands
 it runs, so `afriend run` from an agy agent excludes agy without
-`--host-provider`. Kimi Code exports no variable of its own and still needs
-`--host-provider kimi`.
+`--host-provider`. Kimi Code exports no variable of its own (see the
+process-chain detection above).
 
 **Every host harness is treated the same, and a host-only machine still gets
 a review.** Codex used to be the one host included in its own roster by

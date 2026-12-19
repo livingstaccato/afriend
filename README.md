@@ -227,8 +227,9 @@ The copy drops `[[hooks]]` from `config.toml`, and the friend runs with
 servers in your own `mcp.json` are not copied. That makes its external tools
 `denied` without a grant. Kimi takes
 prompts in argv (very large prompts warn about `E2BIG`) and exports no host
-environment marker to the commands it runs — pass `--host-provider kimi` when running `afriend` from
-inside Kimi Code. Never paste `kimi provider list --json` (it prints API keys).
+environment marker to the commands it runs, so `afriend` finds it among its
+parent processes instead (it names itself `kimi-code`; `/proc` on Linux, `ps`
+on macOS, not on Windows, where `--host-provider kimi` is still needed). Never paste `kimi provider list --json` (it prints API keys).
 
 **oh-my-pi (`omp`):** Under OS confinement, `afriend` seeds a per-run
 `PI_CODING_AGENT_DIR` copy (`agent.db*`, `config.yml`, `models.yml`, excluding
