@@ -114,6 +114,10 @@ class RunLoopState:
     iterations_run: int = 0
     halted_dry: bool = False
     halted_failed: bool = True
+    # Whether the most recent critique round lacked a complete independent
+    # review. Unlike halted_failed (loop streaks only), crossexam and gate
+    # carry this into the terminal outcome, claims or no claims.
+    critique_incomplete: bool = False
     announced_skips: set[str] = field(default_factory=set)
     rounds_reached: int = 0
     loop_converged: bool = False
@@ -327,6 +331,8 @@ def _execute_resumed_iteration(
         or (resumed.cross is not None and any_friend_succeeded(resumed.cross.friends_meta))
     )
     state.succeeded_friends = int(getattr(ctx.args, "_resume_succeeded_friends", 0))
+    resume_meta = getattr(ctx.args, "_resume_meta", {}) or {}
+    state.critique_incomplete = bool(resume_meta.get("halted_critique_incomplete", False))
     state.iterations_run = iteration
     state.rounds_reached = max(state.rounds_reached, base_round)
     state.streak = step.streak
@@ -403,6 +409,7 @@ def _execute_fresh_iteration(
         critique.independent_any_success and not critique.independent_any_failed,
     )
     state.halted_failed = critique.independent_any_failed or not critique.independent_any_success
+    state.critique_incomplete = critique.independent_incomplete
 
     if critique.dispatch_error is not None:
         state.dispatch_error = _dispatch_error_detail(critique.dispatch_error)
@@ -526,6 +533,7 @@ def _handle_iteration_halt(
         state.produced_new_themes = halt.produced_new_themes
         state.any_success = state.any_success or any_friend_succeeded(halt.friends_meta)
         state.succeeded_friends = halt.succeeded_friends
+        state.critique_incomplete = halt.critique_incomplete
     hooks.write_halt(
         ctx.args,
         ctx.store,
@@ -536,6 +544,7 @@ def _handle_iteration_halt(
         state.carry_over,
         round_dry=state.halted_dry,
         round_failed=state.halted_failed,
+        critique_incomplete=state.critique_incomplete,
         budget=ctx.budget,
         tracker=ctx.tracker,
         rounds_run=state.rounds_reached,
@@ -576,4 +585,5 @@ def _finalize_run(
         auth_abort=state.auth_abort,
         runtime_error=runtime_error,
         reporter=ctx.setup.reporter,
+        critique_incomplete=state.critique_incomplete,
     )

@@ -473,3 +473,78 @@ def test_broken_stdout_still_leaves_one_durable_terminal_event(monkeypatch, tmp_
     terminal = [event for event in events if event["type"] == "run_finished"]
     assert len(terminal) == 1
     assert terminal[0]["payload"]["status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    ("facts", "incomplete"),
+    [
+        ({"independent_any_success": True}, False),
+        ({"independent_any_success": True, "independent_hard_failed": True}, True),
+        # An advisory host's answer sets any_success but not the independent one.
+        ({"any_success": True}, True),
+        ({}, True),
+        # Unparseable output awaiting orchestrator extraction is not yet lost.
+        ({"independent_extraction_pending": True}, False),
+    ],
+)
+def test_critique_round_independent_completeness(facts, incomplete):
+    assert CritiqueOutcome(**facts).independent_incomplete is incomplete
+
+
+def _claimless_terminal(mode, *, critique_incomplete, loop_converged=False):
+    from afriend.commands.runmeta_outcome import build_terminal_outcome
+
+    outcome, _ = build_terminal_outcome(
+        mode=mode,
+        cross=None,
+        loop_converged=loop_converged,
+        loop_exhausted=False,
+        budget=Budget(max_calls=10, started=0.0),
+        any_success=True,
+        auth_abort=None,
+        abort_signum=None,
+        runtime_error=None,
+        require_friends=None,
+        succeeded_friends=1,
+        blocking_ids=[],
+        critique_incomplete=critique_incomplete,
+        started_at="2026-08-31T00:00:00Z",
+        finished_at="2026-08-31T00:00:01Z",
+        active_elapsed_s=1.0,
+        iterations_run=1,
+        rounds_reached=1,
+        streak=0,
+        repeat_tracker={},
+    )
+    return outcome
+
+
+@pytest.mark.parametrize("mode", ["crossexam", "gate"])
+def test_claimless_incomplete_critique_cannot_complete_a_judging_run(mode):
+    """No claims means no judging round and no CrossexamOutcome, so the round-1
+    failure has to reach the terminal outcome on its own."""
+    outcome = _claimless_terminal(mode, critique_incomplete=True)
+    assert outcome.stop_reason.value == "incomplete"
+    assert outcome.exit_code == 1
+    if mode == "gate":
+        assert outcome.gate_decision == "blocked"
+    clean = _claimless_terminal(mode, critique_incomplete=False)
+    assert clean.stop_reason.value == "completed"
+    assert clean.exit_code == 0
+
+
+def test_claimless_incomplete_critique_leaves_report_and_loop_alone():
+    assert _claimless_terminal("report", critique_incomplete=True).exit_code == 0
+    loop = _claimless_terminal("loop", critique_incomplete=True, loop_converged=True)
+    assert loop.stop_reason.value == "completed"
+
+
+def test_halted_critique_incomplete_survives_resume_normalization():
+    from afriend.commands.checkpoint import normalize_resume_report_state
+
+    assert normalize_resume_report_state({"halted_critique_incomplete": True}) == {
+        "halted_critique_incomplete": True
+    }
+    with pytest.raises(UsageError):
+        normalize_resume_report_state({"halted_critique_incomplete": "yes"})
+    assert NeedsOrchestrator("halt").critique_incomplete is False

@@ -318,6 +318,7 @@ def finish_run(
     auth_abort: str | None = None,
     runtime_error: str | None = None,
     reporter: "Progress | None" = None,
+    critique_incomplete: bool = False,
 ) -> int:
     """Wrap up a completed run: the gate's blocking claims, the finalized
     meta, run.json and report.md on disk, the printed path, and the exit
@@ -337,6 +338,13 @@ def finish_run(
     if args.mode == "gate":
         blocking = review.blocking(cross.states if cross else {})
 
+    if critique_incomplete and args.mode in {"crossexam", "gate"}:
+        note = (
+            "critique round incomplete: an independent friend failed or none "
+            f"answered, so this {args.mode} run cannot complete or clear"
+        )
+        if note not in downgrades:
+            downgrades.append(note)
     meta = finalize_meta(
         base_meta,
         budget=budget,
@@ -370,6 +378,7 @@ def finish_run(
         runtime_error=runtime_error,
         require_friends=args.require_friends,
         succeeded_friends=succeeded_friends,
+        critique_incomplete=critique_incomplete,
         blocking_ids=[claim.id for claim in blocking],
         started_at=started_at,
         finished_at=finished_at,

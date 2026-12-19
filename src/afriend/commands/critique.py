@@ -78,6 +78,23 @@ class CritiqueOutcome:
     produced_new_themes: bool = False
     produced_new_independent_themes: bool = False
     theme_proposals: list[ThemeProposal] = field(default_factory=list)
+    # An independent friend failed outright, as opposed to producing
+    # unparseable output that an orchestrator extraction halt may still read.
+    independent_hard_failed: bool = False
+    independent_extraction_pending: bool = False
+
+    @property
+    def independent_incomplete(self) -> bool:
+        """Whether this round lacks a complete independent review.
+
+        True when an independent friend failed beyond rescue, or when no
+        independent friend answered (an advisory host alone does not count).
+        Judging modes carry this into the terminal outcome even when the
+        round produced no claims and so no judging round ever runs.
+        """
+        return self.independent_hard_failed or not (
+            self.independent_any_success or self.independent_extraction_pending
+        )
 
 
 def build_prompts(
@@ -271,6 +288,7 @@ def _raise_if_extraction_needed(
         succeeded_friends=outcome.succeeded_friends,
         theme_proposals=outcome.theme_proposals,
         produced_new_themes=outcome.produced_new_themes,
+        critique_incomplete=outcome.independent_incomplete,
     )
 
 
@@ -311,7 +329,8 @@ def _record_round_results(
             # rather than discarding whatever the friend actually found;
             # under --merge=exact the friend is simply failed, which is what
             # keeps the default usable from a plain shell.
-            if merge == "orchestrator" and extraction_candidates(result):
+            rescuable = merge == "orchestrator" and bool(extraction_candidates(result))
+            if rescuable:
                 # Collected, not raised here: every friend in this round has
                 # already been dispatched, and halting mid-loop would strand
                 # the claims of friends processed after this one -- their
@@ -325,6 +344,10 @@ def _record_round_results(
                 )
             outcome.any_failed = True
             outcome.independent_any_failed = outcome.independent_any_failed or spec.independent
+            if spec.independent and rescuable:
+                outcome.independent_extraction_pending = True
+            elif spec.independent:
+                outcome.independent_hard_failed = True
             continue
         outcome.any_success = True
         outcome.independent_any_success = outcome.independent_any_success or spec.independent

@@ -83,6 +83,7 @@ class NeedsOrchestrator(AfError):
         succeeded_friends: int = 0,
         theme_proposals: list[ThemeProposal] | None = None,
         produced_new_themes: bool = False,
+        critique_incomplete: bool = False,
     ) -> None:
         super().__init__(message)
         # Extraction halts are raised from inside run_critique after the
@@ -95,6 +96,7 @@ class NeedsOrchestrator(AfError):
         self.succeeded_friends = succeeded_friends
         self.theme_proposals = list(theme_proposals or [])
         self.produced_new_themes = produced_new_themes
+        self.critique_incomplete = critique_incomplete
 
 
 @dataclass(frozen=True)

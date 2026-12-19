@@ -111,6 +111,87 @@ def test_a_refuted_claim_does_not_block(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+def test_a_failed_friend_with_no_claims_does_not_clear_the_gate(tmp_path):
+    """One friend answering `no_findings` while another fails is not a clean
+    review: with no claims, no judging round runs, so the failure used to be
+    visible only to loop streaks and the gate cleared with exit 0."""
+    repo = _repo(tmp_path)
+    result = _gate(tmp_path, repo, "no_findings", "crash")
+    meta = _run_json(tmp_path)
+    assert result.returncode == 1, result.stderr
+    assert meta["gate_decision"] == "blocked"
+    assert meta["stop_reason"] == "incomplete"
+    assert meta["exit_code"] == 1
+
+
+def test_two_clean_no_findings_friends_still_clear_the_gate(tmp_path):
+    repo = _repo(tmp_path)
+    result = _gate(tmp_path, repo, "no_findings", "prose_wrapped")
+    meta = _run_json(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert meta["gate_decision"] == "clear"
+    assert meta["stop_reason"] == "completed"
+
+
+def test_a_failed_friend_with_no_claims_leaves_crossexam_incomplete(tmp_path):
+    repo = _repo(tmp_path)
+    result = run_af(
+        tmp_path,
+        repo / "spec.md",
+        "--friend",
+        "fake:no_findings:repo",
+        "--friend",
+        "fake:crash:repo",
+        mode="crossexam",
+    )
+    meta = _run_json(tmp_path)
+    assert result.returncode == 1, result.stderr
+    assert meta["stop_reason"] == "incomplete"
+
+
+def test_advisory_only_success_with_no_claims_cannot_clear_gate(monkeypatch, tmp_path):
+    """Every independent friend failed and only the advisory host answered:
+    `any_success` is true, but nothing qualified reviewed the artifact."""
+    from afriend import cli
+    from afriend.commands import friends as friends_module
+
+    repo = _repo(tmp_path)
+    for name, value in _env().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    original = friends_module._specs_from_flags
+
+    def marked_specs(*args, **kwargs):
+        specs = original(*args, **kwargs)
+        specs[0] = replace(specs[0], independent=False, host_self_review=True)
+        return specs
+
+    monkeypatch.setattr(friends_module, "_specs_from_flags", marked_specs)
+    parsed = cli.build_parser().parse_args(
+        [
+            "run",
+            str(repo / "spec.md"),
+            "--qualification-policy",
+            "distinct-sessions",
+            "--mode",
+            "gate",
+            "--out",
+            str(tmp_path / "runs"),
+            "--friend",
+            "fake:no_findings:repo",
+            "--friend",
+            "fake:crash:repo",
+            "--friend",
+            "fake:offtopic:repo",
+        ]
+    )
+
+    assert cli.cmd_run(parsed) == 1
+    meta = _run_json(tmp_path)
+    assert meta["gate_decision"] == "blocked"
+    assert meta["stop_reason"] == "incomplete"
+
+
 def test_advisory_host_refutation_cannot_clear_gate(monkeypatch, tmp_path):
     from afriend import cli
     from afriend.commands import friends as friends_module

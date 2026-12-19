@@ -53,7 +53,12 @@ def normalize_resume_report_state(meta: dict[str, Any]) -> dict[str, object]:
         if type(notes) is not list or any(type(note) is not str for note in notes):
             raise UsageError("cannot resume: saved amendment_notes must be a list of strings")
         normalized["amendment_notes"] = list(notes)
-    for field in ("incomplete", "halted_round_dry", "halted_round_failed"):
+    for field in (
+        "incomplete",
+        "halted_round_dry",
+        "halted_round_failed",
+        "halted_critique_incomplete",
+    ):
         if field in meta:
             if type(meta[field]) is not bool:
                 raise UsageError(f"cannot resume: saved {field} must be a boolean")
