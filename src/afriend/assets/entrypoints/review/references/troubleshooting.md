@@ -65,8 +65,8 @@ denial limitation.
 
 `--allow-external-tools=PROVIDER` is a required-value, repeatable per-run
 opt-in, not a persistent setting. `--allow-external-tools=*` is the explicit
-global form. Unknown, duplicate, or mixed `*` plus provider grants fail before
-dispatch; the old valueless form is invalid. The grant may expose
+global form. Unknown, duplicate, mixed `*` plus provider, or valueless grants fail before
+dispatch. The grant may expose
 provider-managed integrations that the runner cannot inventory completely,
 and it does not change provider defaults. A resume never restores authority:
 repeat the same normalized grant set exactly on the resume command line.
@@ -143,6 +143,7 @@ the returned list.
 | `codex` | `codex debug models` (JSON catalog; filter with `jq '.models[] \| {slug, display_name, supported_in_api}'` — some entries are `supported_in_api: false` and only work via `codex exec -m <slug>`, not the generic API path) |
 | `agy` | `agy models` |
 | `opencode` | `opencode models [provider]` |
+| `omp` | `omp models --no-extensions --json` (JSON catalog of `provider/id` selectors) |
 | `pi` | `pi --list-models` (provider/model table) |
 | `kimi` | no listing subcommand; `--model` takes an **alias** — a `[models.<alias>]` key in `~/.kimi-code/config.toml` (`kimi provider list` shows counts only; do not paste `kimi provider list --json` anywhere, it prints provider API keys). For an OpenAI-compatible provider, the provider's own `GET /v1/models` is the list of wire ids to alias |
 | `ollama` | `ollama list` (locally pulled models only; `ollama pull <name>` for one not yet local) |
@@ -235,7 +236,7 @@ in your first claim's evidence"* would simply work.
 So such a friend runs under `sandbox-exec` (present on every Mac) or `bwrap`
 (Linux, `apt install bubblewrap`), or it is refused. Only that friend is
 refused — the rest of the run continues. Windows has neither mechanism, so
-there `codex`, `agy`, `opencode`, `pi`, and `kimi` run only with the third way out below.
+there `codex`, `agy`, `opencode`, `pi`, `kimi`, and `omp` run only with the third way out below.
 
 Three ways out, best first:
 
@@ -306,7 +307,7 @@ currently excludes `#`, so that form is not an afriend override workaround.
 Pi reports `effort=unverified`: an invalid `--thinking` level warns and still
 runs. Kimi Code reports `effort=none`: kimi 2.5.0 has no per-invocation
 effort flag (thinking effort lives in `config.toml`'s `[thinking]` table or a
-model's `default_effort`). The `claude`, `codex`, and `agy` adapters report
+model's `default_effort`). The `claude`, `codex`, `agy`, and `omp` adapters report
 `effort=native`; Ollama reports `effort=none`.
 
 ## kimi fails before the model is called

@@ -2,9 +2,10 @@
 
 Production tags must match `VERSION` and point to a commit on main. Before
 building, the release workflow requires the latest push-to-main CI run for that
-exact commit to have succeeded. All eight jobs and their required test/startup
-steps must pass, including the full mutation probe on Python 3.13 and the named
-Linux containment gate. Missing, pending, failed or skipped evidence blocks the
+exact commit to have succeeded. All nine release-gated jobs (three Linux
+`quality` matrix jobs, `windows`, and five `Windows startup` jobs; CI also runs
+`macos`) and their required test/startup steps must pass, including the full
+mutation probe on Python 3.13 and the named Linux containment gate. Missing, pending, failed or skipped evidence blocks the
 release. A tag created before CI finishes requires a workflow retry after green
 CI. Annotated tags are resolved to their commit for this check.
 
@@ -34,10 +35,11 @@ with its own environments and original artifacts. It permits branch rehearsals;
 it does not require push-to-main CI. Neither local quality nor loopback Twine
 tests demonstrate actual TestPyPI/production publication or publisher policy.
 
-Reviewer startup CI installs Claude, Codex, OpenCode and Pi at `latest` by
-default. Optional repository variables `AF_STARTUP_CLAUDE_VERSION`,
-`AF_STARTUP_CODEX_VERSION`, `AF_STARTUP_OPENCODE_VERSION` and
-`AF_STARTUP_PI_VERSION` select versions explicitly. These checks exercise native
+Reviewer startup CI installs Claude, Codex, Kimi Code, OpenCode, and Pi at
+`latest` by default. Optional repository variables `AF_STARTUP_CLAUDE_VERSION`,
+`AF_STARTUP_CODEX_VERSION`, `AF_STARTUP_KIMI_VERSION`,
+`AF_STARTUP_OPENCODE_VERSION`, and `AF_STARTUP_PI_VERSION` select versions
+explicitly. These checks exercise native
 startup, canonical help and provider-specific invalid-value diagnostics without
 model credentials. They do not establish authenticated review behavior.
 

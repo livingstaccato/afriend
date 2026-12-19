@@ -132,8 +132,7 @@ confinement. Adapters must neutralize provider-managed tools, plugins, apps,
 MCP servers, and built-in browser, computer, and web-search tools or become
 `policy-blocked`. The required-value flag is
 repeatable: use `--allow-external-tools=PROVIDER` for a provider or the
-explicit global grant `--allow-external-tools=*`. Unknown, duplicate, or
-mixed `*` plus provider grants are invalid, as is the old valueless form.
+explicit global grant `--allow-external-tools=*`. Unknown, duplicate, mixed `*` plus provider, or valueless grants are invalid.
 `--unsafe-extra-args` additionally requires the global `*` grant and its own
 acknowledgement.
 
