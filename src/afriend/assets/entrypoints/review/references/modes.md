@@ -528,8 +528,8 @@ every command in this build:
 
 A ceiling outranks every outcome below it, quorum included: a truncated run
 has not evaluated anything, so a CI wrapper can treat `11` as "retry" and `1`
-as "block" without ambiguity. Quorum in turn outranks gate and crossexam
-completeness -- a run below the declared floor has not produced the review
+as "block" without ambiguity. Quorum in turn outranks `gate` and `crossexam`
+completeness -- a run below the declared floor has not delivered the review
 its exit code would otherwise claim, whatever state the few claims it did
 get are in.
 

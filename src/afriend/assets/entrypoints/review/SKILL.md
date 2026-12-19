@@ -367,7 +367,7 @@ polling the run directory, and keep stdout clean — it carries the run path
 and nothing else.
 
 If you need an answer sooner, `--mode report` is one round instead of
-several, and `--max-rounds 2` shortens a crossexam. Reducing `--timeout`
+several, and `--max-rounds 2` shortens a `crossexam` run. Reducing `--timeout`
 does not make friends faster; it only converts slow ones into failures.
 
 Which mode to reach for:
