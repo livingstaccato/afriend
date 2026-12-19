@@ -210,7 +210,7 @@ def test_roster_files_filter_disabled_providers_before_dispatch(monkeypatch, tmp
     assert executable_probes == []
 
 
-def test_codex_host_roster_is_included_by_default_unless_excluded(monkeypatch, tmp_path):
+def test_codex_host_only_roster_runs_a_fresh_worker_unless_excluded(monkeypatch, tmp_path):
     from afriend.cliargs import build_parser
     from afriend.errors import NoFriendsError
     from afriend.readiness import HOST_ENV_MARKERS
@@ -224,9 +224,19 @@ def test_codex_host_roster_is_included_by_default_unless_excluded(monkeypatch, t
     monkeypatch.setenv("CODEX_SESSION_ID", "session")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
 
-    included = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--roster", str(roster)])
-    resolved = friends_module.resolve_friends(included, registry, None, [])
+    default = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--roster", str(roster)])
+    downgrades: list[str] = []
+    resolved = friends_module.resolve_friends(default, registry, None, downgrades)
     assert [spec.name for spec in resolved.specs] == ["codex-ops"]
+    assert resolved.specs[0].fresh_host_worker is True
+    assert resolved.specs[0].host_self_review is False
+    assert resolved.effective_include_self is False
+    assert any(note.startswith("host-only fallback: codex") for note in downgrades)
+
+    included = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--roster", str(roster), "--include-self"]
+    )
+    resolved = friends_module.resolve_friends(included, registry, None, [])
     assert resolved.specs[0].host_self_review is True
     assert resolved.specs[0].independent is False
 
@@ -245,12 +255,36 @@ def test_explicit_host_friend_is_marked_even_though_flags_bypass_discovery(monke
     )
     monkeypatch.setenv("CODEX_SESSION_ID", "session")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
-    args = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--friend", "codex:ops"])
+    args = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--friend", "codex:ops", "--include-self"]
+    )
 
     resolved = friends_module.resolve_friends(args, registry, None, [])
 
     assert resolved.specs[0].host_self_review is True
     assert resolved.specs[0].independent is False
+
+
+@pytest.mark.parametrize(
+    ("host", "marker"), [("codex", "CODEX_SESSION_ID"), ("claude", "CLAUDECODE")]
+)
+def test_naming_only_the_host_runs_a_fresh_worker_in_report(monkeypatch, tmp_path, host, marker):
+    from afriend.cliargs import build_parser
+    from afriend.readiness import HOST_ENV_MARKERS
+
+    registry, friends_module = _selection_fixture(monkeypatch, enabled={host}, executables={host})
+    for name in HOST_ENV_MARKERS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(marker, "session")
+    args = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--friend", f"{host}:ops"])
+    downgrades: list[str] = []
+
+    resolved = friends_module.resolve_friends(args, registry, None, downgrades)
+
+    assert [spec.cli for spec in resolved.specs] == [host]
+    assert resolved.specs[0].fresh_host_worker is True
+    assert resolved.specs[0].host_self_review is False
+    assert any(f"every --friend named {host}" in note for note in downgrades)
 
 
 def test_explicit_exclude_self_overrides_explicit_codex_friend(monkeypatch, tmp_path):
@@ -276,7 +310,7 @@ def test_explicit_exclude_self_overrides_explicit_codex_friend(monkeypatch, tmp_
     assert probes == []
 
 
-def test_non_codex_explicit_host_defaults_excluded_but_include_wins(monkeypatch, tmp_path):
+def test_explicit_host_friend_defaults_to_fresh_worker_but_include_wins(monkeypatch, tmp_path):
     from afriend.cliargs import build_parser
     from afriend.errors import NoFriendsError
 
@@ -287,8 +321,13 @@ def test_non_codex_explicit_host_defaults_excluded_but_include_wins(monkeypatch,
     defaulted = build_parser().parse_args(
         ["run", str(_artifact(tmp_path)), "--friend", "claude:ops"]
     )
-    with pytest.raises(NoFriendsError, match="no usable friends"):
-        friends_module.resolve_friends(defaulted, registry, None, [])
+    assert friends_module.resolve_friends(defaulted, registry, None, []).specs[0].fresh_host_worker
+
+    judging = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--friend", "claude:ops", "--mode", "crossexam"]
+    )
+    with pytest.raises(NoFriendsError, match="every --friend named claude"):
+        friends_module.resolve_friends(judging, registry, None, [])
 
     included = build_parser().parse_args(
         ["run", str(_artifact(tmp_path)), "--friend", "claude:ops", "--include-self"]
@@ -521,7 +560,7 @@ def test_init_includes_detected_codex_host_provider_by_normal_default(monkeypatc
     assert 'cli = "codex"' in target.read_text()
 
 
-def test_init_excludes_detected_non_codex_host_provider_by_normal_default(monkeypatch, tmp_path):
+def test_init_writes_the_host_provider_only_when_it_is_the_only_one(monkeypatch, tmp_path):
     from afriend import providerconfig, readiness as readiness_module
     from afriend.commands import init as init_module
     from afriend.errors import NoFriendsError
@@ -544,12 +583,24 @@ def test_init_excludes_detected_non_codex_host_provider_by_normal_default(monkey
         monkeypatch.delenv(marker, raising=False)
     monkeypatch.setenv("CLAUDECODE", "session")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
+    monkeypatch.setattr(
+        readiness_module,
+        "probe_deny_argv",
+        lambda *_args: readiness_module.DenyProbeResult(True, "verified test shim"),
+    )
     target = tmp_path / "roster.toml"
     args = type("Args", (), {"out": str(target), "force": False})()
 
+    assert init_module.cmd_init(args) == 0
+    text = target.read_text(encoding="utf-8")
+    assert 'cli = "claude"' in text
+    assert "it is the host running afriend" in text
+
+    # Nothing at all ready, host included: still the honest refusal.
+    monkeypatch.setattr(init_module.execresolve, "safe_which", lambda _name: None)
+    target.unlink()
     with pytest.raises(NoFriendsError):
         init_module.cmd_init(args)
-
     assert not target.exists()
 
 

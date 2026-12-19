@@ -313,8 +313,17 @@ def detect_host(env: Mapping[str, str], *, host_provider: str | None = None) -> 
 
 
 def effective_host_inclusion(host: str | None, requested: bool | None = None) -> bool:
-    """Apply the normal run default while preserving an explicit override."""
-    return requested if requested is not None else host == "codex"
+    """Apply the normal run default while preserving an explicit override.
+
+    One rule for every host: the invoking harness is excluded from its own
+    roster unless `--include-self` asks for it as an advisory friend. No host
+    is special -- Codex used to be included by default and every other host
+    excluded, which made afriend behave differently depending on which agent
+    happened to be driving it. `host` stays in the signature so callers keep
+    stating whose inclusion they are deciding.
+    """
+    del host
+    return requested is True
 
 
 def can_be_host_provider(provider: object) -> bool:

@@ -341,9 +341,20 @@ def test_pi_explicit_host_roles_reach_saved_roster(pi, flags, independent, host_
 
 
 def test_pi_host_family_is_excluded_by_default(pi):
-    result = pi.run("--host-provider", "pi")
-    assert result.returncode != 0
+    """Naming only the host's provider: report falls back to fresh workers
+    (a recorded downgrade), a judging mode refuses before dispatching."""
+    result = pi.run("--host-provider", "pi", mode="crossexam")
+    assert result.returncode == 3
+    assert "every --friend named pi" in result.stderr
     assert not Path(pi.env["PI_TEST_LOG"]).exists()
+
+    result = pi.run("--host-provider", "pi")
+    assert result.returncode == 0, result.stderr
+    assert {row["fresh_host_worker"] for row in pi.meta["roster"]} == {True}
+    assert any(
+        note.startswith("host-only fallback: every --friend named pi")
+        for note in pi.meta["downgrades"]
+    )
 
 
 def test_pi_lenses_and_models_do_not_satisfy_cross_provider_policy(pi):

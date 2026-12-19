@@ -63,12 +63,24 @@ def test_include_self_keeps_the_host(registry):
     assert any(f.cli == "claude" for f in friends)
 
 
-def test_current_codex_host_is_included_by_default_unless_excluded(registry):
-    env = {**NO_HTTP, "CODEX_SESSION_ID": "session"}
-    included = roster.resolve(registry, LENSES, env, which_all)
+@pytest.mark.parametrize(
+    ("host", "marker"),
+    [
+        ("codex", "CODEX_SESSION_ID"),
+        ("claude", "CLAUDECODE"),
+        ("opencode", "OPENCODE_SERVER_PASSWORD"),
+        ("omp", "OMPCODE"),
+    ],
+)
+def test_every_detected_host_is_excluded_by_default_and_included_on_request(registry, host, marker):
+    """One rule for every host: no harness is special."""
+    env = {**NO_HTTP, marker: "session"}
+    default = roster.resolve(registry, LENSES, env, which_all)
     excluded = roster.resolve(registry, LENSES, env, which_all, include_self=False)
-    assert all(friend.cli != "codex" for friend in excluded)
-    assert any(friend.cli == "codex" for friend in included)
+    included = roster.resolve(registry, LENSES, env, which_all, include_self=True)
+    assert all(friend.cli != host for friend in default)
+    assert [f.name for f in default] == [f.name for f in excluded]
+    assert any(friend.cli == host for friend in included)
 
 
 def test_self_selection_parser_is_mutually_exclusive_and_tri_state():
@@ -81,12 +93,13 @@ def test_self_selection_parser_is_mutually_exclusive_and_tri_state():
         parser.parse_args(["run", "spec.md", "--include-self", "--exclude-self"])
 
 
-def test_codex_host_friend_is_advisory_and_non_independent(registry):
+def test_included_codex_host_friend_is_advisory_and_non_independent(registry):
     friends = roster.resolve(
         registry,
         LENSES,
         {**NO_HTTP, "CODEX_SESSION_ID": "session"},
         which_all,
+        include_self=True,
     )
 
     codex = next(friend for friend in friends if friend.cli == "codex")

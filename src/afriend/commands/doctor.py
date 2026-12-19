@@ -26,6 +26,7 @@ from .. import (
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
 from ..claimschema import schema_path
+from ..hostonly import host_would_be_ready
 from ..paths import ADAPTER_DIR
 from ..readiness import (
     FriendReadiness,
@@ -264,7 +265,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
     authority_policy = AuthorityPolicy.deny_all()
-    include_self = effective_host_inclusion(detect_host(os.environ))
+    host = detect_host(os.environ)
+    include_self = effective_host_inclusion(host)
     readiness = assess_all(
         registry,
         policy,
@@ -280,6 +282,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="af-doctor-") as tmp_str:
         rows = _rows(registry, readiness, Path(tmp_str), authority_policy)
     usable = sum(row.ready for row in readiness.values())
+    # The same host-only rule a run applies: with nothing else ready, a report
+    # run still works through a fresh worker of the host's own provider, so
+    # doctor must not call that machine unusable -- whichever host it is.
+    host_only = (
+        host
+        if not usable
+        and host_would_be_ready(
+            registry,
+            readiness,
+            host,
+            policy,
+            env=os.environ,
+            which=execresolve.safe_which,
+            authority_policy=authority_policy,
+        )
+        else None
+    )
     network = _network(policy)
 
     if getattr(args, "json", False):
@@ -290,6 +309,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "collected": collected,
                     "gc_residue": residue,
                     "usable": usable,
+                    "host_only_fallback": host_only,
                     "network": network,
                 },
                 indent=2,
@@ -311,9 +331,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             for name, value in network["provider_ports"].items()
         )
         print(f"network: egress={network['egress']} ports={ports}{extra}")
+        if host_only is not None:
+            print(
+                f"host-only: {host_only} is the only ready provider and it is the host; "
+                f"--mode report runs a fresh {host_only} worker as a recorded downgrade, "
+                "and judging modes need another provider or two fresh host workers under "
+                "--qualification-policy distinct-sessions"
+            )
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
         for item in residue:
             print(f"worktree not released (kept for a later --gc): {item}", file=sys.stderr)
 
-    return 0 if usable else 3
+    return 0 if usable or host_only is not None else 3

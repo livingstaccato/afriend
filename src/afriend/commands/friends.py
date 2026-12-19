@@ -24,6 +24,7 @@ from ..adapters import Adapter, FriendSpec, ModelSource, validate_roster_uniquen
 from ..authority import DENY_ALL, AuthorityPolicy, enforce
 from ..cliargs import _specs_from_flags
 from ..errors import NoFriendsError, UsageError
+from ..hostonly import HostOnlyError, fallback_note, judging_refusal, promote_to_fresh_workers
 from ..ids import validate_friend_name
 from ..presets import default_preset, effort_for, no_effort_note, unverifiable_note
 from ..prompt import available_lenses
@@ -270,6 +271,7 @@ def _select_explicit_specs(
     host: str | None,
     include_host: bool,
     downgrades: list[str],
+    lenses: list[str],
 ) -> list[FriendSpec]:
     """Build specs from explicit `--friend` flags, applying host-worker rules."""
     specs = _specs_from_flags(args.friend, args.timeout, registry, bool(fake_cmd))
@@ -285,7 +287,15 @@ def _select_explicit_specs(
         # This filter exists to drop the *advisory* host, so it must not
         # reach a worker that was just marked fresh: that spec is a
         # separately launched execution, not the invoking harness.
-        specs = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
+        kept = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
+        if not kept and specs and getattr(args, "include_self", None) is None:
+            # Every named friend was the host: the explicit form of the
+            # host-only machine, handled by the same rule under every host.
+            if args.mode not in DEGRADED_MODES:
+                raise NoFriendsError(judging_refusal(host, args.mode, lenses, named=True))
+            kept = promote_to_fresh_workers(specs, host)
+            downgrades.append(fallback_note(host, named=True))
+        specs = kept
     if args.roster:
         downgrades.append(
             "both --friend and --roster were given; --friend replaces the "
@@ -556,18 +566,45 @@ def resolve_friends(
             "discovery nor a roster file selects one."
         )
     if explicit:
-        specs = _select_explicit_specs(args, registry, fake_cmd, host, include_host, downgrades)
-    else:
-        specs, roster_source = _select_roster_or_discovered_specs(
-            args,
-            registry,
-            provider_policy,
-            host_provider,
-            authority_policy,
-            lenses,
-            invocation_model,
-            downgrades,
+        specs = _select_explicit_specs(
+            args, registry, fake_cmd, host, include_host, downgrades, lenses
         )
+    else:
+        try:
+            specs, roster_source = _select_roster_or_discovered_specs(
+                args,
+                registry,
+                provider_policy,
+                host_provider,
+                authority_policy,
+                lenses,
+                invocation_model,
+                downgrades,
+            )
+        except HostOnlyError as exc:
+            if requested_self is not None:
+                # --exclude-self asked for strict exclusion; honour it and
+                # refuse with the host-only detail rather than fall back.
+                raise
+            if args.mode not in DEGRADED_MODES:
+                raise NoFriendsError(judging_refusal(exc.host, args.mode, lenses)) from exc
+            # Report applies no evidence rule, so the host-only machine still
+            # gets a review: the same selection with the host admitted, then
+            # promoted to fresh workers -- separate executions, never the
+            # invoking session -- and recorded as the downgrade it is.
+            admitted = argparse.Namespace(**{**vars(args), "include_self": True})
+            specs, roster_source = _select_roster_or_discovered_specs(
+                admitted,
+                registry,
+                provider_policy,
+                host_provider,
+                authority_policy,
+                lenses,
+                invocation_model,
+                downgrades,
+            )
+            specs = promote_to_fresh_workers(specs, exc.host)
+            downgrades.append(fallback_note(exc.host))
     if not specs:
         raise NoFriendsError(f"no usable friends for mode {args.mode!r}")
     if explicit:

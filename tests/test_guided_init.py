@@ -50,7 +50,7 @@ def test_guided_preview_is_a_no_write_no_probe_plan(tmp_path, monkeypatch, capsy
     assert "default profile: balanced" in output
     assert "enable provider: ollama" in output
     assert "profiles: balanced (crossexam), quick (report), thorough (loop)" in output
-    assert "host: codex (host-self-review; advisory=True; independent=False)" in output
+    assert "host: codex (host-provider; excluded by default; --include-self" in output
     assert "external tools remain denied" in output
     assert "no files were written" in output
     assert roster.read_text(encoding="utf-8") == "# existing roster\n"

@@ -27,6 +27,7 @@ from .. import execresolve, providerconfig, reviewprofiles, sandbox, sessionconf
 from ..adapters import Adapter, load_adapters
 from ..authority import AuthorityPolicy
 from ..errors import NoFriendsError, UsageError
+from ..hostonly import host_would_be_ready
 from ..paths import ADAPTER_DIR
 from ..prompt import available_lenses
 from ..readiness import ReadinessState, assess_all, detect_host, effective_host_inclusion
@@ -133,7 +134,8 @@ def _render_roster(
     registry = load_adapters(ADAPTER_DIR) if registry is None else registry
     policy = providerconfig.load(registry) if policy is None else policy
     authority_policy = AuthorityPolicy.deny_all()
-    include_self = effective_host_inclusion(detect_host(os.environ))
+    host = detect_host(os.environ)
+    include_self = effective_host_inclusion(host)
     readiness = assess_all(
         registry,
         policy,
@@ -143,6 +145,35 @@ def _render_roster(
     )
     eligible = {ReadinessState.READY, ReadinessState.REACHABLE_UNCONFIGURED}
     selected = [name for name, row in readiness.items() if row.state in eligible]
+    host_only_notes: list[str] = []
+    if not selected and host_would_be_ready(
+        registry,
+        readiness,
+        host,
+        policy,
+        env=os.environ,
+        which=execresolve.safe_which,
+        authority_policy=authority_policy,
+    ):
+        # The same rule a run applies under every host: the host's own
+        # provider is the only one here, and a report run would use it as a
+        # fresh worker. Writing nothing and claiming no CLI is on PATH would
+        # be false; write it and say what it means.
+        assert host is not None
+        selected = [host]
+        readiness = assess_all(
+            {host: registry[host]},
+            policy,
+            which=execresolve.safe_which,
+            include_self=True,
+            host_provider=host,
+            authority_policy=authority_policy,
+        )
+        host_only_notes.append(
+            f"{host}: it is the host running afriend and the only provider found. Runs "
+            f"under this host use it as a fresh worker in report mode only; install a "
+            "second provider for an independent review or any judging mode."
+        )
     if not selected:
         raise NoFriendsError(
             "no agent CLIs found on PATH, so there is nothing to write a roster "
@@ -151,7 +182,7 @@ def _render_roster(
         )
 
     lenses = available_lenses()
-    notes: list[str] = []
+    notes: list[str] = host_only_notes
     entries = []
     # Probed lazily and at most once, the same way readiness does it: a
     # roster of HTTP friends alone must not cause any confinement probing,
@@ -495,8 +526,8 @@ def _print_guided_summary(
     print(f"  profiles: {profile_text}", file=sys.stderr)
     if isinstance(host, dict):
         print(
-            f"  host: {host['provider']} ({host['role']}; advisory={host['advisory']}; "
-            f"independent={host['independent']})",
+            f"  host: {host['provider']} ({host['role']}; excluded by default; "
+            "--include-self adds it as an advisory friend)",
             file=sys.stderr,
         )
     print("  providers:", file=sys.stderr)
@@ -592,9 +623,10 @@ def _guided_host_role() -> dict[str, object] | None:
         return None
     return {
         "provider": host,
-        "role": "host-self-review" if host == "codex" else "host-provider",
-        "advisory": host == "codex",
+        "role": "host-provider",
+        "advisory": False,
         "independent": False,
+        "default": "excluded",
     }
 
 

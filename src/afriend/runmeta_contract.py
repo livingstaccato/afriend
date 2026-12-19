@@ -204,6 +204,10 @@ def _frozen_host_context(
     explicit_host = saved.get("host_provider")
     if isinstance(explicit_host, str) and explicit_host:
         requested = saved.get("include_self")
+        # Legacy metadata from before `effective_include_self` was recorded.
+        # Those runs were made when a Codex host was included by default, so
+        # replaying history must use that rule -- not today's, which excludes
+        # every host alike unless --include-self was given.
         effective = requested if type(requested) is bool else explicit_host == "codex"
         return True, explicit_host, effective
     return False, None, None

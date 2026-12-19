@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**Every host harness is treated the same, and a host-only machine still gets
+a review.** Codex used to be the one host included in its own roster by
+default (as an advisory friend); every other host was left out. Now one rule
+applies under Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity
+and the rest: the host is excluded by default, `--include-self` adds it as an
+advisory friend, and `--exclude-self` keeps strict exclusion. When the host's
+own provider is the only one ready (or every `--friend` names it), `--mode
+report` no longer stops with "no usable friends": it runs a fresh worker of
+that provider -- the existing `--fresh-host-worker` semantics, a separate
+execution with its shared provider family disclosed -- and records a
+`host-only fallback:` downgrade in run.json and report.md. `crossexam`, `gate`
+and `loop` still refuse with exit 3 before a run directory exists, and the
+refusal now names the ways out for that host: another provider, two fresh host
+workers under `--qualification-policy distinct-sessions`, or `--mode report`.
+`afriend doctor` reports `host_only_fallback` and exits 0 on such a machine,
+`afriend init` writes the host's provider instead of claiming no CLI is on
+PATH, and the guided setup preview describes the host the same way for every
+harness. Runs recorded before `effective_include_self` existed still resume
+under the old Codex default.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own
