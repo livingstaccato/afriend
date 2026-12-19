@@ -592,6 +592,24 @@ def _node_package_root(executable: Path) -> Path | None:
     return None
 
 
+def _executable_dir_grants(executable: Path) -> list[Path]:
+    """Directories (or files) to grant so `executable` can be run and resolved.
+
+    The unresolved and resolved parents are granted like any other inferred
+    directory: never when that parent is a broad root. A binary sitting
+    directly in `$HOME` (or `/`, or a shared XDG root), or a symlink whose
+    target does, would otherwise grant that whole tree; in that case only the
+    executable file itself is granted.
+    """
+    resolved = executable.resolve()
+    grants: list[Path] = []
+    for path, parent in ((executable, executable.parent), (resolved, resolved.parent)):
+        grants.append(path if _is_broad_root(parent) else parent)
+        if path == executable:
+            grants.extend(_binary_symlink_hops(executable))
+    return grants
+
+
 def policy_for(
     workdir: Path,
     binary: str | None,
@@ -626,9 +644,8 @@ def policy_for(
     if binary:
         found = execresolve.safe_which(binary)
         if found:
-            unresolved = Path(found).parent
             resolved = Path(found).resolve().parent
-            for candidate in (unresolved, *_binary_symlink_hops(Path(found)), resolved):
+            for candidate in _executable_dir_grants(Path(found)):
                 if candidate not in reads:
                     reads.append(candidate)
             # The install root is one level above a `bin/` -- but only for the
@@ -656,6 +673,7 @@ def policy_for(
                 if (
                     root != root.parent
                     and str(root) not in system
+                    and not _is_broad_root(root)
                     and root not in reads
                     and _is_install_root(root)
                 ):

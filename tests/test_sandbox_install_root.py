@@ -116,3 +116,39 @@ def test_a_node_modules_directory_without_a_package_json_is_not_granted(tmp_path
     """No manifest, no package: the rule must not guess a root."""
     script = _tool(tmp_path / "node_modules" / "loose" / "dist", "main.mjs")
     assert sandbox._node_package_root(script.resolve()) is None
+
+
+def test_an_executable_directly_in_home_grants_only_the_file(tmp_path, monkeypatch):
+    """`~/tool` has the home directory as its parent. Granting that parent
+    hands a confined friend every credential the sandbox exists to hide."""
+    home = tmp_path / "home"
+    tool = _tool(home)
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(tool))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+    policy = sandbox.policy_for(tmp_path / "work", "tool", (), ())
+
+    assert home not in policy.read_paths, [str(p) for p in policy.read_paths]
+    assert home.resolve() not in policy.read_paths
+    assert tool in policy.read_paths
+
+
+def test_a_symlink_whose_target_sits_in_home_grants_only_the_target(tmp_path, monkeypatch):
+    """The resolved parent is subject to the same rule as the unresolved one:
+    a link in a narrow bin directory must not smuggle in `$HOME` through its
+    target."""
+    home = tmp_path / "home"
+    real = _tool(home, "real-tool")
+    link_dir = home / "apps" / "links"
+    link_dir.mkdir(parents=True)
+    link = link_dir / "tool"
+    link.symlink_to(real)
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(link))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+    policy = sandbox.policy_for(tmp_path / "work", "tool", (), ())
+
+    assert home not in policy.read_paths, [str(p) for p in policy.read_paths]
+    assert home.resolve() not in policy.read_paths
+    assert link_dir in policy.read_paths
+    assert real.resolve() in policy.read_paths

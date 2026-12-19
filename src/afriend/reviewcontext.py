@@ -20,6 +20,7 @@ import tempfile
 import threading
 from typing import cast
 
+from . import isolation
 from .errors import UsageError
 from .execresolve import git_executable
 from .jsonio import read_bounded_bytes
@@ -278,10 +279,14 @@ def _git_bytes(
     limit: int = MAX_CHANGE_BYTES,
     allowed_returncodes: frozenset[int] = frozenset({0}),
 ) -> bytes:
-    """Run a fixed Git argv vector while retaining at most ``limit`` output bytes."""
+    """Run a fixed Git argv vector while retaining at most ``limit`` output bytes.
+
+    ``isolation.SAFE_GIT_CONFIG`` keeps the inspected repository's own config
+    (hooks, ``core.fsmonitor``, LFS filters) from executing code.
+    """
     try:
         process = subprocess.Popen(
-            [git_executable(), "-C", str(repo), *args],
+            [git_executable(), *isolation.SAFE_GIT_CONFIG, "-C", str(repo), *args],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )

@@ -435,3 +435,25 @@ def test_a_tag_pointing_at_a_tree_gets_the_intended_message_not_a_bare_git_error
             plan=plan,
             ranges=(f"treetag..{base}",),
         )
+
+
+@pytest.mark.posix_only(reason="the fsmonitor hook is a POSIX shell script")
+def test_compose_never_runs_a_repository_configured_fsmonitor_hook(repository, tmp_path):
+    repo, base, head = repository
+    marker = tmp_path / "fsmonitor-ran"
+    hook = tmp_path / "fsmonitor.sh"
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    _git(repo, "config", "core.fsmonitor", str(hook))
+    plan = tmp_path / "plan.md"
+    plan.write_text("# Plan\n", encoding="utf-8")
+
+    compose(
+        repo=repo,
+        out=tmp_path / "composite.md",
+        plan=plan,
+        worktree_diff=True,
+        ranges=(f"{base}..{head}",),
+    )
+
+    assert not marker.exists()
