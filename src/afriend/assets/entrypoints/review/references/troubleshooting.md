@@ -28,6 +28,20 @@ provider diagnostic. Authentication refusal, quota, timeout and invalid output
 are distinct failures; none counts as a usable critique or judging verdict.
 An active run can retain heartbeats while other friends are still working.
 
+A status that starts `failed: no answer:` means the friend produced no answer
+at all, as opposed to an answer in the wrong shape. The rest says why:
+
+| status says | What happened |
+|---|---|
+| `no answer: the friend printed nothing` | empty output; read `.err` |
+| `...its last turn stopped on 'length' (the model hit its output or context-length limit)` | pi or omp ran out of room, usually by thinking or reading until the context overflowed; review a smaller artifact or use doc scope |
+| `...its last turn stopped on 'aborted'` | the CLI abandoned the turn |
+| `no answer: the endpoint returned an empty response (done_reason='length')` | ollama hit its generation limit |
+
+A status such as `payload has no 'verdicts' array` is the other kind: the
+friend answered, but not in the shape asked for. That can only happen to a
+friend whose schema is `prompt-only` (see "Which guarantees a friend had").
+
 For a model-specific allowance, inspect `afriend providers models NAME` before
 suggesting another listed model. An account-wide or individual spend-limit
 refusal needs restored allowance or a friend with separate credentials/allowance;
@@ -346,20 +360,64 @@ are inside the sandbox. Any host on an allowed port is reachable — the model
 provider included — so a successfully injected friend can still exfiltrate
 the artifact and its own credentials.
 
-## opencode has no separate effort control through afriend
+## Which guarantees a friend had
 
-OpenCode 2.1.4 rejects the old `--variant` flag. The adapter therefore declares
-`effort=none`; `cheap` and `thorough` leave its configured model/variant alone
-and record that no effort levels are available. Explicit separate `--effort`
-requests are rejected rather than sent as unsupported flags. Although the
-native CLI documents a `provider/model#variant` form, afriend's model grammar
-currently excludes `#`, so that form is not an afriend override workaround.
+`afriend doctor` shows, for each provider, `schema=`, `effort=` and `usage=`;
+`report.md` has an **Output guarantees** table with what each friend actually
+had in each round, and `run.json` records it per friend row as `guarantees`.
 
-Pi reports `effort=unverified`: an invalid `--thinking` level warns and still
-runs. Kimi Code reports `effort=none`: kimi 2.5.0 has no per-invocation
-effort flag (thinking effort lives in `config.toml`'s `[thinking]` table or a
-model's `default_effort`). The `claude`, `codex`, `agy`, and `omp` adapters report
-`effort=native`; Ollama reports `effort=none`.
+| provider | output schema | effort | token usage |
+|---|---|---|---|
+| claude | enforced (`--json-schema`) | native (`--effort`) | reported |
+| codex | enforced (`--output-schema`) | native | reported |
+| omp | enforced (`--output-schema`) | native (`--thinking`) | reported |
+| agy | enforced (`--json-schema`) | native (`--effort`) | reported |
+| ollama | enforced (request `format`) | native (request `think`), explicit only | reported |
+| pi | prompt-only | reported (`--thinking`, then checked) | reported |
+| opencode | prompt-only | native (`provider/model#variant`), explicit only | reported |
+| kimi | prompt-only | none | reported (from its session log) |
+
+**Output schema.** `enforced` means the CLI or endpoint was handed the JSON
+schema and constrains the answer to it. `prompt-only` means the schema reached
+the friend only as text in its prompt, so its answer can be misshaped: pi
+1.4.0, kimi 2.5.0 and `opencode run` 2.5.1 have no option for one. (opencode's
+server API has a JSON-schema output format, but `opencode run` does not expose
+it.)
+
+**Effort**, per friend and round in `report.md`:
+
+- `native (LEVEL)`: the level went to the CLI's own control, which refuses a
+  value it does not take.
+- `verified (LEVEL)`: pi accepts any `--thinking` value with a warning, but
+  writes the level each turn ran at into its output; afriend read it back and
+  it matched.
+- `mismatch: asked X, ran at Y`: pi ran at a different level. pi clamps the
+  level to what its model catalog says the model supports, so a model listed
+  with `thinking no` in `pi --list-models` runs at `off` whatever you ask for.
+  Pick a model pi lists with thinking, or drop the effort.
+- `unconfirmed (LEVEL)`: pi printed no level, usually because it failed first.
+- `cli-default`: no level was asked for.
+
+`cheap` and `thorough` leave opencode and ollama alone: opencode's variants
+and ollama's thinking support depend on the model, and a wrong guess fails the
+friend. Give them an explicit effort instead. opencode needs an explicit model
+for it, because the variant attaches to the model:
+
+```bash
+afriend run spec.md --friend opencode:security --model verda/glm-5-4 --effort high
+```
+
+opencode refuses a variant the model does not have (`Variant unavailable for
+verda/glm-5-4: xhigh`) before any model call. ollama refuses a thinking level
+for a model without thinking (`"qwen2.5:1.5b" does not support thinking`);
+`--effort off` works with every model. kimi has no per-invocation effort
+control (its thinking effort lives in `config.toml`), so `--effort` is refused
+for it.
+
+**Token usage.** kimi prints no token counts on stdout; afriend reads them
+from the `usage.record` events in the session log the run's
+`session.resume_hint` names, before a confined friend's private home is
+removed. A row whose usage is `unavailable` says why in `usage_unavailable`.
 
 ## kimi fails before the model is called
 
@@ -402,10 +460,12 @@ Pass one in the third `--friend` slot:
 afriend run spec.md --friend ollama:security:qwen3:0.6b
 ```
 
-An ollama friend reports `schema=False readonly=False`. That is accurate, not
-a downgrade: a bare model behind an endpoint has no filesystem access to
-constrain, so no read-only flag was emitted and nothing was enforced.
-Containment comes from doc scope — it is handed only the artifact text.
+An ollama friend reports `schema=enforced readonly=False`. The schema is
+sent as the request's `format`, which ollama enforces. `readonly=False` is
+accurate, not a downgrade: a bare model behind an endpoint has no filesystem
+access to constrain, so no read-only flag was emitted and nothing was
+enforced. Containment comes from doc scope — it is handed only the artifact
+text.
 
 ## Using Antigravity
 

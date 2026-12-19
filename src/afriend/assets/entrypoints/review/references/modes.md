@@ -305,16 +305,20 @@ flag; `--unsafe-extra-args` exists only on the command line.
 chose deliberately; overriding silently produces surprise behaviour and
 surprise cost.
 
-`thorough` is uneven by construction — claude and omp reach `max`, codex
-`xhigh`, agy stops at `high`, ollama has no effort concept at all — which is
+`thorough` is uneven by construction — claude, omp and pi reach `max`, codex
+`xhigh`, agy stops at `high`, kimi has no effort control at all — which is
 why the report states the effort each friend actually received. Otherwise a
 weak critique from a friend that topped out low reads as a signal about the
 artifact when it is a signal about the flag matrix.
 
-**OpenCode has no separate effort control through afriend.** Its installed CLI
-has no per-run variant flag. Presets leave its configured model/variant
-unchanged and record that no effort levels are available. Pi reports effort as
-unverified because an invalid thinking level warns and still runs.
+**Presets leave OpenCode and Ollama alone.** Their effort levels depend on the
+model: OpenCode takes effort as a model variant (`provider/model#variant`) and
+each model has its own list; Ollama refuses any thinking level for a model
+without thinking. Give them an explicit `--effort` (OpenCode also needs an
+explicit `--model`). Pi accepts any `--thinking` value with a warning, so the
+report checks the level pi says it ran at: `verified`, or `mismatch: asked X,
+ran at Y` when pi's model catalog clamped it (a model it lists with no
+thinking runs at `off`).
 
 Precedence, strongest last: adapter default → `--preset` → roster entry →
 `--friend`. Each layer fills only what the one above left unset, so you can

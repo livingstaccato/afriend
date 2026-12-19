@@ -62,6 +62,47 @@ other key, or one verdict object. The objects are not edited, the unchanged
 verdict validation decides, and nothing is filled in. A salvaged round records
 a downgrade in run.json and report.md naming the judge and the shape.
 
+**Each friend's output guarantees are stated, and closed where the CLI
+allows.** `afriend doctor` prints `schema=`, `effort=` and `usage=` per
+provider, every friend row in run.json records `guarantees`, and report.md
+gains an Output guarantees table: whether the answer's JSON schema was
+`enforced` by the CLI or only in the prompt (`prompt-only`), and whether a
+requested effort went to a `native` control, was `verified` against the level
+the CLI reported, or was a `mismatch`. Measured against the installed CLIs and
+closed where they allow it:
+
+- ollama now receives the round's JSON schema as the request's `format` and an
+  explicit effort as `think` (`off`, `low`, `medium`, `high`, `max`); it
+  refuses a level it does not know and any thinking level for a model without
+  thinking.
+- pi's `--thinking` accepts any value with a warning, so its effort is now
+  `reported`: afriend reads the level from `message.thinkingLevel` and records
+  a mismatch. A live run asking pi on `verda/kimi-k3-1-pro` for `high` ran at
+  `off`, because pi's catalog lists that model without thinking.
+- opencode's effort is its model variant: `--model provider/model --effort
+  high` sends `provider/model#high`. It needs an explicit model, and opencode
+  refuses a variant the model lacks before any model call.
+- kimi's token usage is read from the `usage.record` events in its session
+  log, which its stdout names; omp's from `turn_end`'s `message.usage`;
+  ollama's from `prompt_eval_count` and `eval_count`. agy now also records
+  `thinking_tokens` and `num_turns`. Every shipped adapter reports usage, which
+  supersedes the "kimi, omp and ollama declare usage unavailable" note above.
+- Not possible with the installed versions, and recorded in each adapter: an
+  output schema for pi 1.4.0, kimi 2.5.0 and `opencode run` 2.5.1 (opencode's
+  server API has one, but `run` does not expose it), and an effort control for
+  kimi 2.5.0.
+
+`cheap` and `thorough` presets now leave opencode and ollama alone, because
+their levels depend on the model; give them an explicit effort.
+
+**A friend that gave no answer is reported as that.** A failure now reads
+`no answer: ...` when the output held no answer at all, with the reason where
+the CLI states one: `its last turn stopped on 'length' (the model hit its
+output or context-length limit)`, `the friend printed nothing`, or ollama's
+empty response with its `done_reason`. These used to be reported as whatever
+the CLI's own wrapper lacked, such as "payload has no 'verdicts' array"; in
+the author's store 15 of 22 such failures were pi judges with no answer.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own
