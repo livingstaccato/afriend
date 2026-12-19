@@ -13,9 +13,12 @@ import shutil
 from e2e_helpers import run_af
 import pytest
 
+from afriend import reviewrender
 from afriend.reviewexport import build_export
+from afriend.reviewmarkdown import safe_text
 from afriend.reviewrender import (
     SUMMARY_LIMIT,
+    _clip,
     render_export,
     render_finding_body,
     render_summary,
@@ -572,3 +575,104 @@ def test_body_names_are_capped() -> None:
     body = _body(_finding(friends=[f"p{n} · lens" for n in range(100)]))
     assert "… and 80 more" in body
     assert len(body) < 5_000
+
+
+# --- The limits hold on the escaped text ---------------------------------------
+
+HOSTILE = ["<", "@a `x` |", "&1 #2 !3 ~x %y [z] \\ https://example.com/aaa"]
+
+
+def _outside_code(text: str) -> str:
+    """The text with code spans (where raw characters are inert) removed."""
+    return re.sub(r"`[^`]*`", "", text.replace("\\`", ""))
+
+
+def _entities_intact(text: str) -> bool:
+    return not re.search(r"&(?!lt;|gt;)", _outside_code(text).replace("&\u200d", ""))
+
+
+@pytest.mark.parametrize("unit", HOSTILE)
+def test_clip_never_splits_a_token(unit: str) -> None:
+    escaped = safe_text((unit + " ") * 40)
+    for limit in range(len(escaped) + 1):
+        clipped = _clip(escaped, limit)
+        assert len(clipped) <= limit
+        assert escaped.startswith(clipped)
+        assert _entities_intact(clipped), clipped
+        trailing = len(clipped) - len(clipped.rstrip("\\"))
+        assert trailing % 2 == 0, clipped
+        assert not re.search(r"[@#!&~%]\Z", clipped) or escaped[len(clipped)] != "\u200d"
+        assert "`" not in _outside_code(clipped)  # no code span left open
+
+
+@pytest.mark.parametrize("unit", HOSTILE)
+def test_summary_with_hostile_labels_and_downgrades_stays_under_the_cap(unit: str) -> None:
+    label = unit * 200
+    friends = [
+        _friend(
+            f"{label}{n}", status="failed", failed_rounds=[1], provider=unit * 50, model=unit * 50
+        )
+        for n in range(400)
+    ]
+    summary = render_summary(_export([], friends=friends), downgrades=[unit * 400] * 100)
+    assert len(summary) <= SUMMARY_LIMIT
+    assert "400 of 400 friends failed" in summary
+    assert "**Run details**" in summary
+    assert "400 friends · 0 findings" in summary
+    assert "<" not in _outside_code(summary)
+    assert _entities_intact(summary)
+    assert not re.search(r"@(?=[A-Za-z0-9_])", _outside_code(summary))
+    assert not re.search(r"[#!]\d", _outside_code(summary))
+
+
+def test_hostile_findings_and_friends_together_stay_under_the_cap() -> None:
+    friends = _failed_friends(400)
+    findings = [
+        _finding(
+            id=f"c-{n:04d}@1",
+            title="<" * 400,
+            friends=["<" * 300] * 30,
+            placement="summary",
+            body_markdown="<" * 4_000,
+        )
+        for n in range(300)
+    ]
+    summary = render_summary(_export(findings, friends=friends), downgrades=["<" * 300] * 50)
+    assert len(summary) <= SUMMARY_LIMIT
+    assert _entities_intact(summary)
+
+
+def test_body_fields_are_capped_after_escaping() -> None:
+    body = _body(_finding(), evidence="<" * 4_000, failure_scenario="@a\n" * 4_000)
+    evidence = body.split("\n\n")[2]
+    assert len(evidence) <= len("**Evidence:** ") + 4_000 + len(reviewrender.TRUNCATION_NOTE)
+    assert "&lt;" * 1_000 in evidence
+    assert _entities_intact(body)
+    assert not re.search(r"@(?=[A-Za-z0-9_])", _outside_code(body))
+    assert evidence.endswith(reviewrender.TRUNCATION_NOTE)
+    assert len(body) < 20_000
+
+
+def test_final_guard_holds_the_limit_and_keeps_head_and_footer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reviewrender, "SUMMARY_LIMIT", 4_000)
+    export = _export([_finding()], friends=_failed_friends(30))
+    summary = render_summary(export, downgrades=["note"] * 20)
+    assert len(summary) <= 4_000
+    assert summary.startswith("### 🔍 afriend review: crossexam · 30 friends · 1 finding")
+    assert "30 of 30 friends failed" in summary
+    assert "**Findings by state:**" in summary
+    assert "**Run details**" in summary
+    assert "- afriend `1.2.3`, run `run-20261219T000000-abcd1234`" in summary
+    assert summary.endswith(reviewrender._FOOTER_CUT_NOTE)
+
+
+def test_final_guard_cuts_whole_lines_when_the_head_alone_is_too_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reviewrender, "SUMMARY_LIMIT", 600)
+    summary = render_summary(_export([_finding()], friends=_failed_friends(30)))
+    assert len(summary) <= 600
+    assert summary.startswith("### 🔍 afriend review: crossexam · 30 friends · 1 finding")
+    assert summary.endswith(reviewrender.SUMMARY_TRUNCATION_NOTE)

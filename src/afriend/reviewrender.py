@@ -26,7 +26,7 @@ from .reviewexport import (
     UNASSESSED,
     build_export,
 )
-from .reviewmarkdown import code_span, safe_text, truncate
+from .reviewmarkdown import code_span, safe_text
 from .reviewstate import ReviewState
 from .verdicts import (
     CONTESTED,
@@ -88,10 +88,48 @@ def _mappings(value: object) -> list[Mapping[str, object]]:
     return [item for item in items if isinstance(item, Mapping)]
 
 
+# One indivisible piece of `safe_text` output: a backslash escape, an `&lt;` or
+# `&gt;` entity, a mention/reference character with its zero-width joiner, a
+# complete code span, or any other single character.
+_TOKEN = re.compile(
+    r"\\.|&lt;|&gt;|[@#!&~%]\u200d|`[^`]*`|.",
+    re.DOTALL,
+)
+SUMMARY_TRUNCATION_NOTE = "… (summary truncated; see report.md)"
+
+
+def _clip(escaped: str, limit: int) -> str:
+    """Cut already-escaped text to at most `limit` characters.
+
+    The cut falls between tokens, so it never splits an entity, a backslash
+    escape, a mention character from its joiner or a code span.
+    """
+    if len(escaped) <= limit:
+        return escaped
+    end = 0
+    for token in _TOKEN.finditer(escaped):
+        if token.end() > limit:
+            break
+        end = token.end()
+    return escaped[:end]
+
+
+def _cut(raw: str, limit: int) -> tuple[str, bool]:
+    """Sanitised text of at most `limit` escaped characters, and whether it was cut.
+
+    The limit is measured on the escaped text, which can be several times
+    longer than the raw text (`<` becomes `&lt;`).
+    """
+    escaped = safe_text(raw[:limit])
+    clipped = _clip(escaped, limit)
+    return clipped, len(raw) > limit or len(clipped) < len(escaped)
+
+
 def _one_line(value: str, limit: int) -> str:
-    """Untrusted text as one sanitised line, cut to `limit` characters."""
+    """Untrusted text as one sanitised line of at most `limit` characters (plus `…`)."""
     folded = " ".join(_LINE_BREAKS.split(value)).strip()
-    return safe_text(truncate(folded, limit, "…"))
+    clipped, cut = _cut(folded, limit)
+    return clipped + ("…" if cut else "")
 
 
 def _cell(value: str) -> str:
@@ -102,8 +140,9 @@ def _cell(value: str) -> str:
 def _field(label: str, value: str) -> str:
     """`**label:** text`, the text's later lines held inside a block quote."""
     stripped = value.strip()
-    rendered = safe_text(stripped[:FIELD_LIMIT]).strip()
-    if len(stripped) > FIELD_LIMIT:
+    clipped, cut = _cut(stripped, FIELD_LIMIT)
+    rendered = clipped.strip()
+    if cut:
         rendered += TRUNCATION_NOTE
     first, *rest = _LINE_BREAKS.split(rendered or _NOT_PROVIDED)
     quoted = [("> " + _LEADING_TILDE.sub(_ESCAPE_TILDE, line)).rstrip() for line in rest]
@@ -217,8 +256,8 @@ def _row(finding: Mapping[str, object], host_family: Collection[str]) -> str:
 def _details(finding: Mapping[str, object]) -> str:
     """A collapsible block holding a finding's body (afriend's own HTML)."""
     label = html.escape(
-        f"{_severity_icon(finding)} {_text(finding.get('severity'))}"
-        f" · {_text(finding.get('lens'))} · {_text(finding.get('id'))}",
+        f"{_severity_icon(finding)} {_text(finding.get('severity'))[:40]}"
+        f" · {_text(finding.get('lens'))[:80]} · {_text(finding.get('id'))[:100]}",
         quote=False,
     )
     body = _text(finding.get("body_markdown"))
@@ -415,7 +454,35 @@ def render_summary(export: Mapping[str, object], *, downgrades: Sequence[str] = 
             break
         budget -= len(row) + 1
         shown += 1
-    return _join(head, _table(rows[:shown], len(rows) - shown), _unplaced(count, None), footer)
+    return _guard(head, _table(rows[:shown], len(rows) - shown), _unplaced(count, None), footer)
+
+
+_FOOTER_KEPT_LINES = 4
+_FOOTER_CUT_NOTE = "- … (more run details omitted; see report.md)"
+
+
+def _guard(head: str, table: str, unplaced: str, footer: str) -> str:
+    """Hold the summary to the limit when the budgeted rows still do not fit.
+
+    Every field is capped, so the head and footer stay far below the limit and
+    this does not fire in practice. If it does, footer lines are dropped from
+    the end (the rule, the heading and the version/run line stay), then the
+    table and unplaced note go; the head with its counts is never cut unless it
+    alone is over, in which case whole trailing lines of it are dropped.
+    """
+    text = _join(head, table, unplaced, footer)
+    if len(text) <= SUMMARY_LIMIT:
+        return text
+    lines = footer.split("\n")
+    while len(lines) > _FOOTER_KEPT_LINES and len(_join(head, "\n".join(lines))) > SUMMARY_LIMIT:
+        lines.pop()
+    cut_footer = "\n".join([*lines[:_FOOTER_KEPT_LINES], _FOOTER_CUT_NOTE])
+    text = _join(head, cut_footer)
+    if len(text) <= SUMMARY_LIMIT:
+        return text
+    room = SUMMARY_LIMIT - len(SUMMARY_TRUNCATION_NOTE) - 2
+    kept = text[: max(room, 0)].rsplit("\n", 1)[0].rstrip()
+    return f"{kept}\n\n{SUMMARY_TRUNCATION_NOTE}"
 
 
 def render_export(run_dir: Path, *, root: Path) -> dict[str, object]:
