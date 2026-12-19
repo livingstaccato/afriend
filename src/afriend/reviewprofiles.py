@@ -9,6 +9,7 @@ from .cliargs import RUN_MODES
 from .errors import UsageError
 from .presets import PRESETS
 from .qualification import QUALIFICATION_POLICIES
+from .trust import validate_lens
 
 
 def _empty_settings() -> Mapping[str, object]:
@@ -122,7 +123,7 @@ def validate_safe_setting(field: str, value: object) -> object:
             or not all(isinstance(item, str) and item for item in value)
         ):
             raise UsageError("profile lenses must be a non-empty list of names")
-        return tuple(value)
+        return tuple(validate_lens(item) for item in value)
     if field == "qualification_policy":
         if value not in QUALIFICATION_POLICIES:
             raise UsageError(

@@ -1,14 +1,11 @@
 """User-level enabled/model defaults for provider adapters."""
 
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
-import json
-import os
 from pathlib import Path
-import tempfile
 
-from . import filelock
+from . import configstore
 from .errors import UsageError
 from .jsonio import load_json_object
 from .trust import MODEL_RE
@@ -35,12 +32,7 @@ class ProviderPolicy:
 
 
 def config_path(env: Mapping[str, str] | None = None) -> Path:
-    source = os.environ if env is None else env
-    configured = source.get("XDG_CONFIG_HOME")
-    fallback = Path.home() / ".config"
-    candidate = Path(configured).expanduser() if configured else fallback
-    root = candidate if candidate.is_absolute() else fallback
-    return root / "afriend" / "config.json"
+    return configstore.user_config_dir(env) / "config.json"
 
 
 def _invalid(path: Path, field: str, detail: str, *, got: object = _NO_VALUE) -> UsageError:
@@ -129,69 +121,13 @@ def _payload(policy: ProviderPolicy) -> dict[str, object]:
 
 
 def _write_locked(policy: ProviderPolicy, env: Mapping[str, str] | None = None) -> None:
-    path = config_path(env)
-    temporary: Path | None = None
-    descriptor: int | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-        )
-        temporary = Path(temporary_name)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            descriptor = None
-            json.dump(_payload(policy), handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-        temporary = None
-        _fsync_directory(path.parent)
-    except OSError as exc:
-        raise UsageError(f"{path}: cannot write configuration: {exc}") from exc
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-        if temporary is not None:
-            with suppress(OSError):
-                temporary.unlink(missing_ok=True)
-
-
-def _fsync_directory(directory: Path) -> None:
-    descriptor: int | None = None
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
+    configstore.atomic_write_json(config_path(env), _payload(policy), label="configuration")
 
 
 @contextmanager
 def _update_lock(env: Mapping[str, str] | None = None) -> Iterator[None]:
-    path = config_path(env)
-    lock_path = path.with_suffix(".lock")
-    try:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = lock_path.open("a+b")
-        try:
-            filelock.lock_exclusive(handle.fileno())
-        except OSError:
-            handle.close()
-            raise
-    except OSError as exc:
-        raise UsageError(f"{lock_path}: cannot lock provider configuration: {exc}") from exc
-    try:
+    with configstore.config_lock(config_path(env), label="provider configuration"):
         yield
-    finally:
-        try:
-            filelock.unlock(handle.fileno())
-        finally:
-            handle.close()
 
 
 def _known_provider(name: str, known: set[str], path: Path) -> None:

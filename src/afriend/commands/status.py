@@ -9,6 +9,7 @@ import sys
 import time
 from typing import Any
 
+from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
 from ..ids import FRIEND_NAME_RE
@@ -684,11 +685,11 @@ def _render(summary: dict[str, object]) -> str:
     if isinstance(review_completeness, dict):
         message = review_completeness.get("message")
         if isinstance(message, str):
-            lines.append(f"review completeness: {message}")
+            lines.append(f"review completeness: {sanitize_display(message)}")
     downgrades = summary["downgrades"]
     if isinstance(downgrades, list) and downgrades:
         lines.append("downgrades:")
-        lines.extend(f"  - {item}" for item in downgrades)
+        lines.extend(f"  - {sanitize_display(str(item))}" for item in downgrades)
     return "\n".join(lines)
 
 
@@ -704,5 +705,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         print("afriend: live events unavailable; status cannot watch this run.", file=sys.stderr)
     elif getattr(args, "watch", False) and summary["state"] == "live":
         for event in watch_events(events_path, root=root, start_at_end=True):
-            print(f"afriend: {event.type} {dict(event.payload)}", file=sys.stderr)
+            safe_type = sanitize_display(event.type)
+            safe_payload = sanitize_display(str(dict(event.payload)))
+            print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
     return 0

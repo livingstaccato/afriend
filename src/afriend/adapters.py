@@ -77,26 +77,56 @@ class AuthMarkers:
         return bool(self.paths or self.exit_codes or self.stderr or self.provider_error)
 
 
-def parse_auth(data: dict[str, Any] | None) -> AuthMarkers:
-    """Build AuthMarkers from an adapter TOML's `[auth]` table."""
+def parse_auth(
+    data: object, *, source: Path | str = "adapter", section: str = "auth"
+) -> AuthMarkers:
+    """Build AuthMarkers from an adapter TOML's `[auth]` or `[quota]` table."""
+    if data is None:
+        return AuthMarkers()
+    if not isinstance(data, dict):
+        raise UsageError(f"{source}: {section} must be a table")
     if not data:
         return AuthMarkers()
-    paths = tuple(
-        (str(rule["path"]), str(rule["equals"]))
-        for rule in data.get("markers", [])
-        if isinstance(rule, dict) and "path" in rule and "equals" in rule
+    raw_markers = data.get("markers", [])
+    if not isinstance(raw_markers, list):
+        raise UsageError(f"{source}: {section}.markers must be a list of tables")
+    parsed_paths: list[tuple[str, str]] = []
+    for rule in raw_markers:
+        if (
+            not isinstance(rule, dict)
+            or not isinstance(rule.get("path"), str)
+            or not rule["path"]
+            or not isinstance(rule.get("equals"), str)
+        ):
+            raise UsageError(
+                f"{source}: {section}.markers entries must be tables with string 'path' and 'equals'"
+            )
+        parsed_paths.append((rule["path"], rule["equals"]))
+    raw_codes = data.get("exit_codes", [])
+    if not isinstance(raw_codes, list) or not all(type(c) is int for c in raw_codes):
+        raise UsageError(f"{source}: {section}.exit_codes must be a list of integers")
+    stderr = tuple(
+        _string_list(
+            source, f"{section}.stderr_contains", data.get("stderr_contains", []), nonempty=True
+        )
     )
-    codes = tuple(int(c) for c in data.get("exit_codes", []) if isinstance(c, int))
-    stderr = tuple(str(s) for s in data.get("stderr_contains", []) if isinstance(s, str) and s)
     provider_error = tuple(
-        str(s) for s in data.get("provider_error_contains", []) if isinstance(s, str) and s
+        _string_list(
+            source,
+            f"{section}.provider_error_contains",
+            data.get("provider_error_contains", []),
+            nonempty=True,
+        )
     )
+    remediation = data.get("remediation", "")
+    if not isinstance(remediation, str):
+        raise UsageError(f"{source}: {section}.remediation must be a string")
     return AuthMarkers(
-        paths=paths,
-        exit_codes=codes,
+        paths=tuple(parsed_paths),
+        exit_codes=tuple(raw_codes),
         stderr=stderr,
         provider_error=provider_error,
-        remediation=str(data.get("remediation", "")),
+        remediation=remediation,
     )
 
 
@@ -349,6 +379,8 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
         if "name" not in data:
             raise UsageError(f"{path}: adapter TOML is missing required field 'name'")
         name = data["name"]
+        if not isinstance(name, str) or not name:
+            raise UsageError(f"{path}: name must be a non-empty string")
         if name in registry:
             raise UsageError(
                 f"duplicate adapter name {name!r}: declared in both {sources[name]} and {path}"
@@ -382,6 +414,30 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
         # not a leak, but it silently withheld the variable someone meant.
         env_pass = _string_list(path, "env.pass", env_data.get("pass", []), nonempty=True)
         transport = data.get("transport", "exec")
+        if not isinstance(transport, str) or transport not in {"exec", "http"}:
+            raise UsageError(f"{path}: transport must be 'exec' or 'http'")
+        prompt_mode = data.get("prompt_mode", "stdin")
+        if not isinstance(prompt_mode, str) or prompt_mode not in {
+            "stdin",
+            "trailing-arg",
+            "flag-value",
+        }:
+            raise UsageError(
+                f"{path}: prompt_mode must be 'stdin', 'trailing-arg', or 'flag-value'"
+            )
+        effort_kind = data.get("effort_kind", "none")
+        if not isinstance(effort_kind, str) or effort_kind not in {
+            "native",
+            "unverified",
+            "none",
+        }:
+            raise UsageError(f"{path}: effort_kind must be 'native', 'unverified', or 'none'")
+        schema_inline = data.get("schema_inline", False)
+        if not isinstance(schema_inline, bool):
+            raise UsageError(f"{path}: schema_inline must be a boolean")
+        structured_output = data.get("structured_output", False)
+        if not isinstance(structured_output, bool):
+            raise UsageError(f"{path}: structured_output must be a boolean")
         default_model = _validate_default_model(path, data.get("default_model"))
         workspace_assets = parse_workspace_assets(
             data.get("workspace_assets", []), transport=transport
@@ -505,17 +561,17 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
             name=name,
             binary=data.get("binary", ""),
             base_argv=list(base_argv),
-            prompt_mode=data.get("prompt_mode", "stdin"),
+            prompt_mode=prompt_mode,
             prompt_flag=data.get("prompt_flag", ""),
             stdin_template=stdin_template,
             models_argv=tuple(models_argv),
             models_format=models_format,
             readonly_argv=list(readonly_argv),
             schema_flag=data.get("schema_flag", ""),
-            schema_inline=bool(data.get("schema_inline", False)),
+            schema_inline=schema_inline,
             model_flag=data.get("model_flag", ""),
             internal_timeout_flag=data.get("internal_timeout_flag", ""),
-            effort_kind=data.get("effort_kind", "none"),
+            effort_kind=effort_kind,
             effort=effort_levels,
             transport=transport,
             endpoint=data.get("endpoint", ""),
@@ -526,11 +582,11 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
             readonly=readonly,
             self_confines=self_confines,
             sandbox_readonly_workdir=readonly_workdir,
-            auth=parse_auth(data.get("auth")),
-            quota=parse_auth(data.get("quota")),
+            auth=parse_auth(data.get("auth"), source=path, section="auth"),
+            quota=parse_auth(data.get("quota"), source=path, section="quota"),
             env_pass=tuple(env_pass),
             doc_argv=tuple(doc_argv),
-            structured_output=bool(data.get("structured_output", False)),
+            structured_output=structured_output,
             envelope=parse_envelope(data.get("envelope")),
             external_tools=external_tools,
             deny_external_tools_argv=tuple(deny_argv),

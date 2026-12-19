@@ -39,7 +39,10 @@ from .envelopes import (
     unwrap_envelope_answers,
 )
 
-FENCE_RE = re.compile(r"```[ \t]*[a-zA-Z0-9_+-]*[ \t]*\n?(.*?)```", re.DOTALL)
+FENCE_RE = re.compile(
+    r"(?m)^[ \t]*```[ \t]*[a-zA-Z0-9_+-]*[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*$",
+    re.DOTALL,
+)
 
 _CLOSERS = "}]"
 QUOTE = chr(34)
@@ -242,25 +245,34 @@ def extract_json(
     cleaned = strip_ansi(text).strip()
     best_tier = None
     best_payload = None
+    seen_pieces: set[str] = set()
     for source in _candidate_sources(cleaned):
         pieces = [source]
         pieces.extend(_iter_balanced_objects(source))
         for piece in pieces:
-            for attempt in (piece, drop_trailing_commas(piece)):
+            if piece in seen_pieces:
+                continue
+            seen_pieces.add(piece)
+            try:
+                parsed = json.loads(piece)
+            except _JSON_ERRORS:
+                repaired = drop_trailing_commas(piece)
+                if repaired == piece:
+                    continue
                 try:
-                    parsed = json.loads(attempt)
+                    parsed = json.loads(repaired)
                 except _JSON_ERRORS:
                     continue
-                if not isinstance(parsed, dict):
-                    continue
-                errors = contract.validate(parsed)
-                if prefer_order and not errors and contract.is_successful(parsed):
-                    return parsed
-                tier = contract.tier(parsed, errors)
-                if best_tier is None or tier < best_tier:
-                    best_tier, best_payload = tier, parsed
-                    if tier == 0:
-                        return best_payload
+            if not isinstance(parsed, dict):
+                continue
+            errors = contract.validate(parsed)
+            if prefer_order and not errors and contract.is_successful(parsed):
+                return parsed
+            tier = contract.tier(parsed, errors)
+            if best_tier is None or tier < best_tier:
+                best_tier, best_payload = tier, parsed
+                if tier == 0:
+                    return best_payload
     return best_payload
 
 

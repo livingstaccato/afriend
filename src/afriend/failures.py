@@ -55,7 +55,10 @@ usable marker has to come from a run with working network and bad
 credentials, which is the capture nobody has made yet.
 """
 
+import json
+
 from .adapters import Adapter, AuthMarkers
+from .envelopes import strip_ansi
 from .spawn import SpawnResult
 
 AUTH = "auth"
@@ -101,15 +104,36 @@ def classify(outcome: SpawnResult, adapter: Adapter | None) -> str:
     return UNKNOWN
 
 
+def _ndjson_objects(raw: str) -> list[dict[str, object]]:
+    objects: list[dict[str, object]] = []
+    for line in strip_ansi(raw).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            parsed = json.loads(line)
+        except (json.JSONDecodeError, ValueError, RecursionError):
+            continue
+        if isinstance(parsed, dict):
+            objects.append(parsed)
+    return objects
+
+
 def _matches(outcome: SpawnResult, markers: AuthMarkers) -> bool:
     if not markers.declared():
         return False
     if outcome.exit_code is not None and outcome.exit_code in markers.exit_codes:
         return True
     payload = outcome.result.payload
-    for path, expected in markers.paths:
-        if _dotted(payload, path) == expected:
-            return True
+    if markers.paths:
+        for path, expected in markers.paths:
+            if _dotted(payload, path) == expected:
+                return True
+        if outcome.stdout:
+            for obj in _ndjson_objects(outcome.stdout):
+                for path, expected in markers.paths:
+                    if _dotted(obj, path) == expected:
+                        return True
     for needle in markers.stderr:
         if needle in outcome.stderr:
             return True

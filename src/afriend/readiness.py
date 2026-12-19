@@ -89,7 +89,7 @@ def probe_deny_argv(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
-            env=childenv.protect_executable_search(os.environ),
+            env=childenv.build(adapter.env_pass),
         )
     except OSError as exc:
         result = DenyProbeResult(False, f"deny-argv capability probe could not start: {exc}")

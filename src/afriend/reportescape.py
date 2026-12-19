@@ -23,6 +23,7 @@ _BLOCK_LEADER_RE = re.compile(
     r"#{1,6}(?=[ \t]|$)"
     r"|>"
     r"|[-+*]+(?=[ \t]|$)"
+    r"|_(?:[ \t]*_){2,}[ \t]*$"
     r"|=+(?=[ \t]*$)"
     r"|\|"
     r"|`+"
@@ -31,8 +32,9 @@ _BLOCK_LEADER_RE = re.compile(
     r"|<"
     r")"
 )
+_PROTOCOL_RELATIVE_RE = re.compile(r"(?<![A-Za-z0-9+.:/-])//(?=[A-Za-z0-9\[-])")
 _URI_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*)://")
-_ACTIVE_URI_RE = re.compile(r"(?i)\b(javascript|vbscript|data):")
+_ACTIVE_URI_RE = re.compile(r"(?i)\b(javascript|vbscript|data|mailto):")
 _BARE_WWW_RE = re.compile(r"(?i)\bwww\.")
 _EMAIL_RE = re.compile(
     r"(?i)(?<![A-Z0-9.!#$%&'*+/=?^_`{|}~-])"
@@ -51,8 +53,9 @@ def _sanitize_display(value: object, *, single_line: bool = False) -> str:
 
 
 def _defang_links(text: str) -> str:
+    text = _PROTOCOL_RELATIVE_RE.sub("/ /", text)
     text = _URI_RE.sub(lambda match: f"{match.group(1)}: //", text)
-    text = _ACTIVE_URI_RE.sub(lambda match: f"{match.group(1)}: ", text)
+    text = _ACTIVE_URI_RE.sub(lambda match: f"{match.group(1)} :", text)
     text = _BARE_WWW_RE.sub("www .", text)
     return _EMAIL_RE.sub(lambda match: f"{match.group(1)} @", text)
 
@@ -72,15 +75,6 @@ def _escape_cell(value: object) -> str:
     text = text.replace("\\", "\\\\").replace("|", "\\|")
     text = text.replace("`", "&#96;").replace("[", "\\[").replace("]", "\\]")
     return text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-
-
-def _escape_status_cell(value: object) -> str:
-    """Defense in depth for a status rendered without resume validation."""
-    text = _escape_cell(sanitize_display(str(value))).replace("`", "&#96;")
-    text = text.replace("<", "&lt;").replace(">", "&gt;")
-    text = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*)://", r"\1: //", text)
-    text = re.sub(r"(?i)\bwww\.", "www .", text)
-    return re.sub(r"(?i)\b(javascript|vbscript|data):", r"\1 :", text)
 
 
 def _code_span(text: str) -> str:
@@ -156,8 +150,12 @@ def _escape_block(text: str) -> str:
         if match:
             marker = match.group("marker")
             start, end = match.span("marker")
-            line = line[:start] + "\\" + marker[0] + marker[1:] + line[end:]
+            if marker[0].isdigit():
+                escaped_marker = marker[:-1] + "\\" + marker[-1]
+            else:
+                escaped_marker = "\\" + marker
+            line = line[:start] + escaped_marker + line[end:]
         line = _defang_links(line)
-        line = line.replace("[", "\\[").replace("]", "\\]")
+        line = line.replace("[", "&#91;").replace("]", "&#93;")
         escaped_lines.append(line)
     return "\n".join(escaped_lines)

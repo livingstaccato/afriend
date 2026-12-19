@@ -17,7 +17,6 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 import json
 import re
-from typing import Any
 
 from .errors import UsageError
 
@@ -154,7 +153,31 @@ def _rule_equals(rule: Mapping[str, object]) -> str:
     return equals
 
 
-def parse_envelope(data: dict[str, Any] | None) -> "Envelope | None":
+def _parse_rules(raw: object, *, field_name: str) -> tuple[EnvelopeRule, ...]:
+    if not isinstance(raw, list):
+        raise UsageError(f"envelope.{field_name} must be a list of tables")
+    parsed: list[EnvelopeRule] = []
+    for rule in raw:
+        if not isinstance(rule, dict):
+            raise UsageError(f"envelope.{field_name} entries must be tables")
+        match_value = rule.get("type")
+        field = rule.get("field")
+        if not isinstance(match_value, str) or not match_value:
+            raise UsageError(f"envelope.{field_name} rule `type` must be a non-empty string")
+        if not isinstance(field, str) or not field:
+            raise UsageError(f"envelope.{field_name} rule `field` must be a non-empty string")
+        parsed.append(
+            EnvelopeRule(
+                match_value=match_value,
+                field=field,
+                where=_rule_where(rule),
+                equals=_rule_equals(rule),
+            )
+        )
+    return tuple(parsed)
+
+
+def parse_envelope(data: object) -> "Envelope | None":
     """Build an Envelope from the `[envelope]` table of an adapter TOML, or
     return None if no (valid) envelope was declared.
 
@@ -174,47 +197,46 @@ def parse_envelope(data: dict[str, Any] | None) -> "Envelope | None":
     it means `doctor`, the command for diagnosing a broken setup, is itself
     unavailable until the TOML is fixed. The refusal text has to be enough
     to fix it without running anything."""
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise UsageError(f"envelope must be a table, got {type(data).__name__}")
     if not data:
         return None
     kind = data.get("kind")
     if kind == "json_path":
         path = data.get("path", "")
+        if not isinstance(path, str):
+            raise UsageError(f"envelope.path must be a string, got {type(path).__name__}")
         if not path:
             return None
         error_path = data.get("error_path", "")
+        if not isinstance(error_path, str):
+            raise UsageError(
+                f"envelope.error_path must be a string, got {type(error_path).__name__}"
+            )
         return Envelope(
             kind="json_path",
             path=path,
-            error_path=error_path if isinstance(error_path, str) else "",
+            error_path=error_path,
         )
     if kind == "ndjson":
-        rules = tuple(
-            EnvelopeRule(
-                match_value=rule["type"],
-                field=rule["field"],
-                where=_rule_where(rule),
-                equals=_rule_equals(rule),
-            )
-            for rule in data.get("rules", [])
-            if isinstance(rule, dict) and rule.get("type") and rule.get("field")
-        )
-        error_rules = tuple(
-            EnvelopeRule(
-                match_value=rule["type"],
-                field=rule["field"],
-                where=_rule_where(rule),
-                equals=_rule_equals(rule),
-            )
-            for rule in data.get("error_rules", [])
-            if isinstance(rule, dict) and rule.get("type") and rule.get("field")
-        )
+        match_field = data.get("match_field", "type")
+        if not isinstance(match_field, str) or not match_field:
+            raise UsageError("envelope.match_field must be a non-empty string")
         terminal_event = data.get("terminal_event", "")
+        if not isinstance(terminal_event, str):
+            raise UsageError(
+                f"envelope.terminal_event must be a string, got {type(terminal_event).__name__}"
+            )
+        rules = _parse_rules(data.get("rules", []), field_name="rules")
+        error_rules = _parse_rules(data.get("error_rules", []), field_name="error_rules")
         return Envelope(
             kind="ndjson",
-            match_field=data.get("match_field", "type"),
+            match_field=match_field,
             rules=rules,
             error_rules=error_rules,
-            terminal_event=terminal_event if isinstance(terminal_event, str) else "",
+            terminal_event=terminal_event,
         )
     return None
 
@@ -347,7 +369,9 @@ def _scan_ndjson(raw: str, envelope: Envelope, rules: tuple[EnvelopeRule, ...]) 
                 # `result.findings` yields {"findings": [...]}, which is the
                 # shape normalize is looking for. Everything downstream still
                 # receives answer TEXT.
-                yield json.dumps({rule.field.rsplit(".", 1)[-1]: value})
+                segment = rule.field.rsplit(".", 1)[-1]
+                key = segment.partition("[")[0] or segment
+                yield json.dumps({key: value})
 
 
 def _ndjson_error(raw: str, envelope: Envelope) -> str | None:
@@ -432,7 +456,7 @@ def answer_is_complete(text: str, envelope: Envelope) -> bool:
         return _ndjson_stream_finished(text, envelope)
     if envelope.kind != "json_path":
         return False
-    text = text.strip()
+    text = strip_ansi(text).strip()
     if not text.endswith("}"):
         return False
     try:

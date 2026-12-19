@@ -26,11 +26,11 @@ The format is TOML, matching the adapter files:
     # model, effort, scope and timeout are optional
 """
 
-import os
 from pathlib import Path
 import tomllib
 from typing import Any
 
+from . import configstore
 from .errors import NoFriendsError, UsageError
 
 ROSTER_FILENAME = "roster.toml"
@@ -38,8 +38,7 @@ ROSTER_FILENAME = "roster.toml"
 
 def user_config_dir() -> Path:
     """The trusted location, per §13."""
-    base = os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
-    return Path(base) / "afriend"
+    return configstore.user_config_dir()
 
 
 def default_roster_path() -> Path:
