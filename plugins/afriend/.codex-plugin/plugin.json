@@ -1,7 +1,7 @@
 {
   "name": "afriend",
   "version": "0.13.0",
-  "description": "Cross-examine artifacts with agent CLIs; Codex host self-review is advisory.",
+  "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory.",
   "author": {
     "name": "Tim",
     "url": "https://github.com/livingstaccato"
@@ -17,8 +17,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "afriend",
-    "shortDescription": "Adversarial review with agent CLIs; Codex host review is advisory.",
-    "longDescription": "afriend dispatches an artifact to agent CLIs and merges their critiques. In Codex, Codex remains the orchestrator and may contribute advisory host self-review; independent admission and judging authority come only from non-host friends.",
+    "shortDescription": "Adversarial review with agent CLIs; host self-review is advisory.",
+    "longDescription": "afriend dispatches an artifact to agent CLIs and merges their critiques. Whichever harness runs it (Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity) stays the orchestrator and may contribute only advisory self-review; independent admission and judging authority come only from friends other than the host session.",
     "developerName": "livingstaccato",
     "category": "Developer Tools",
     "capabilities": [

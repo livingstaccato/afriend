@@ -7,7 +7,8 @@ reviewers.
 
 ## Using the tool
 
-Use `$afriend:review` for an explicit product review;
+Use `/afriend:review` (Claude Code) or `$afriend:review` (Codex) for an
+explicit product review;
 the four selectable skills are `review`, `status`, `configure`, and
 `resolve`. Conversational `afriend review` and `afriend status` route to
 focused skills and are not executable aliases: use `afriend run <artifact>`

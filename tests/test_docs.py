@@ -596,9 +596,12 @@ def test_operator_docs_explain_advisory_host_and_independent_authority():
     )
     docs = " ".join(" ".join(path.read_text().lower().replace("`", "").split()) for path in paths)
 
+    assert "codex remains the orchestrator" not in docs
+    assert "non-codex hosts" not in docs
     for contract in (
-        "codex remains the orchestrator",
-        "included as a friend by default",
+        "one rule covers every host",
+        "--include-self adds it",
+        "host-only fallback:",
         "host-self-review (advisory)",
         "independent=false",
         "two independent non-host friends",
@@ -606,7 +609,6 @@ def test_operator_docs_explain_advisory_host_and_independent_authority():
         "judging quorum",
         "gate clearance",
         "loop convergence",
-        "non-codex hosts",
         "excluded by default",
         "--include-self and --exclude-self are mutually exclusive",
     ):

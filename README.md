@@ -295,7 +295,9 @@ auditability.
 <details>
 <summary>Using afriend inside an agent host (skills, preflight &amp; composed context)</summary>
 
-In an agent host, select `$afriend:review` for an explicit review. Four focused
+In an agent host, select the review skill for an explicit review:
+`/afriend:review` in Claude Code, `$afriend:review` in Codex, or the host's
+own skill selector elsewhere (OpenCode, oh-my-pi, Kimi Code, Antigravity). Four focused
 skills split the surface: `review` (artifact reviews, scope, resume), `status`
 (read-only readiness and run inspection), `configure` (setup, provider
 defaults, profiles, review-context policy), and `resolve` (claim discovery and
@@ -356,14 +358,16 @@ ignore adjacent JSON, while marked composites require a valid bound manifest.
 Once started, a run freezes run-owned artifact and manifest copies, and resume
 verifies those frozen run-owned artifact and manifest copies.
 
-**Host roles & qualification:** The host is the orchestrator. In Codex, Codex
-remains the orchestrator and is included as a friend by default, labeled
-`host-self-review (advisory)`, `independent=false`: it contributes findings and
-advisory verdicts but cannot satisfy qualifying-worker admission,
-`--require-friends`, judging quorum, gate clearance, or loop convergence.
-Non-Codex hosts are excluded by default (`--include-self` and `--exclude-self`
-are mutually exclusive overrides; `--fresh-host-worker` marks an explicit
-separate worker). Judging modes default to `--qualification-policy
+**Host roles & qualification:** The host -- whichever harness runs afriend --
+is the orchestrator, and one rule covers every host: it is excluded from its
+own roster by default. `--include-self` adds it labeled `host-self-review
+(advisory)`, `independent=false`: it contributes findings and advisory
+verdicts but cannot satisfy qualifying-worker admission, `--require-friends`,
+judging quorum, gate clearance, or loop convergence. `--exclude-self` keeps
+strict exclusion, and `--fresh-host-worker` marks an explicit separate worker
+of the host's provider. When the host's provider is the only one ready,
+`report` runs one fresh worker of it as a recorded `host-only fallback:`
+downgrade, and judging modes refuse with exit 3, naming the ways out. Judging modes default to `--qualification-policy
 cross-provider` (two independent non-host friends from distinct provider
 families), with explicit alternatives `distinct-sessions` and
 `distinct-models`.

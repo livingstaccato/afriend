@@ -10,10 +10,12 @@ with no failed friends listed is a real "nothing found"; an empty report where
 the friend table shows failures is not — read the friend table before trusting
 an empty findings section.
 
-The host is the orchestrator. A Codex host is included as a friend by default
-but labeled `host-self-review (advisory)`, `independent=false`; non-Codex hosts
-are `host-excluded` by default. `--include-self` and `--exclude-self` are
-mutually exclusive overrides. Disabled providers are not probed at all; use
+The host is the orchestrator. Every host is `host-excluded` by default;
+`--include-self` adds it labeled `host-self-review (advisory)`,
+`independent=false`, and `--include-self` and `--exclude-self` are mutually
+exclusive overrides. If the host's provider is the only one ready, `doctor`
+reports `host_only_fallback` and exits 0, `report` runs a fresh worker of it as
+a recorded downgrade, and judging modes refuse naming the ways out. Disabled providers are not probed at all; use
 `afriend providers list`, `afriend providers enable NAME`, or a one-run
 `--enable-provider NAME` override when that exclusion was intentional but is
 no longer wanted. A reachable Ollama server without a configured model is
@@ -36,7 +38,8 @@ billing, logins or persistent provider defaults to conceal the failure.
 
 Offer a concrete feasible replacement while preserving the requested worker
 count, lenses, mode and round limit. A fresh host-provider worker can use
-`--friend codex:security --host-provider codex --fresh-host-worker`; disclose
+`--friend HOST:security --host-provider HOST --fresh-host-worker` (for example
+`claude` under Claude Code, `codex` under Codex); disclose
 its host-family correlation. Use a replacement already authorized by the user,
 or obtain their roster choice first. A different provider may require its own
 external-tool grant; the old provider's grant does not transfer automatically.

@@ -1,6 +1,6 @@
 ---
 name: resolve
-description: 'Use only through direct qualified selection ($afriend:resolve) or an explicit afriend request to inspect unresolved claims or record a disposition for a named run claim. Require user-supplied disposition and evidence before writing.'
+description: 'Use only through direct qualified selection (/afriend:resolve in Claude Code, $afriend:resolve in Codex) or an explicit afriend request to inspect unresolved claims or record a disposition for a named run claim. Require user-supplied disposition and evidence before writing.'
 ---
 
 # afriend resolve
@@ -37,6 +37,6 @@ example `c-0001@1`), disposition, or evidence; never invent any of them. A recor
 an attestation, not proof that a defect is fixed, so report the recorded
 location-changed, location-unchanged, or unverifiable outcome honestly.
 
-This skill does not dispatch a new review or change provider defaults. Codex
-remains advisory, provider selection follows effective configured defaults, and external-tool authority
+This skill does not dispatch a new review or change provider defaults. The
+host stays advisory, provider selection follows effective configured defaults, and external-tool authority
 must be explicit for any separate run.

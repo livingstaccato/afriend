@@ -1,6 +1,6 @@
 ---
 name: configure
-description: 'Use for an explicit afriend setup or configuration request - direct selection ($afriend:configure), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, or review-context policy. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
+description: 'Use for an explicit afriend setup or configuration request - direct selection (/afriend:configure in Claude Code, $afriend:configure in Codex), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, or review-context policy. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
 ---
 
 # afriend configure
@@ -38,7 +38,8 @@ Distinguish persistent defaults from per-run `--enable-provider` and
 layer: provider selection follows effective configured defaults and external tools remain denied by
 default unless the user explicitly supplies `--allow-external-tools=PROVIDER`
 or global `--allow-external-tools=*`. That authority neither changes defaults
-nor follows from provider enablement. Codex's advisory host role does not
+nor follows from provider enablement. The host's own role (excluded by
+default, advisory with `--include-self`, the same under every host) does not
 alter these boundaries.
 
 For first-session setup, preview exact local changes without writing:

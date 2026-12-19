@@ -1,6 +1,6 @@
 ---
 name: status
-description: 'Use only through direct qualified selection ($afriend:status) or an explicit afriend request to report on provider readiness or on a named existing run. This is read-only: it never starts, resumes, or changes a run, so "afriend resume <run-id>" is not a status request and belongs to afriend:review.'
+description: 'Use only through direct qualified selection (/afriend:status in Claude Code, $afriend:status in Codex) or an explicit afriend request to report on provider readiness or on a named existing run. This is read-only: it never starts, resumes, or changes a run, so "afriend resume <run-id>" is not a status request and belongs to afriend:review.'
 ---
 
 # afriend status
@@ -36,7 +36,8 @@ summarized when a run has no events; it never invents a run identity or
 reads a report as lifecycle evidence.
 
 This skill is read-only: it never dispatches friends and never changes
-configuration. Codex remains an advisory host orchestrator. A past run's
+configuration. The host, whichever harness it is, remains an advisory
+orchestrator. A past run's
 authority record is descriptive only: external tools are denied for a new
 `afriend run --resume` invocation unless the same normalized grant is supplied
 again on that command line.

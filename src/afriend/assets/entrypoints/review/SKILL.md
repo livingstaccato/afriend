@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill ($afriend:review), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
+description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill (/afriend:review in Claude Code, $afriend:review in Codex), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
 ---
 
 # afriend review
@@ -98,8 +98,10 @@ recorded downgrade (including a one-friend report), a refusal, failed friends,
 scope warnings, ceilings, and incomplete judging results rather than treating
 them as successful independent review.
 
-Codex is the orchestrator; its host self-review is advisory and cannot satisfy
-independent-friend, judging, gate, or loop requirements. Provider selection
+The host -- whichever harness is running afriend (Claude Code, Codex,
+OpenCode, oh-my-pi, Kimi Code, Antigravity, ...) -- is the orchestrator. An
+included host self-review is advisory and cannot satisfy independent-friend,
+judging, gate, or loop requirements. Provider selection
 follows effective configured defaults. External tools are denied by default and require explicit
 `--allow-external-tools=PROVIDER` or the explicit global `*` authority; never
 infer that authority from provider selection or sandboxing.
@@ -136,14 +138,15 @@ possibility:
 
 | Reported state | What it actually means | How to widen |
 | --- | --- | --- |
-| `host-excluded` | the host provider is excluded **by default**, not by policy | `--friend NAME:LENS --fresh-host-worker` for an independent fresh worker, or `--include-self` for an advisory one |
+| `host-excluded` | the host provider is excluded **by default**, not by policy, under every host | `--friend HOST:LENS --fresh-host-worker` for an independent fresh worker, or `--include-self` for an advisory one |
 | `disabled` | a user-owned persistent default, not unavailability | `--enable-provider NAME` for this run only |
 | `reachable-unconfigured` | reached, but missing a required model | `afriend providers models NAME`, then `set-model`, or pass `--model` |
 | `unavailable` | the executable or endpoint was genuinely absent | nothing to widen; say so plainly |
 | one family ready | `cross-provider` cannot be met | several fresh same-provider workers under a task-only `--qualification-policy distinct-sessions` |
 
-`--fresh-host-worker` is the flag that implements "a fresh Claude worker
-beside Codex". It applies to explicitly named `--friend` entries from the
+`--fresh-host-worker` is the flag that implements "a fresh worker of the
+host's own provider" -- a fresh Claude worker under Claude Code, a fresh Codex
+worker under Codex, and so on. It applies to explicitly named `--friend` entries from the
 host's provider and makes them independent rather than advisory; they must
 still disclose host-family correlation. These flags live on `afriend run`, not
 on `afriend doctor`, so a `doctor` row saying `host-excluded` says nothing
@@ -198,8 +201,9 @@ refusal. Use the current model inventory before proposing a model-specific fix.
 
 Use an already authorized replacement; otherwise offer a named feasible worker,
 its lens and requested model, explain any provider/host-family correlation, and
-ask the user to choose. For example, a fresh Codex security worker uses
-`--friend codex:security --host-provider codex --fresh-host-worker`. Preserve
+ask the user to choose. For example, a fresh security worker of the host's
+provider uses `--friend HOST:security --host-provider HOST --fresh-host-worker`
+(`claude` under Claude Code, `codex` under Codex, and so on). Preserve
 the required worker count, explicitly required lenses, mode and round limit; explicitly rebuild the
 entire `--friend` roster and retain `--require-friends N`. Recheck qualification
 and external-tool authority. CLI/lens/requested-model/effort identities must be
@@ -276,14 +280,16 @@ directory path to stdout; `--json` prints the saved run metadata instead. Read
 
 ## Choose ready friends, not merely installed CLIs
 
-The host is the orchestrator. In Codex, Codex remains the orchestrator and is
-included as a friend by default. Its report row is labeled
-`host-self-review (advisory)` with `independent=false`. It may contribute
-findings and advisory verdicts, but cannot satisfy the qualifying-worker
-admission rule, `--require-friends` participation, judging quorum, gate
-clearance, or loop convergence. Judging modes default to two fresh workers
-from different provider families; `report` may run host-only as a recorded
-downgrade. A task or review profile may explicitly choose
+The host is the orchestrator, and every host follows one rule: it is excluded
+from its own roster by default. `--include-self` adds it as a friend whose
+report row is labeled `host-self-review (advisory)` with `independent=false`.
+It may contribute findings and advisory verdicts, but cannot satisfy the
+qualifying-worker admission rule, `--require-friends` participation, judging
+quorum, gate clearance, or loop convergence. Judging modes default to two
+fresh workers from different provider families. When the host's own provider
+is the only one ready, `report` runs one fresh worker of that provider and
+records a `host-only fallback:` downgrade; judging modes refuse and name the
+ways out. A task or review profile may explicitly choose
 `distinct-sessions` (two fresh workers) or `distinct-models` (two fresh
 workers with different exact requested models). Neither alternative proves a
 provider's backend model identity.
@@ -292,10 +298,10 @@ When a judging roster has only one qualifying worker, say so before dispatch
 and offer only feasible choices, each with the flag that performs it: start
 another same-provider worker (`--friend NAME:LENS` repeated, with a task-only
 `--qualification-policy distinct-sessions` or `distinct-models`); start a
-fresh worker from a different provider, including a fresh Claude worker beside
-Codex (`--friend claude:LENS --fresh-host-worker`); enable a provider whose
-persistent default is off (`--enable-provider NAME`); include the current
-Claude harness as an advisory reviewer; or continue with a one-friend report
+fresh worker from a different provider, including a fresh worker of the host's
+own provider (`--friend HOST:LENS --fresh-host-worker`); enable a provider
+whose persistent default is off (`--enable-provider NAME`); include the current
+harness as an advisory reviewer (`--include-self`); or continue with a one-friend report
 as a recorded downgrade. An option offered without its flag is not an offer
 the user can act on. The current harness never qualifies. A fresh worker from
 the host's provider is separate execution but must disclose host-family
@@ -310,14 +316,16 @@ your obligation as the host, not something the CLI enforces. `afriend run
 caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
-Non-Codex hosts remain excluded by default. Claude Code, Codex, OpenCode, and
-oh-my-pi (`OMPCODE`) are auto-detected; a host with no environment marker
-afriend detects (Kimi Code, Antigravity) passes `--host-provider NAME` on every
-`afriend run`, or its own CLI counts as independent. `--include-self` and
-`--exclude-self` are mutually exclusive per-run overrides. An explicit
-`--friend` roster remains a deliberate selection and may name the host or a
-disabled provider, but host-role marking and independent-authority rules still
-apply. Explicit friends preflight executable/endpoint availability, required
+Claude Code, Codex, OpenCode, and oh-my-pi (`OMPCODE`) are auto-detected; a
+host with no environment marker afriend detects (Kimi Code, Antigravity) passes
+`--host-provider NAME` on every `afriend run`, or its own CLI counts as
+independent. `--include-self` and `--exclude-self` are mutually exclusive
+per-run overrides. An explicit `--friend` roster remains a deliberate
+selection and may name a disabled provider. A `--friend` naming the host is
+dropped unless `--include-self` (advisory) or `--fresh-host-worker`
+(independent) says how it takes part; when every `--friend` names the host,
+`report` runs them as fresh workers with a recorded downgrade, and judging
+modes refuse. Host-role marking and independent-authority rules still apply. Explicit friends preflight executable/endpoint availability, required
 models, adapter policy, and external-tool authority before a run directory is
 created.
 

@@ -38,7 +38,12 @@ def test_no_shipped_file_still_advertises_the_removed_slash_selector():
     are not selectors and do not trip it.
     """
 
-    selector = re.compile(r"(?<![\w.-])/afriend(?![\w/-])")
+    # `/afriend:review` (and `:status`, `:configure`, `:resolve`) is the Claude
+    # Code spelling of a skill that exists, the counterpart of Codex's
+    # `$afriend:review`; only the router's bare `/afriend` is dead.
+    selector = re.compile(
+        r"(?<![\w.-])/afriend(?![\w/-])(?!:(?:review|status|configure|resolve)(?![\w-]))"
+    )
     # CHANGELOG.md is deliberately absent: it records what was true at each
     # release, including the selector this one removes, and rewriting
     # history to satisfy a lint is the opposite of what a changelog is for.
@@ -67,8 +72,10 @@ def test_current_docs_describe_only_the_four_skill_surface_and_stable_cli():
         path.read_text()
         for path in (REPO / "README.md", REPO / "AGENTS.md", REPO / "docs" / "README.md")
     ).lower()
-    # No `/afriend` selector: it was the router's, and the router is gone.
-    assert "/afriend:" not in current
+    # The router's bare `/afriend` is gone; each host's own spelling of the
+    # review skill is shown: `/afriend:review` (Claude Code), `$afriend:review`
+    # (Codex).
+    assert "/afriend:review" in current
     assert "$afriend:review" in current
     assert "$afriend:afriend" not in current
     assert "$adversarial-friends:" not in current
@@ -195,7 +202,9 @@ def test_plugin_install_metadata_matches_narrow_activation_and_advisory_host_con
     assert codex["interface"]["displayName"] == "afriend"
     for description in descriptions:
         normalized = " ".join(description.lower().split())
-        assert "codex" in normalized
+        # Host-neutral: no harness is named as the special one.
+        assert "codex host" not in normalized
+        assert "in codex" not in normalized
         assert "advisory" in normalized
         assert "other agent clis" not in normalized
         assert "independent adversarial reviewers" not in normalized

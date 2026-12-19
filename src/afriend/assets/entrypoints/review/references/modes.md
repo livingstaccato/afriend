@@ -15,12 +15,15 @@ words, `report` is the default effective mode for a new installation.
 
 ## Minimum roster
 
-A `report` with one friend, including a Codex host self-review, is allowed as
-a recorded downgrade in `run.json` and `report.md`; it is one review, not a
-cross-examination. A detected Codex host is included as a friend by default
-but remains advisory: its row is `host-self-review (advisory)` and
-`independent=false`. Its findings remain visible, while its verdicts cannot
-settle claims.
+A `report` with one friend is allowed as a recorded downgrade in `run.json`
+and `report.md`; it is one review, not a cross-examination. Every host
+(Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity, ...) is
+excluded from its own roster by default. `--include-self` adds it as an
+advisory friend: its row is `host-self-review (advisory)` and
+`independent=false`, its findings remain visible, and its verdicts cannot
+settle claims. When the host's own provider is the only one ready, `report`
+runs one fresh worker of that provider instead of stopping, and records a
+`host-only fallback:` downgrade naming why.
 
 `crossexam`, `gate`, and `loop` default to two fresh workers from different
 provider families. A task or review profile can explicitly choose
@@ -32,7 +35,9 @@ a run directory is created. The current host harness cannot satisfy admission,
 `--require-friends` participation, judging quorum, gate clearance, or loop
 convergence. A separately launched host-provider worker can be made a fresh
 worker only with explicit `--fresh-host-worker`, and its host-family
-correlation remains disclosed. This preflight rule prevents an advisory or
+correlation remains disclosed. On a host-only machine the refusal names
+the ways out for that host: another provider, two fresh host workers under
+`--qualification-policy distinct-sessions`, or `--mode report`. This preflight rule prevents an advisory or
 single-reviewer judging run from leaving artifacts that look resumable or
 authoritative.
 
@@ -348,10 +353,10 @@ the default usable with no harness attached.
 
 ### Provider selection and readiness
 
-The host is the orchestrator. In Codex, Codex remains the orchestrator and is
-included as a friend by default; it is marked `host-self-review (advisory)`
-and `independent=false`. Non-Codex hosts are excluded by default.
-`--include-self` and `--exclude-self` are mutually exclusive overrides.
+The host is the orchestrator, and every host is excluded from its own roster
+by default. `--include-self` adds it, marked `host-self-review (advisory)` and
+`independent=false`; `--exclude-self` keeps strict exclusion (no host-only
+fallback). The two are mutually exclusive overrides.
 Provider preferences live in the user's XDG configuration, never in the
 reviewed repository:
 

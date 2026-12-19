@@ -78,7 +78,7 @@ start
 partition "Resolve the roster" {
   :validate ""--mode"" / ""--preset""\nload bundled adapter records,
   provider defaults, and scoped authority grants;
-  :detect host; Codex is included by default,\nother hosts excluded unless overridden;
+  :detect host; every host is excluded by default\n(--include-self: advisory; host-only report\nfalls back to a fresh host-provider worker);
   if (""--friend"" given?) then (yes)
     :specs from flags\n(replaces discovery entirely),\nthen preflight each named provider;
   else (no)

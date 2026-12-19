@@ -20,7 +20,10 @@ workers under `--qualification-policy distinct-sessions`, or `--mode report`.
 `afriend init` writes the host's provider instead of claiming no CLI is on
 PATH, and the guided setup preview describes the host the same way for every
 harness. Runs recorded before `effective_include_self` existed still resume
-under the old Codex default.
+under the old Codex default. The skills, references, README and plugin
+manifests now describe the host neutrally rather than as Codex, and name each
+skill in both hosts' forms -- `/afriend:review` in Claude Code, `$afriend:review`
+in Codex.
 
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
