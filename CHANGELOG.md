@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**An end-to-end test proves a hostile repository's configuration stays out.**
+`afriend run --repo` against a repository committing `opencode.json`,
+`.opencode/opencode.json`, `.mcp.json` and `.kimi-code/mcp.json`, beside
+user-level MCP servers, a plugin, a kimi hook and `OPENCODE_CONFIG` /
+`OPENCODE_CONFIG_CONTENT` layers: offline doubles of both CLIs, applying the
+measured discovery rules to the environment afriend hands them, report that
+nothing loads -- unconfined, and confined under bubblewrap. Granted, the same
+doubles report every source, so the test would notice a regression. (opencode
+has no read-only mode and is always held to doc scope, so the repository's
+files never reach its working directory in the first place.)
+
 **`afriend doctor --profile NAME --mode MODE`.** Doctor answered only for a
 plain run -- the default profile and its mode -- so its exit could differ from
 the run the user meant: a "trusted" profile granting agy, or a judging mode on
