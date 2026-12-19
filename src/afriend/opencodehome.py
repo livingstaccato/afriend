@@ -25,6 +25,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from typing import Any
 
 from . import kimihome
@@ -176,3 +177,78 @@ def private_dir(private_root: Path, environ: Mapping[str, str]) -> Path:
         kimihome.remove(directory)
         raise
     return directory
+
+
+# The system-wide ("managed") configuration directory opencode always reads,
+# per platform, as opencode 2.5.1 hard-codes it. No variable or flag turns it
+# off, and the private directory above does not replace it: measured with a
+# canary MCP server in `/etc/opencode/opencode.json` (inside a bwrap mount
+# namespace, since this host has none), the server started under the full
+# isolation environment and did not start once an empty tmpfs covered the
+# directory. So a confined friend gets it masked (sandbox `mask_paths`), and an
+# unconfined one cannot be isolated while it holds anything.
+_SYSTEM_DIRS = {
+    "darwin": "/Library/Application Support/opencode",
+    "linux": "/etc/opencode",
+}
+
+
+def system_config_dir(platform: str | None = None) -> Path | None:
+    """Where opencode looks for its system-wide configuration on `platform`."""
+    system = sys.platform if platform is None else platform
+    if system == "win32":
+        drive = os.environ.get("SYSTEMDRIVE", "C:")
+        return Path(drive + "\\") / "ProgramData" / "opencode"
+    for prefix, raw in _SYSTEM_DIRS.items():
+        if system.startswith(prefix):
+            return Path(raw)
+    return None
+
+
+def _holds_anything(path: Path) -> bool:
+    """True unless `path` is a readable, empty directory. Unreadable counts:
+    afriend cannot see what opencode, running as the same user, might."""
+    try:
+        with os.scandir(path) as entries:
+            return next(entries, None) is not None
+    except OSError:
+        return True
+
+
+def system_config_masks(path: Path | None = None) -> tuple[str, ...]:
+    """The system configuration directory to cover in the friend's sandbox,
+    or nothing when there is no directory there to cover."""
+    target = system_config_dir() if path is None else path
+    if target is None or target.is_symlink() or not target.is_dir():
+        return ()
+    return (str(target),)
+
+
+def isolation_gap(path: Path | None = None, *, confined: bool) -> str | None:
+    """Why the private configuration cannot keep opencode's tools out here.
+
+    `confined` says whether the launch runs under an OS sandbox, which masks
+    a real directory. A symbolic link is never masked (the mount would follow
+    it out of the sandbox's view), so one that leads anywhere is a gap even
+    when confined. A plain file is not one: opencode reads only a directory.
+    """
+    target = system_config_dir() if path is None else path
+    if target is None or not os.path.lexists(target):
+        return None
+    if target.is_symlink():
+        if not target.exists():
+            return None
+        return (
+            f"opencode always loads its system-wide configuration from {target}, a "
+            "symbolic link afriend will not mask, so its MCP servers and plugins "
+            "would reach the friend"
+        )
+    if not target.is_dir() or not _holds_anything(target):
+        return None
+    if confined:
+        return None
+    return (
+        f"opencode always loads its system-wide configuration from {target}, which is "
+        "not empty, and only an OS sandbox (bwrap or sandbox-exec) can hide it from "
+        "the friend; none is available here"
+    )

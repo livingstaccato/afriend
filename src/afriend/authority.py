@@ -182,11 +182,24 @@ def enforce_extra_args(policy: AuthorityPolicy, extra_args: list[str] | None) ->
         )
 
 
+def isolation_gap(adapter: AuthorityAdapter) -> str | None:
+    """Why an `isolated-config` provider's private configuration would not
+    hold on this host, or None. Only opencode has such a gap: a system-wide
+    configuration directory no variable turns off, which only an OS sandbox
+    can hide (see opencodehome.isolation_gap)."""
+    if adapter.name != "opencode":
+        return None
+    from . import opencodehome, sandbox
+
+    return opencodehome.isolation_gap(confined=sandbox.detect() is not None)
+
+
 def enforce(adapter: AuthorityAdapter, policy: ExternalToolPolicy) -> AuthorityDecision:
     """Decide authority before probing or dispatching an adapter."""
     if policy is ExternalToolPolicy.ALLOW:
         return AuthorityDecision(policy, "explicitly-allowed", (), adapter.external_tool_sources)
-    if adapter.external_tools in {"none", "isolated-config"}:
+    gap = isolation_gap(adapter) if adapter.external_tools == "isolated-config" else None
+    if adapter.external_tools in {"none", "isolated-config"} and gap is None:
         # "isolated-config": the provider runtime launches the CLI with a
         # private configuration carrying none of the operator's or the
         # repository's tool sources (see providerruntime and dispatch).
@@ -198,8 +211,9 @@ def enforce(adapter: AuthorityAdapter, policy: ExternalToolPolicy) -> AuthorityD
             adapter.deny_external_tools_argv,
             adapter.external_tool_sources,
         )
+    cause = gap or f"{adapter.name} cannot deny external tools with this installed adapter"
     reason = (
-        f"{adapter.name} cannot deny external tools with this installed adapter; "
+        f"{cause}; "
         f"pass --allow-external-tools={adapter.name} to allow this provider for one run, "
         "--allow-external-tools='*' to allow every provider, or record a standing grant "
         f"with `afriend providers allow-external-tools {adapter.name}`"

@@ -292,6 +292,7 @@ def _confined_policy(
             if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP
             else ()
         ),
+        mask_paths=setup.mask_paths,
     )
 
 

@@ -307,6 +307,26 @@ class SandboxPolicy:
     # a range, and macOS keeps loopback denied anyway. See
     # adapters.Adapter.sandbox_loopback_ephemeral.
     net_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Directories covered so the friend cannot read what is in them, even
+    # though a broader grant (the system allowlist, the workdir) contains
+    # them: a configuration source the CLI always loads and no flag turns off.
+    # Each must be a real directory when the policy is built (see `mask_argv`).
+    mask_paths: tuple[Path, ...] = ()
+
+
+def mask_argv(paths: tuple[Path, ...]) -> list[str]:
+    """bwrap arguments covering each directory in `paths` with an empty tmpfs.
+
+    Only a real directory is covered: a tmpfs over a symbolic link would
+    follow it to wherever it leads, and a path that is not there has nothing
+    to hide. Callers that need a missing or linked path hidden must refuse
+    the launch instead (opencodehome.isolation_gap does).
+    """
+    argv: list[str] = []
+    for path in paths:
+        if path.is_dir() and not path.is_symlink():
+            argv += ["--tmpfs", str(path)]
+    return argv
 
 
 def detect(
@@ -397,6 +417,17 @@ def darwin_profile(policy: SandboxPolicy) -> str:
             else ["; (no write paths declared -- nothing is writable)"]
         ),
         "",
+        *(
+            [
+                "; Masked: always-loaded configuration the friend must not read.",
+                "(deny file-read* "
+                + " ".join(f"(subpath {_sbpl_string(p)})" for p in policy.mask_paths)
+                + ")",
+                "",
+            ]
+            if policy.mask_paths
+            else []
+        ),
         "; Scratch space every runtime expects.",
         f"(allow file-write* (literal {_sbpl_string('/dev/null')}) "
         f"(literal {_sbpl_string('/dev/dtracehelper')}))",
@@ -452,6 +483,8 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
         # Cannot create (read-only parent, permissions). The --bind-try below
         # still tries, and a failure surfaces there rather than as a crash.
         argv += ["--bind-try", str(write_path), str(write_path)]
+    # Last, so no later bind uncovers a masked directory.
+    argv += mask_argv(policy.mask_paths)
     argv.append("--")
     return argv
 
@@ -649,6 +682,7 @@ def policy_for(
     net_ports: tuple[int, ...] = netpolicy.BASE_PORTS,
     net_loopback_ports: tuple[int, ...] = (),
     net_port_ranges: tuple[tuple[int, int], ...] = (),
+    mask_paths: tuple[str, ...] = (),
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -744,4 +778,8 @@ def policy_for(
         net_ports=tuple(sorted(set(net_ports))),
         net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
         net_port_ranges=tuple(sorted(set(net_port_ranges))),
+        # Resolved for SBPL, like every other path; mask_argv skips links.
+        mask_paths=tuple(
+            Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths
+        ),
     )

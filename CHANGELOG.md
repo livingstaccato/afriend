@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**OpenCode's system-wide configuration is masked, or refused.** OpenCode
+always loads `/etc/opencode` (macOS `/Library/Application Support/opencode`,
+Windows `C:\ProgramData\opencode`), and the private configuration did not
+replace it: a canary MCP server placed there still started. A confined,
+denied OpenCode friend now gets that directory covered by an empty tmpfs
+(bwrap) or a read deny (sandbox-exec) -- the canary no longer starts. With no
+OS sandbox, a non-empty directory there makes OpenCode need a grant again, and
+the refusal names the directory; a symbolic link there is refused even
+confined. `SandboxPolicy.mask_paths` is the new, general mechanism.
+
 **OpenCode and Kimi Code no longer need an external-tools grant.** Both used
 to be `external_tools = "uncontrolled"`, so every run naming them needed
 `--allow-external-tools`: the artifact under review is untrusted text and could

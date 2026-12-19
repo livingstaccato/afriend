@@ -77,8 +77,11 @@ private configuration seeded from yours: OpenCode on its own
 `OPENCODE_CONFIG_DIR` (provider, model and auth only) with repository and
 Claude Code configuration disabled, Kimi Code on its private `KIMI_CODE_HOME`
 with `[[hooks]]` stripped and `KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's
-`.mcp.json` servers are skipped. A system-wide OpenCode config in
-`/etc/opencode` still loads.
+`.mcp.json` servers are skipped. OpenCode's system-wide config directory
+(`/etc/opencode`, macOS `/Library/Application Support/opencode`) is always
+loaded by OpenCode itself, so a confined friend gets it masked by the OS
+sandbox; on a machine with no OS sandbox, a non-empty one makes OpenCode
+uncontrolled again, and `afriend doctor` says so.
 
 To run an uncontrolled provider, grant it yourself:
 

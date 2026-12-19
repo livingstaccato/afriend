@@ -66,12 +66,19 @@ structured_output = true
 # configuration, `{file:...}` references inlined (opencodehome.py), so the
 # sandbox no longer grants the operator's ~/.config/opencode at all.
 #
-# Not covered: an administrator's managed configuration in /etc/opencode
-# (macOS: /Library/Application Support/opencode), which opencode always
-# loads. It is machine policy rather than the operator's or the
-# repository's, and it was absent on the measuring machine. Granted external
-# tools (--allow-external-tools=opencode or a standing grant), the friend
-# reads the operator's own configuration directory exactly as before.
+# The system-wide configuration directory -- /etc/opencode (macOS:
+# /Library/Application Support/opencode, Windows: C:\ProgramData\opencode)
+# -- is always loaded, and no variable turns it off. Measured by placing a
+# canary MCP server in /etc/opencode/opencode.json inside a bwrap mount
+# namespace: under the isolation variables above it still started; with an
+# empty tmpfs over /etc/opencode it did not. So a confined friend gets that
+# directory masked (bwrap `--tmpfs`, sandbox-exec `deny file-read*`), and on a
+# host with no OS sandbox a non-empty directory there makes opencode
+# uncontrolled again: authority refuses it without a grant and says why
+# (opencodehome.isolation_gap). A symbolic link there is refused even
+# confined. Granted external tools (--allow-external-tools=opencode or a
+# standing grant), the friend reads the operator's own configuration
+# directory exactly as before.
 external_tools = "isolated-config"
 deny_external_tools_argv = []
 external_tool_sources = ["tools", "MCP servers", "external plugins", "agents", "commands"]

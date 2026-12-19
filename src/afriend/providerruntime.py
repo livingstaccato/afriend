@@ -45,6 +45,11 @@ class ConfinedSetup:
     # external tools out (adapter `external_tools = "isolated-config"` with a
     # denied authority decision). Read again when the home is seeded.
     isolate_external_tools: bool = False
+    # Directories the OS sandbox covers with an empty view (sandbox
+    # `mask_paths`): configuration the CLI always loads and nothing else
+    # turns off. Ignored unconfined, where authority refuses the launch
+    # instead (authority.isolation_gap).
+    mask_paths: tuple[str, ...] = ()
 
 
 class ProviderRuntime:
@@ -458,6 +463,7 @@ class OpenCodeRuntime(ProviderRuntime):
                 env_remove=opencodehome.WITHHELD_ENV,
                 seeded_home=config_dir,
                 isolate_external_tools=True,
+                mask_paths=opencodehome.system_config_masks(),
             )
         # opencode resolves its config from $XDG_CONFIG_HOME/opencode/, which
         # private_env redirects to an empty scratch dir -- hiding the provider

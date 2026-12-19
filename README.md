@@ -209,8 +209,9 @@ provider, model and auth keys of your own config, with
 without `OPENCODE_CONFIG` / `OPENCODE_CONFIG_CONTENT`. Measured on OpenCode
 2.5.1 with canary MCP servers and plugins: none from user or repository
 configuration started. That makes its external tools `denied` without a
-grant. A system-wide managed config in `/etc/opencode` is outside afriend's
-reach and still loads.
+grant. OpenCode always loads a system-wide config directory (`/etc/opencode`,
+macOS `/Library/Application Support/opencode`); the OS sandbox masks it, and
+without a sandbox a non-empty one there means OpenCode needs a grant again.
 
 **Kimi Code (`kimi`):** Install `@moonshot-ai/kimi-code` (Node 22.19+) and
 log in with `kimi` → `/login`, or configure an OpenAI-compatible provider in
