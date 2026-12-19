@@ -11,11 +11,13 @@ happens per iteration.
 
 import argparse
 import concurrent.futures
+import dataclasses
 from dataclasses import dataclass, field
 import os
 import threading
 from typing import Any
 
+from .. import netpolicy, providerconfig
 from ..adapters import Adapter, FriendSpec, load_adapters, validate_effort
 from ..authority import AuthorityPolicy, enforce_extra_args
 from ..paths import ADAPTER_DIR
@@ -59,6 +61,17 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
         authority_policy = AuthorityPolicy.from_grants(
             getattr(args, "allow_external_tools", []), registry
         )
+    # Egress ports come from the operator's user configuration and this
+    # run's own flags, never from the repository (see netpolicy). Applied on
+    # a resume too: `--allow-port` is a security grant the resume must repeat
+    # (runmeta_contract._SECURITY_GRANTS), and user config is re-read.
+    authority_policy = dataclasses.replace(
+        authority_policy,
+        run_net_ports=netpolicy.normalize_ports(
+            getattr(args, "allow_port", None) or (), source="--allow-port"
+        ),
+        user_net_ports=providerconfig.load(registry).net_ports(),
+    )
     # AF_FAKE_FRIEND keeps the end-to-end tests off real CLIs and, critically,
     # off any metered provider. `--friend fake:<mode>` runs
     # `$AF_FAKE_FRIEND <mode>` directly (see dispatch._dispatch); the mode

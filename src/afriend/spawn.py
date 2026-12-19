@@ -188,6 +188,13 @@ class SpawnResult:
     # True only when dispatch successfully wrapped this executable in an OS
     # confinement command. Read-only CLI flags are a separate guarantee.
     os_confined: bool = False
+    # How an OS-confined friend's network was filtered (netpolicy's
+    # `network_egress` values) and the TCP ports it could connect to.
+    # Recorded per friend because the ports depend on its own proxy and
+    # provider configuration.
+    network_egress: str | None = None
+    allowed_ports: tuple[int, ...] = ()
+    allowed_port_ranges: tuple[tuple[int, int], ...] = ()
 
 
 def _early_failure(

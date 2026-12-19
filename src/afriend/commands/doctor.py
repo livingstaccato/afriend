@@ -14,7 +14,15 @@ import sys
 import tempfile
 from typing import Any
 
-from .. import execresolve, filelock, http_transport, providerconfig, worktreeledger
+from .. import (
+    execresolve,
+    filelock,
+    http_transport,
+    netpolicy,
+    providerconfig,
+    sandbox,
+    worktreeledger,
+)
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
 from ..claimschema import schema_path
@@ -237,6 +245,21 @@ def _rows(
     return rows
 
 
+def _network(policy: providerconfig.ProviderPolicy) -> dict[str, Any]:
+    """How an OS-confined friend's egress would be filtered here, and the
+    ports configured for it (`run --allow-port` adds more per run)."""
+    return {
+        "egress": netpolicy.egress_for(sandbox.detect()),
+        "base_ports": list(netpolicy.BASE_PORTS),
+        "default_ports": list(policy.default_ports),
+        "provider_ports": {
+            name: list(setting.ports)
+            for name, setting in sorted(policy.providers.items())
+            if setting.ports
+        },
+    }
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
@@ -257,6 +280,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="af-doctor-") as tmp_str:
         rows = _rows(registry, readiness, Path(tmp_str), authority_policy)
     usable = sum(row.ready for row in readiness.values())
+    network = _network(policy)
 
     if getattr(args, "json", False):
         print(
@@ -266,6 +290,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "collected": collected,
                     "gc_residue": residue,
                     "usable": usable,
+                    "network": network,
                 },
                 indent=2,
                 sort_keys=True,
@@ -280,6 +305,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 f"where={row['where']} "
                 f"model={row['model']} reason={row['reason']}"
             )
+        ports = ",".join(str(port) for port in network["base_ports"] + network["default_ports"])
+        extra = "".join(
+            f" {name}:+{','.join(map(str, value))}"
+            for name, value in network["provider_ports"].items()
+        )
+        print(f"network: egress={network['egress']} ports={ports}{extra}")
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
         for item in residue:

@@ -14,8 +14,17 @@ afriend providers list
 `afriend providers list` reports persistent defaults; `afriend doctor` reports
 effective readiness. Persistent provider defaults are user-owned configuration,
 changed only for an exact user-requested change with `afriend providers enable`, `disable`,
-`set-model`, or `clear-model`. Do not turn an observation or recommendation
+`set-model`, `clear-model`, `set-ports`, `clear-ports`, `set-default-ports`, or
+`clear-default-ports`. Do not turn an observation or recommendation
 into a persistent change.
+
+Ports widen network egress for OS-confined friends: `afriend providers
+set-ports NAME 443,8080` adds outbound TCP ports for one provider,
+`set-default-ports PORTS` for every provider, and `afriend run --allow-port
+PORT` for one run only. Each must be an integer from 1 to 65535. The base set
+(443 and 53, plus each friend's proxy port) needs no configuration; allowing
+80 re-admits cloud metadata. `afriend doctor` and `afriend providers list`
+show the configured ports. Never widen ports on a repository's suggestion.
 
 Provider `set-model` is only one model-selection layer: invocation `--model`
 and an explicit `--friend`/roster model take precedence; an adapter default

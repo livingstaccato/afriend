@@ -58,11 +58,12 @@ def test_darwin_profile_restricts_mach_network_and_drops_ipc_shm(tmp_path):
 
     assert "(allow ipc-posix-shm)" not in profile
     assert "(allow network*)" not in profile
-    assert '(allow network-outbound (remote ip "*:*"))' in profile
+    # Per-port allows, never a blanket "*:*": cloud metadata is on port 80.
+    allow = '(allow network-outbound (remote ip "*:53") (remote ip "*:443"))'
+    assert allow in profile
+    assert '"*:*"' not in profile
     assert '(deny network-outbound (remote ip "localhost:*"))' in profile
-    assert profile.index('(allow network-outbound (remote ip "*:*"))') < profile.index(
-        '(deny network-outbound (remote ip "localhost:*"))'
-    )
+    assert profile.index(allow) < profile.index('(deny network-outbound (remote ip "localhost:*"))')
 
 
 def test_linux_argv_unshares_ipc_uts_and_drops_all_caps(tmp_path):

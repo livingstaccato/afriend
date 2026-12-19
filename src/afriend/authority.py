@@ -34,6 +34,13 @@ class AuthorityPolicy:
     """Run-wide provider grants, normalized for comparison and audit."""
 
     allowed_providers: tuple[str, ...] = ()
+    # Extra outbound TCP ports for OS-confined friends (see netpolicy), beyond
+    # the base set and each friend's own proxy. `run_net_ports` is this run's
+    # `--allow-port`; `user_net_ports` is the operator's user-level
+    # configuration as (provider-or-"*", ports) pairs. Neither is ever read
+    # from the repository under review.
+    run_net_ports: tuple[int, ...] = ()
+    user_net_ports: tuple[tuple[str, tuple[int, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         values = tuple(self.allowed_providers)
@@ -90,6 +97,14 @@ class AuthorityPolicy:
     @property
     def summary(self) -> str:
         return self.audit_summary
+
+    def net_ports_for(self, provider: str) -> tuple[int, ...]:
+        """Configured extra ports for one provider: run flags, global, its own."""
+        ports = set(self.run_net_ports)
+        for name, configured in self.user_net_ports:
+            if name in {"*", provider}:
+                ports.update(configured)
+        return tuple(sorted(ports))
 
     def for_provider(self, name: str) -> ExternalToolPolicy:
         if self.allows_all or name in self.allowed_providers:

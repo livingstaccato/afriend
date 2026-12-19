@@ -85,6 +85,12 @@ def _nonnegative_days(value: str) -> int:
     return days
 
 
+def _tcp_port(value: str) -> int:
+    if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 65535:
+        raise argparse.ArgumentTypeError("must be an integer from 1 to 65535")
+    return int(value)
+
+
 class _AfArgumentParser(argparse.ArgumentParser):
     """Keep cross-flag CLI contracts as ordinary argparse errors."""
 
@@ -257,6 +263,15 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         default=[],
         metavar="VAR",
         help="also pass VAR to every executable friend process (repeatable)",
+    )
+    run_p.add_argument(
+        "--allow-port",
+        action="append",
+        default=[],
+        type=_tcp_port,
+        metavar="PORT",
+        help="also let friends under an OS sandbox connect to TCP PORT on any "
+        "host, for this run only (repeatable)",
     )
     run_p.add_argument(
         "--resume",
@@ -502,6 +517,14 @@ def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     set_model_p = provider_sub.add_parser("set-model")
     set_model_p.add_argument("name", metavar="NAME")
     set_model_p.add_argument("model", metavar="MODEL")
+    set_ports_p = provider_sub.add_parser("set-ports")
+    set_ports_p.add_argument("name", metavar="NAME")
+    set_ports_p.add_argument("ports", metavar="PORTS", help="comma-separated, e.g. 443,8080")
+    clear_ports_p = provider_sub.add_parser("clear-ports")
+    clear_ports_p.add_argument("name", metavar="NAME")
+    set_default_ports_p = provider_sub.add_parser("set-default-ports")
+    set_default_ports_p.add_argument("ports", metavar="PORTS", help="comma-separated")
+    provider_sub.add_parser("clear-default-ports")
 
 
 def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:

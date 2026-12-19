@@ -66,6 +66,7 @@ _SECURITY_GRANTS: dict[str, tuple[type, object]] = {
     "unsafe_extra_args": (str, None),
     "i_accept_unsandboxed": (bool, False),
     "pass_env": (list, []),
+    "allow_port": (list, []),
 }
 
 _OPTIONAL_STRINGS = {
@@ -97,6 +98,7 @@ _SUCCESS_STATUSES = frozenset({"ok", "ok [orphans suspected]"})
 _OPTIONAL_FRIEND_STRINGS = frozenset(
     {
         "transport",
+        "network_egress",
         "declared_scope",
         "scope",
         "external_tool_policy",
@@ -157,6 +159,10 @@ def _validate_saved_grant(name: str, value: object, expected_type: type) -> None
         valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
     elif name == "unsafe_extra_args":
         valid = value is None or isinstance(value, str)
+    elif name == "allow_port":
+        valid = isinstance(value, list) and all(
+            type(item) is int and 1 <= item <= 65535 for item in value
+        )
     elif name == "allow_external_tools":
         valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
     if not valid:
@@ -451,6 +457,20 @@ def normalize_friend_rows(
         for field in _OPTIONAL_FRIEND_BOOLS:
             if field in row and type(row[field]) is not bool:
                 raise _friend_error(index, f"{field} must be a boolean")
+        ports = row.get("allowed_ports", [])
+        if type(ports) is not list or any(
+            type(port) is not int or not 1 <= port <= 65535 for port in ports
+        ):
+            raise _friend_error(index, "allowed_ports must be a list of ports")
+        spans = row.get("allowed_port_ranges", [])
+        if type(spans) is not list or any(
+            type(span) is not list
+            or len(span) != 2
+            or any(type(port) is not int or not 1 <= port <= 65535 for port in span)
+            or span[0] > span[1]
+            for span in spans
+        ):
+            raise _friend_error(index, "allowed_port_ranges must be a list of [low, high]")
         for field in _OPTIONAL_FRIEND_STRING_LISTS:
             item = row.get(field, [])
             if type(item) is not list or any(type(entry) is not str for entry in item):

@@ -1,18 +1,25 @@
-"""User-level enabled/model defaults for provider adapters."""
+"""User-level enabled/model/port defaults for provider adapters.
+
+`ports` (per provider) and `default_ports` (every provider) are extra
+outbound TCP ports an OS-confined friend may connect to -- see netpolicy.
+They live here, under `$XDG_CONFIG_HOME/afriend`, and nowhere else: the
+repository under review must never be able to widen a friend's egress.
+"""
 
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import configstore
+from . import configstore, netpolicy
 from .errors import UsageError
 from .jsonio import load_json_object
 from .trust import MODEL_RE
 
 CONFIG_VERSION = 1
 _TOP_LEVEL_KEYS = frozenset({"version", "providers"})
-_PROVIDER_KEYS = frozenset({"enabled", "model"})
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"default_ports"})
+_PROVIDER_KEYS = frozenset({"enabled", "model", "ports"})
 _NO_VALUE = object()
 MAX_PROVIDER_CONFIG_BYTES = 256 * 1024
 
@@ -21,11 +28,21 @@ MAX_PROVIDER_CONFIG_BYTES = 256 * 1024
 class ProviderSetting:
     enabled: bool = True
     model: str | None = None
+    ports: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
 class ProviderPolicy:
     providers: dict[str, ProviderSetting]
+    default_ports: tuple[int, ...] = ()
+
+    def net_ports(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
+        """(provider-or-"*", ports) pairs, the shape AuthorityPolicy carries."""
+        pairs: list[tuple[str, tuple[int, ...]]] = []
+        if self.default_ports:
+            pairs.append(("*", self.default_ports))
+        pairs += [(name, s.ports) for name, s in sorted(self.providers.items()) if s.ports]
+        return tuple(pairs)
 
     def setting(self, name: str) -> ProviderSetting:
         return self.providers.get(name, ProviderSetting())
@@ -53,6 +70,16 @@ def _validate_model(path: Path, field: str, model: object) -> str | None:
     return model
 
 
+def _validate_ports(path: Path, field: str, ports: object) -> tuple[int, ...] | None:
+    if ports is None:
+        return None
+    if not isinstance(ports, list) or not ports:
+        raise _invalid(path, field, "must be null or a nonempty list of ports", got=ports)
+    if any(isinstance(port, bool) or not isinstance(port, int) for port in ports):
+        raise _invalid(path, field, "ports must be integers from 1 to 65535", got=ports)
+    return netpolicy.normalize_ports(ports, source=f"{path}: {field}")
+
+
 def load(known: Iterable[str], env: Mapping[str, str] | None = None) -> ProviderPolicy:
     known_names = set(known)
     path = config_path(env)
@@ -75,11 +102,12 @@ def load(known: Iterable[str], env: Mapping[str, str] | None = None) -> Provider
         raise
     except OSError as exc:
         raise UsageError(f"{path}: cannot read configuration: {exc}") from exc
-    if set(data) != _TOP_LEVEL_KEYS:
+    if not _TOP_LEVEL_KEYS <= set(data) <= _TOP_LEVEL_KEYS | _OPTIONAL_TOP_LEVEL_KEYS:
         raise _invalid(
             path,
             "top-level keys",
-            f"must be exactly {sorted(_TOP_LEVEL_KEYS)}",
+            f"must be exactly {sorted(_TOP_LEVEL_KEYS)}, optionally with "
+            f"{sorted(_OPTIONAL_TOP_LEVEL_KEYS)}",
             got=sorted(data),
         )
     version = data["version"]
@@ -106,18 +134,29 @@ def load(known: Iterable[str], env: Mapping[str, str] | None = None) -> Provider
         if not isinstance(enabled, bool):
             raise _invalid(path, f"{field}.enabled", "must be a boolean", got=enabled)
         model = _validate_model(path, f"{field}.model", raw_setting.get("model"))
-        settings[name] = ProviderSetting(enabled=enabled, model=model)
-    return ProviderPolicy(settings)
+        ports = _validate_ports(path, f"{field}.ports", raw_setting.get("ports"))
+        settings[name] = ProviderSetting(enabled=enabled, model=model, ports=ports)
+    default_ports = _validate_ports(path, "default_ports", data.get("default_ports"))
+    return ProviderPolicy(settings, default_ports or ())
+
+
+def setting_payload(setting: ProviderSetting) -> dict[str, object]:
+    payload: dict[str, object] = {"enabled": setting.enabled, "model": setting.model}
+    if setting.ports is not None:
+        payload["ports"] = list(setting.ports)
+    return payload
 
 
 def _payload(policy: ProviderPolicy) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "version": CONFIG_VERSION,
         "providers": {
-            name: {"enabled": setting.enabled, "model": setting.model}
-            for name, setting in sorted(policy.providers.items())
+            name: setting_payload(setting) for name, setting in sorted(policy.providers.items())
         },
     }
+    if policy.default_ports:
+        payload["default_ports"] = list(policy.default_ports)
+    return payload
 
 
 def _write_locked(policy: ProviderPolicy, env: Mapping[str, str] | None = None) -> None:
@@ -150,8 +189,8 @@ def set_enabled(
     with _update_lock(env):
         policy = load(known_names, env)
         settings = dict(policy.providers)
-        settings[name] = ProviderSetting(enabled=enabled, model=policy.setting(name).model)
-        _write_locked(ProviderPolicy(settings), env)
+        settings[name] = replace(policy.setting(name), enabled=enabled)
+        _write_locked(replace(policy, providers=settings), env)
 
 
 def set_model(
@@ -168,5 +207,30 @@ def set_model(
     with _update_lock(env):
         policy = load(known_names, env)
         settings = dict(policy.providers)
-        settings[name] = ProviderSetting(enabled=policy.setting(name).enabled, model=validated)
-        _write_locked(ProviderPolicy(settings), env)
+        settings[name] = replace(policy.setting(name), model=validated)
+        _write_locked(replace(policy, providers=settings), env)
+
+
+def set_ports(
+    name: str | None,
+    ports: Iterable[int] | None,
+    *,
+    known: Iterable[str],
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Set (or, with None, clear) extra ports for one provider, or for all
+    providers when `name` is None."""
+    known_names = set(known)
+    path = config_path(env)
+    if name is not None:
+        _known_provider(name, known_names, path)
+    field = "default_ports" if name is None else f"providers.{name}.ports"
+    validated = None if ports is None else _validate_ports(path, field, list(ports))
+    with _update_lock(env):
+        policy = load(known_names, env)
+        if name is None:
+            _write_locked(replace(policy, default_ports=validated or ()), env)
+            return
+        settings = dict(policy.providers)
+        settings[name] = replace(policy.setting(name), ports=validated)
+        _write_locked(replace(policy, providers=settings), env)

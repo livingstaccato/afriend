@@ -97,6 +97,13 @@ read = [
 write = [
   "~/.local/share/opencode/log",
 ]
+# `run --standalone` starts a private server on a random 127.0.0.1 port and
+# talks to it over TCP. Under the Linux Landlock port filter that connect
+# failed (opencode 2.5.1: "Transport: EACCES", strace showed EACCES on
+# 127.0.0.1:<ephemeral>), so this admits the kernel's ephemeral port range for
+# opencode only. Ports below it -- cloud metadata on 80, SSH, databases, dev
+# servers -- stay closed, and abstract UNIX sockets stay scoped.
+loopback_ephemeral_ports = true
 
 
 

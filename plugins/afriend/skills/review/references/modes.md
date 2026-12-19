@@ -361,7 +361,15 @@ afriend providers enable claude
 afriend providers disable opencode
 afriend providers set-model ollama qwen3:8b
 afriend providers clear-model ollama
+afriend providers set-ports pi 8080       # extra outbound ports for one provider
+afriend providers set-default-ports 3128  # ... or for every provider
+afriend providers clear-ports pi
+afriend providers clear-default-ports
 ```
+
+Ports are the outbound TCP ports an OS-confined friend may connect to, beyond
+the default 443 and 53 and its own proxy's port; see troubleshooting.md's
+sandbox section for how they are enforced on Linux and macOS.
 
 ### Model selection provenance
 
@@ -418,6 +426,7 @@ this authority, and these grants do not change provider defaults.
 | `--include-self`, `--exclude-self` | Mutually exclusive overrides for host participation; host review remains advisory and non-independent |
 | `--enable-provider NAME`, `--disable-provider NAME` | Override persistent provider policy for this automatic roster only |
 | `--allow-external-tools=PROVIDER` | Explicitly inherit that provider's managed tools and connectors for this run; repeat per provider, or use `=*` globally |
+| `--allow-port PORT` (repeatable) | Also let OS-confined friends connect to TCP `PORT` (1–65535) on any host for this run, on top of 443, 53, each friend's proxy port, and `providers set-ports`; a resume must repeat it exactly |
 | `--pass-env VAR` (repeatable) | Allow an exported `VAR` through the filtered environment to every executable friend process; HTTP friends have no child environment |
 | `--no-progress` | Suppress the per-friend progress on stderr; stdout is unaffected |
 | `--allow-unsandboxed-friend` | Explicit risk acceptance for an adapter that requires OS confinement: only permits fallback when OS confinement is unavailable; it does not disable an available OS sandbox. In that fallback, it retains same-user filesystem read access (§12.2) |

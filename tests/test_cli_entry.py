@@ -81,8 +81,9 @@ def test_providers_cli_updates_and_lists_json(tmp_path):
 def test_providers_cli_human_list_is_clear_and_sorted(tmp_path):
     listed = run_afriend("providers", "list", config_home=tmp_path)
     assert listed.returncode == 0, listed.stderr
-    lines = listed.stdout.splitlines()
+    *lines, footer = listed.stdout.splitlines()
     assert lines == sorted(lines)
+    assert footer == "confined friends may connect to TCP ports 53,443"
     assert "codex\tenabled\tmodel: default" in lines
     assert "ollama\tenabled\tmodel: default" in lines
 

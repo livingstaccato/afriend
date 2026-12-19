@@ -217,6 +217,14 @@ class Adapter:
     # credential the operator has. Set only for a CLI verified to run
     # confined with the grants above.
     sandbox_confine: bool = False
+    # The CLI connects to a private server it starts itself on a RANDOM
+    # loopback port (opencode's `run --standalone`, measured: EACCES on
+    # 127.0.0.1:<ephemeral> under the Landlock port filter). Landlock cannot
+    # tell "its own server" from any other host on that port, so this admits
+    # the kernel's whole ephemeral port range for this adapter only, on
+    # Linux, and the run records the range. Ports below it -- metadata on 80,
+    # SSH, databases, dev servers -- stay closed. See netpolicy.
+    sandbox_loopback_ephemeral: bool = False
     # §14: where this CLI's own structured output says "not authenticated".
     # Empty means unclassifiable, which is the honest default until someone
     # captures a real auth failure -- guessing at stderr substrings is what
@@ -567,6 +575,9 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     readonly, self_confines, sandbox_confine, readonly_workdir = _parse_confinement_flags(
         path, data, sandbox_data, readonly_argv
     )
+    loopback_ephemeral = sandbox_data.get("loopback_ephemeral_ports", False)
+    if not isinstance(loopback_ephemeral, bool):
+        raise UsageError(f"{path}: sandbox.loopback_ephemeral_ports must be a boolean")
     _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
     return Adapter(
         name=name,
@@ -593,6 +604,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         readonly=readonly,
         self_confines=self_confines,
         sandbox_readonly_workdir=readonly_workdir,
+        sandbox_loopback_ephemeral=loopback_ephemeral,
         auth=parse_auth(data.get("auth"), source=path, section="auth"),
         quota=parse_auth(data.get("quota"), source=path, section="quota"),
         env_pass=tuple(env_pass),

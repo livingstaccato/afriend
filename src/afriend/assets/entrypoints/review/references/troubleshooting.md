@@ -289,11 +289,62 @@ If that startup access still fails, afriend records the affected claims as
 **not assessed — judge access failure** and leaves the review incomplete; it
 never treats that failure as evidence against the claims.
 
+**What the sandbox removes**: the rest of the filesystem — other
+repositories, SSH and cloud key *files*, the rest of your home directory —
+and every environment variable not on the friend's allowlist.
+
+**Network egress is a port allowlist.** A confined friend may open TCP
+connections only to its allowed ports: 443 and 53 by default, plus the port of
+any `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` in its own environment (a proxy
+variable reaches a friend only through its adapter or `--pass-env`), plus the
+ports you configure. That blocks cloud instance metadata
+(`169.254.169.254:80`, which hands out temporary cloud credentials) and host
+loopback services on any other port.
+
+- **macOS:** the Seatbelt profile allows `(remote ip "*:PORT")` per port and
+  then denies `localhost:*`, so loopback stays closed even on an allowed port
+  (except a proxy the friend's environment names on loopback).
+- **Linux:** bwrap shares the host network, so afriend applies a Landlock
+  ruleset before starting bwrap. With Landlock ABI 4 or later, TCP connect is
+  limited to the allowed ports; with ABI 6 or later, host abstract UNIX
+  sockets (the X server's `@/tmp/.X11-unix/X0`, through which a friend with a
+  shell could type into your terminal, and similar local IPC) and signals to
+  host processes are blocked too. Landlock filters by port only, so a host
+  loopback service *on* an allowed port is still reachable. OpenCode is the
+  one exception to the default set: `opencode run --standalone` talks to a
+  private server it starts on a random loopback port, so its adapter admits
+  the kernel's ephemeral range (usually 32768–60999) on Linux, and the run
+  records that range. Any host service listening in that range is reachable
+  from an OpenCode friend.
+- **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
+  a setuid-root bwrap: the friend still runs — its network was never filtered
+  before — and the run records a `network:` downgrade naming what stays
+  reachable. `afriend doctor` prints `network: egress=...` for this host, and
+  each friend's `network_egress` and `allowed_ports` are in run.json and in
+  report.md's friends section.
+
+If a friend's model endpoint uses another port (a self-hosted server on 8080,
+a proxy the friend does not see through its environment), allow it:
+
+```bash
+afriend providers set-ports pi 8080        # persistent, for one provider
+afriend providers set-default-ports 3128   # persistent, for every provider
+afriend run spec.md --allow-port 8080      # this run only (repeatable)
+afriend providers clear-ports pi
+afriend providers clear-default-ports
+```
+
+Ports must be integers from 1 to 65535. They are stored in your user-level
+afriend configuration beside the provider defaults; nothing in the reviewed
+repository (including a `--roster` file) can widen the set. A resumed run
+must repeat the original `--allow-port` flags exactly. Avoid allowing 80: it
+re-admits cloud metadata, and the report says so when it is allowed.
+
 **What the sandbox does not protect against** (§12.3): a friend needs network
 access to reach its model and its own credentials to authenticate, so both
-are inside the sandbox. A successfully injected friend can still exfiltrate
-the artifact and its own credentials. What is removed is everything else —
-other repositories, SSH and cloud keys, the rest of your home directory.
+are inside the sandbox. Any host on an allowed port is reachable — the model
+provider included — so a successfully injected friend can still exfiltrate
+the artifact and its own credentials.
 
 ## opencode has no separate effort control through afriend
 

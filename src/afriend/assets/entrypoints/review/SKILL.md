@@ -329,6 +329,7 @@ afriend providers enable claude
 afriend providers disable opencode
 afriend providers set-model ollama qwen3:8b
 afriend providers clear-model ollama
+afriend providers set-ports pi 8080   # extra outbound port for a confined friend
 afriend providers models          # every provider that can be asked
 afriend providers models omp      # one of them (add --json for machine-readable output)
 ```

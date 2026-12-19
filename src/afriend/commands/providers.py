@@ -4,7 +4,7 @@ import argparse
 import concurrent.futures
 import json
 
-from .. import providerconfig
+from .. import netpolicy, providerconfig
 from ..adapters import Adapter, load_adapters
 from ..errors import UsageError
 from ..models import list_models, resolve_provider
@@ -76,18 +76,32 @@ def cmd_providers(args: argparse.Namespace) -> int:
         providerconfig.set_model(args.name, args.model, known=known)
     elif action == "clear-model":
         providerconfig.set_model(args.name, None, known=known)
+    elif action == "set-ports":
+        ports = netpolicy.parse_port_list(args.ports, source="providers set-ports")
+        providerconfig.set_ports(args.name, ports, known=known)
+    elif action == "clear-ports":
+        providerconfig.set_ports(args.name, None, known=known)
+    elif action == "set-default-ports":
+        ports = netpolicy.parse_port_list(args.ports, source="providers set-default-ports")
+        providerconfig.set_ports(None, ports, known=known)
+    elif action == "clear-default-ports":
+        providerconfig.set_ports(None, None, known=known)
     elif action != "list":
         raise UsageError(f"unknown providers action: {action!r}")
 
     if action != "list":
         return 0
     policy = providerconfig.load(known)
-    payload = {
+    payload: dict[str, object] = {
         "version": providerconfig.CONFIG_VERSION,
         "providers": {
-            name: {"enabled": setting.enabled, "model": setting.model}
+            name: providerconfig.setting_payload(setting)
             for name, setting in sorted(policy.providers.items())
         },
+        # What a confined friend may connect to beyond each one's proxy:
+        # the base set plus this configuration (`run --allow-port` adds more).
+        "base_ports": list(netpolicy.BASE_PORTS),
+        "default_ports": list(policy.default_ports),
     }
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -95,5 +109,12 @@ def cmd_providers(args: argparse.Namespace) -> int:
         for name, setting in sorted(policy.providers.items()):
             state = "enabled" if setting.enabled else "disabled"
             model = setting.model if setting.model is not None else "default"
-            print(f"{name}\t{state}\tmodel: {model}")
+            extra = f"\tports: +{_ports(setting.ports)}" if setting.ports else ""
+            print(f"{name}\t{state}\tmodel: {model}{extra}")
+        default = f" +{_ports(policy.default_ports)}" if policy.default_ports else ""
+        print(f"confined friends may connect to TCP ports {_ports(netpolicy.BASE_PORTS)}{default}")
     return 0
+
+
+def _ports(ports: tuple[int, ...] | None) -> str:
+    return ",".join(str(port) for port in ports or ())

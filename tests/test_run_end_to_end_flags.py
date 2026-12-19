@@ -159,13 +159,15 @@ def test_doctor_reports_disabled_uncontrolled_provider_without_enforcing_or_buil
             AssertionError("disabled provider reached authority enforcement")
         ),
     )
-    monkeypatch.setattr(
-        doctor_module.execresolve,
-        "safe_which",
-        lambda _binary: (_ for _ in ()).throw(
-            AssertionError("disabled provider reached executable probe")
-        ),
-    )
+
+    # Only the PROVIDER's executable is off limits: doctor also reports which
+    # sandbox would confine a friend, which looks up bwrap/sandbox-exec.
+    def _which(binary):
+        if binary == adapter.binary:
+            raise AssertionError("disabled provider reached executable probe")
+        return None
+
+    monkeypatch.setattr(doctor_module.execresolve, "safe_which", _which)
 
     code = doctor_module.cmd_doctor(argparse.Namespace(json=json_output, gc=False, out=None))
     output = capsys.readouterr().out

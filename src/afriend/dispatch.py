@@ -20,6 +20,7 @@ from . import (
     http_transport,
     kimihome as kimihome,
     managedruntime as managedruntime,
+    netpolicy,
     providerruntime,
     sandbox,
 )
@@ -322,6 +323,7 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
+    network: tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]] = (None, (), ())
     runtime = providerruntime.runtime_for(spec.cli)
     confined_setup: providerruntime.ConfinedSetup | None = None
     if spec.cli == "fake":
@@ -501,9 +503,28 @@ def _dispatch(
                     workdir_writable=not adapter.sandbox_readonly_workdir,
                     runtime_read=inputs + confined_setup.extra_reads,
                     runtime_write=(str(private_root),),
+                    # The friend's OWN environment decides its proxy port,
+                    # so this is computed from what it will receive.
+                    net_ports=netpolicy.allowed_ports(
+                        {**child_env, **confined_setup.env_overrides},
+                        authority_policy.net_ports_for(spec.cli),
+                    ),
+                    net_loopback_ports=netpolicy.loopback_proxy_ports(
+                        {**child_env, **confined_setup.env_overrides}
+                    ),
+                    net_port_ranges=(
+                        (netpolicy.ephemeral_range(),)
+                        if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP
+                        else ()
+                    ),
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
                 os_confined = True
+                network = (
+                    netpolicy.egress_for(mechanism),
+                    policy.net_ports,
+                    policy.net_port_ranges,
+                )
                 # Confining the filesystem while handing over every exported
                 # secret would leave the boundary open straight through the
                 # middle: a friend could read another service's token
@@ -595,4 +616,5 @@ def _dispatch(
                 outcome, failure_reason=f"review access failure: {marker}"
             )
     outcome.os_confined = os_confined
+    outcome.network_egress, outcome.allowed_ports, outcome.allowed_port_ranges = network
     return spec, capability, outcome, provider_policy

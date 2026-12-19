@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+**Confined friends can no longer reach cloud metadata, host loopback services
+or the X server.** Network egress of an OS-confined friend is now a TCP port
+allowlist: 443 and 53, plus the port of any proxy in the friend's own
+environment, plus ports the operator configures. On Linux, where bwrap shares
+the host network, a Landlock ruleset applied before bwrap enforces it (ABI 4+)
+and, from ABI 6, also scopes abstract UNIX sockets and signals -- measured: the
+X server's abstract `@/tmp/.X11-unix/X0` socket, which a probe inside the old
+policy connected to, now gets EPERM, and `169.254.169.254:80` and
+`127.0.0.1:22` get EACCES. A kernel without Landlock still runs the friend and
+records a `network:` downgrade naming what stays reachable. On macOS the
+Seatbelt profile's blanket `(remote ip "*:*")` is replaced by per-port allows
+before the existing localhost deny. OpenCode's adapter admits the kernel's
+ephemeral port range on Linux, because `run --standalone` talks to its own
+random-port loopback server. New: `afriend providers set-ports NAME PORTS` /
+`clear-ports`, `set-default-ports` / `clear-default-ports`, and `afriend run
+--allow-port PORT`; each friend's `network_egress`, `allowed_ports` and
+`allowed_port_ranges` are recorded in run.json and report.md, and `afriend
+doctor` prints the host's egress mechanism. The troubleshooting reference no
+longer claims cloud credentials were removed: key *files* were, metadata
+credentials were not until now, and any host on an allowed port -- the model
+provider included -- is still reachable.
+
 **Kimi Code joins the friend roster.** The new `kimi` adapter drives Kimi Code
 CLI 2.5.0 (`@moonshot-ai/kimi-code`) in prompt mode and reads its
 `stream-json` output. A digest-pinned reviewer profile is staged into the

@@ -31,6 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
+from . import netpolicy
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -585,7 +586,33 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
                 "the declared prompt scope.",
             ]
         )
+    lines.extend(_network_lines(run_meta["friends"]))
     lines.append("")
+    return lines
+
+
+def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
+    """Each OS-confined friend's network egress, once per friend.
+
+    Recorded per friend because the ports depend on that friend's own proxy
+    and on provider-specific configuration, and the mechanism on the host.
+    """
+    seen: dict[str, str] = {}
+    for friend in friends:
+        egress = friend.get("network_egress")
+        if not isinstance(egress, str) or friend["name"] in seen:
+            continue
+        seen[friend["name"]] = netpolicy.egress_summary(
+            egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", [])
+        )
+    if not seen:
+        return []
+    lines = ["", "**Network egress of OS-confined friends:**", ""]
+    for name, summary in seen.items():
+        lines.append(
+            f"- {_escape_cell(_sanitize_display(name, single_line=True))}: "
+            f"{_escape_cell(_sanitize_display(summary, single_line=True))}"
+        )
     return lines
 
 

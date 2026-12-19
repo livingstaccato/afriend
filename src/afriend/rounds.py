@@ -711,6 +711,9 @@ def persist_result(
         # flag on this line.
         f"output_truncated={outcome.output_truncated}\n"
         f"transport={transport}\nos_confined={outcome.os_confined}\n"
+        f"network_egress={outcome.network_egress}\n"
+        f"allowed_ports={list(outcome.allowed_ports)}\n"
+        f"allowed_port_ranges={[list(span) for span in outcome.allowed_port_ranges]}\n"
         f"external_tool_policy={policy_value}\n"
         f"external_tools={capability.external_tools}\n"
         f"external_tool_sources={list(capability.external_tool_sources)}\n"
@@ -764,6 +767,15 @@ def persist_result(
         "write_protected": capability.readonly,
         "declared_scope": spec.scope,
         "os_confined": outcome.os_confined,
+        **(
+            {
+                "network_egress": outcome.network_egress,
+                "allowed_ports": list(outcome.allowed_ports),
+                "allowed_port_ranges": [list(span) for span in outcome.allowed_port_ranges],
+            }
+            if outcome.network_egress is not None
+            else {}
+        ),
         "external_tools": capability.external_tools,
         "external_tool_policy": policy_value,
         "external_tool_sources": list(capability.external_tool_sources),

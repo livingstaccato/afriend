@@ -110,10 +110,11 @@ def test_bwrap_can_bind_a_workdir_readonly(policy):
 
 def test_network_is_allowed(policy):
     """§12.3: a friend that cannot reach its model is not a friend, but only
-    outbound network access is permitted (no bind/inbound, and loopback is
-    denied after it)."""
+    outbound network access on the allowed ports is permitted (no
+    bind/inbound, and loopback is denied after it)."""
     profile = sandbox.darwin_profile(policy)
-    assert '(allow network-outbound (remote ip "*:*"))' in profile
+    assert '(allow network-outbound (remote ip "*:53") (remote ip "*:443"))' in profile
+    assert '"*:*"' not in profile
     assert "(allow network*)" not in profile
     assert '(deny network-outbound (remote ip "localhost:*"))' in profile
 
@@ -336,7 +337,8 @@ def test_bwrap_dies_with_the_runner(policy):
 def test_the_wrapped_argv_ends_with_the_original_command(policy):
     argv = sandbox.linux_argv(policy)
     wrapped = sandbox.wrap(["mycli", "--flag"], sandbox.BWRAP, policy)
-    assert wrapped[len(argv) :] == ["mycli", "--flag"]
+    # Anything before bwrap is the Landlock launcher (see test_netconfine).
+    assert wrapped[-len(argv) - 2 :] == [*argv, "mycli", "--flag"]
     assert wrapped[-3] == "--"
 
 
@@ -685,8 +687,13 @@ def test_a_confined_friend_gets_the_sandbox_prefix(tmp_path):
     _spec, _cap, outcome, _policy = dispatch._dispatch(
         _spec_for(), tmp_path, registry, None, prompt, tmp_path / "s.json"
     )
-    assert Path(outcome.argv[0]).name in (sandbox.SANDBOX_EXEC, sandbox.BWRAP)
-    assert Path(outcome.argv[0]).is_absolute()
+    # On Linux the Landlock launcher may run first; bwrap follows its `--`.
+    argv = outcome.argv
+    if argv[:2] == [sys.executable, "-I"]:
+        argv = argv[argv.index("--") + 1 :]
+    assert Path(argv[0]).name in (sandbox.SANDBOX_EXEC, sandbox.BWRAP)
+    assert Path(argv[0]).is_absolute()
     assert outcome.os_confined is True
-    if Path(outcome.argv[0]).name == sandbox.SANDBOX_EXEC:
+    assert outcome.network_egress is not None
+    if Path(argv[0]).name == sandbox.SANDBOX_EXEC:
         assert prompt.with_suffix(".sandbox").is_file()

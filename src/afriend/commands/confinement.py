@@ -7,7 +7,7 @@ human reads, not only in the code that decided it.
 
 import argparse
 
-from .. import childenv, sandbox
+from .. import childenv, netpolicy, sandbox
 from ..adapters import Adapter, FriendSpec
 
 
@@ -92,6 +92,14 @@ def confinement_downgrades(
             + " is not confined: each can read anything this user can. Their "
             "environment is still filtered."
         )
+    if mechanism == sandbox.BWRAP:
+        # §12.3: bwrap shares the host network, and only Landlock filters
+        # it. A kernel that cannot is not a reason to refuse a friend whose
+        # network was never filtered before -- but what stays reachable is
+        # named here rather than left to the docs.
+        network_note = netpolicy.linux_downgrade([s.name for s in unconfined])
+        if network_note is not None:
+            downgrades.append(network_note)
     # Scope is chosen before dispatch; confinement is decided per run. The
     # three sites that grant repo scope ask `is_readonly`, and for agy that
     # property is true only BECAUSE of its `[sandbox]` block -- so with no

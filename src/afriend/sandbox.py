@@ -38,23 +38,46 @@ now closed:
   closes it while leaving the model API reachable. Verified: localhost gets
   connection refused, example.com gets 200.
 
+* **Egress is a port allowlist on both platforms** (see netpolicy). A
+  confined friend may open TCP connections only to its allowed ports -- 443
+  and 53 by default, plus its own proxy's port, plus what the operator
+  configures (`afriend providers set-ports`, `afriend run --allow-port`).
+  On macOS that is per-port `(remote ip "*:PORT")` allows followed by the
+  localhost deny. On Linux bwrap still shares the host network namespace
+  (`--unshare-net` would cut the friend off from its model too), and a
+  Landlock ruleset applied by `netconfine` before bwrap starts restricts TCP
+  connect to the same ports and -- from Landlock ABI 6 -- scopes abstract
+  UNIX sockets and signals to the sandbox. That closes cloud metadata
+  (`169.254.169.254:80`), every host loopback service on a port outside the
+  set, and host abstract sockets such as the X server's
+  `@/tmp/.X11-unix/X0`, through which a friend with a shell could inject
+  keystrokes into a terminal and run code outside the sandbox.
+
 **What remains open, stated rather than implied:**
 
-* SBPL cannot filter by numeric IP -- `remote ip "169.254.169.254:*"` is
-  rejected outright, and only `localhost` and wildcard forms parse. So a
-  cloud metadata endpoint is still reachable on macOS.
-* bwrap has no selective network filtering at all: `--unshare-net` blocks
-  everything including the model, so Linux keeps shared networking entirely.
-
-  Closing either properly needs an egress proxy. That was investigated and
-  deliberately not built; what the investigation established, so the next
-  person does not have to redo it:
+* Both filters are by PORT, never by host: SBPL rejects numeric addresses
+  (`remote ip "169.254.169.254:*"` does not parse; only `localhost` and
+  wildcard hosts do), and Landlock has no notion of an address. So ANY host
+  on an allowed port is reachable -- on Linux including a host loopback
+  service that listens on 443 or 53, or on a port the operator allowed.
+  An adapter whose CLI talks to its own random-port loopback server
+  (opencode, `sandbox.loopback_ephemeral_ports`) is given the kernel's whole
+  ephemeral range on Linux, and so reaches any host service listening there.
+* On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
+  seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
+  break) the network is unfiltered: metadata, loopback services and host
+  abstract UNIX sockets (X11, D-Bus, other local IPC and display sockets)
+  stay reachable. With ABI 4 or 5, TCP is filtered but abstract sockets and
+  signals are not. Either case is recorded as a run downgrade, and each
+  friend's `network_egress` in run.json says which applied.
+* A real egress proxy would allow by hostname rather than port. It was
+  investigated and deliberately not built; what the investigation
+  established, so the next person does not have to redo it:
 
   - The macOS half is viable. `(remote ip "localhost:8899")` DOES parse --
     only the numeric form is rejected -- so `(deny network*)` plus an allow
     for one loopback port would confine a friend to a local HTTP CONNECT
-    proxy, which sees the hostname SBPL cannot match on. Metadata becomes
-    unreachable by denying everything direct, not by naming it.
+    proxy, which sees the hostname SBPL cannot match on.
   - codex and agy both honor `HTTPS_PROXY`: pointed at a dead port, codex
     reports "Reconnecting... waiting for network" and agy falls back to
     re-authenticating. So a proxy would actually be traversed rather than
@@ -65,15 +88,16 @@ now closed:
     take) or root.
   - It buys less than the name suggests. A friend must reach its own model
     to work at all, so an allowlist admitting `api.openai.com` still admits
-    the whole artifact leaving to OpenAI. What it removes is metadata,
-    host-local services, internal hosts, and arbitrary C2 -- lateral
-    movement, not exfiltration.
+    the whole artifact leaving to OpenAI.
 * §12.3's original limit stands: a friend needs its own credentials to
-  authenticate, so it can always exfiltrate those and the artifact.
+  authenticate, and any host on 443 -- its model provider included -- is
+  reachable, so it can always exfiltrate those credentials and the artifact.
 
-What the sandbox removes is the rest of the filesystem -- other repositories,
-SSH and cloud keys, the rest of the home directory -- the rest of the
-environment, and host-local services on macOS.
+What the sandbox removes is the rest of the filesystem -- other
+repositories, SSH and cloud key FILES, the rest of the home directory -- the
+rest of the environment, and network egress outside the allowed ports
+(cloud metadata, loopback services, and on Linux with Landlock ABI 6 host
+abstract UNIX sockets).
 
 The macOS profile below is built from measurement rather than documentation:
 each allowance was added because removing it stopped a process from starting
@@ -88,7 +112,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import execresolve
+from . import execresolve, netpolicy
 from .secureio import secure_init_root, secure_write_text
 
 SANDBOX_EXEC = "sandbox-exec"
@@ -274,6 +298,15 @@ class SandboxPolicy:
     # makes the review directory itself read-only and private state lives in
     # a separately granted sibling directory.
     workdir_writable: bool = True
+    # TCP ports the friend may connect to, on any host -- see netpolicy.
+    # `net_loopback_ports` are the subset macOS re-allows on localhost (a
+    # proxy the friend's own environment names there).
+    net_ports: tuple[int, ...] = netpolicy.BASE_PORTS
+    net_loopback_ports: tuple[int, ...] = ()
+    # Inclusive ranges admitted on Linux only (Landlock); SBPL cannot express
+    # a range, and macOS keeps loopback denied anyway. See
+    # adapters.Adapter.sandbox_loopback_ephemeral.
+    net_port_ranges: tuple[tuple[int, int], ...] = ()
 
 
 def detect(
@@ -312,9 +345,10 @@ def _sbpl_string(path: Path | str) -> str:
 def darwin_profile(policy: SandboxPolicy) -> str:
     """Generate the SBPL profile for `policy`.
 
-    `(deny default)` first: everything not named below is refused. Network is
-    allowed because a friend that cannot reach its model is not a friend --
-    see §12.3 on why that limit is stated rather than solved.
+    `(deny default)` first: everything not named below is refused. Outbound
+    network is allowed on `policy.net_ports` only, because a friend that
+    cannot reach its model is not a friend -- see §12.3 on why that limit is
+    stated rather than solved.
     """
     reads = [
         f"(literal {_sbpl_string('/')})",
@@ -344,19 +378,7 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         "(allow signal (target self))",
         "(allow file-read-metadata)",
         "",
-        "; The friend must reach its model (§12.3) -- but only outward.",
-        '(allow network-outbound (remote ip "*:*"))',
-        "; Loopback is not 'its model': a database on 127.0.0.1 or another",
-        "; dev server is exfiltration with extra steps, and neither is needed",
-        "; to talk to an API. SBPL takes the last matching rule, so this",
-        "; denies AFTER the blanket allow above.",
-        ";",
-        "; What this does NOT deny, because SBPL cannot express it: a numeric",
-        "; address. Link-local and cloud-metadata endpoints such as",
-        "; 169.254.169.254 stay REACHABLE. This profile is written into the",
-        "; run directory to be audited, so it says so here rather than",
-        "; leaving a reader to infer it from a rule that is not present.",
-        '(deny network-outbound (remote ip "localhost:*"))',
+        *netpolicy.darwin_rules(policy.net_ports, policy.net_loopback_ports),
         "",
         "; Read-only: system paths, plus this CLI's own config and binary.",
         "(allow file-read* " + " ".join(reads) + ")",
@@ -392,7 +414,8 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
     the operator has never created would then refuse a friend that would have
     worked. A missing path grants no access either way.
 
-    The network namespace is deliberately NOT unshared -- see §12.3.
+    The network namespace is deliberately NOT unshared -- see §12.3. Egress
+    is filtered instead by the Landlock launcher `wrap` puts in front of this.
     """
     bwrap_bin = execresolve.safe_which(BWRAP) or BWRAP
     argv = [
@@ -453,7 +476,12 @@ def wrap(
         sandbox_bin = execresolve.safe_which(SANDBOX_EXEC) or SANDBOX_EXEC
         return [sandbox_bin, "-f", str(profile_path), *argv]
     if mechanism == BWRAP:
-        return [*linux_argv(policy), *argv]
+        # The Landlock launcher goes IN FRONT of bwrap, on the host: the
+        # domain it creates is inherited across exec, so bwrap and the friend
+        # both run inside it. Empty when this kernel cannot filter, which the
+        # run records as a downgrade (commands.confinement).
+        prefix = netpolicy.launcher_prefix(policy.net_ports, policy.net_port_ranges)
+        return [*prefix, *linux_argv(policy), *argv]
     raise ValueError(f"unknown sandbox mechanism: {mechanism!r}")
 
 
@@ -618,6 +646,9 @@ def policy_for(
     workdir_writable: bool = True,
     runtime_read: tuple[str, ...] = (),
     runtime_write: tuple[str, ...] = (),
+    net_ports: tuple[int, ...] = netpolicy.BASE_PORTS,
+    net_loopback_ports: tuple[int, ...] = (),
+    net_port_ranges: tuple[tuple[int, int], ...] = (),
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -710,4 +741,7 @@ def policy_for(
         read_paths=tuple(reads),
         write_paths=tuple(writes),
         workdir_writable=workdir_writable,
+        net_ports=tuple(sorted(set(net_ports))),
+        net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
+        net_port_ranges=tuple(sorted(set(net_port_ranges))),
     )
