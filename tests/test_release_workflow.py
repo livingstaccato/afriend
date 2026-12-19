@@ -268,7 +268,9 @@ def test_wheel_builds_never_share_the_checkouts_build_directory(script):
     private temporary directory."""
     text = (ROOT / "ci" / script).read_text(encoding="utf-8")
     joined = text.replace("\\\n", " ")
-    wheel_builds = [line for line in joined.splitlines() if "uv build" in line and "--wheel" in line]
+    wheel_builds = [
+        line for line in joined.splitlines() if "uv build" in line and "--wheel" in line
+    ]
 
     assert wheel_builds
     for line in wheel_builds:
