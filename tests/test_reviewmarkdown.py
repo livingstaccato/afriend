@@ -95,3 +95,41 @@ def test_truncate() -> None:
     assert out.endswith(note)
     assert truncate("short", 4000, note) == "short"
     assert truncate("x" * 4000, 4000, note) == "x" * 4000
+
+
+def test_autolink_after_emphasis_characters_is_wrapped() -> None:
+    assert safe_text("_http://e.com") == "_`http://e.com`"
+    assert safe_text("__www.evil.com") == "__`www.evil.com`"
+    assert safe_text("*http://e.com*") == "*`http://e.com`*"
+    assert safe_text("~http://e.com~") == "~`http://e.com`~"
+    assert safe_text("(http://e.com)") == "(`http://e.com`)"
+
+
+def test_url_inside_a_word_or_path_is_not_a_second_url() -> None:
+    assert safe_text("xhttp://e.com") == "xhttp://e.com"
+
+
+def test_gitlab_quick_actions_are_neutralised() -> None:
+    out = safe_text("a\n/close\n  /assign @x\n\t/merge\r/approve")
+    for line in re.split(r"[\r\n]", out):
+        assert not line.strip().startswith("/")
+    assert safe_text("/close").startswith(ZWJ)
+    assert safe_text("  /label ~bug") == f"  {ZWJ}/label ~{ZWJ}bug"
+
+
+def test_slash_inside_a_line_is_left_alone() -> None:
+    assert safe_text("see src/a/b.py and /etc/hosts") == "see src/a/b.py and /etc/hosts"
+    assert safe_text("http://e.com /close") == "`http://e.com` /close"
+
+
+def test_gitlab_references_are_neutralised() -> None:
+    assert safe_text("~bug") == f"~{ZWJ}bug"
+    assert safe_text('~"needs review"') == f'~{ZWJ}"needs review"'
+    assert safe_text("%m1") == f"%{ZWJ}m1"
+    assert safe_text('%"v 1"') == f'%{ZWJ}"v 1"'
+    assert safe_text("&5") == f"&{ZWJ}5"
+
+
+def test_html_entities_from_escaping_are_untouched() -> None:
+    assert safe_text("<b>") == "&lt;b&gt;"
+    assert safe_text("a % b ~ c & d ~~ ~") == "a % b ~ c & d ~~ ~"

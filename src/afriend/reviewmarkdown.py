@@ -13,10 +13,17 @@ import re
 _ZWJ = "\u200d"
 
 # A bare URL: a scheme (or a leading www.) up to the next whitespace or angle
-# bracket. Trailing sentence punctuation and closing brackets are not part of it.
-_URL = re.compile(r"(?<![\w/])(?:(?:https?|ftp)://|www\.)[^\s<>]+", re.IGNORECASE)
-_URL_TRAILING = ".,;:!?'\")]}"
-_MENTION = re.compile(r"@(?=\w)|[#!](?=\d)")
+# bracket. Trailing punctuation, closing brackets and emphasis markers are not
+# part of it. Only alphanumerics and `/` block a match when they come right
+# before it: GFM also autolinks after `_`, `*`, `~` and `(`.
+_URL = re.compile(r"(?<![A-Za-z0-9/])(?:(?:https?|ftp)://|www\.)[^\s<>]+", re.IGNORECASE)
+_URL_TRAILING = ".,;:!?'\")]}*_~"
+# Mentions (@user), GitHub/GitLab references (#12, !34), and GitLab's &epic,
+# ~label and %milestone references. `&` only before a digit, so the `&lt;` and
+# `&gt;` entities written by `_escape_plain` stay intact.
+_MENTION = re.compile(r"@(?=\w)|[#!&](?=\d)|[~%](?=[\w\"])")
+# A GitLab quick action is a line starting with `/` (after optional spaces).
+_QUICK_ACTION = re.compile(r"(\A|(?<=[\r\n]))([ \t]*)/")
 _LINE_BREAKS = re.compile(r"\r\n|\r|\n")
 
 
@@ -50,9 +57,12 @@ def safe_text(value: str) -> str:
 
     Mentions and issue/MR references get a zero-width joiner, HTML is escaped,
     `[` is escaped so no link or image can form, and bare URLs become code
-    spans. Backslashes and backticks are escaped so model text cannot undo the
+    spans. A line starting with `/` and GitLab `~label`/`%milestone`/`&epic`
+    references are neutralised so GitLab runs no quick action and links
+    nothing. Backslashes and backticks are escaped so model text cannot undo the
     escaping or open a code span across afriend's own template.
     """
+    value = _QUICK_ACTION.sub(lambda match: f"{match.group(2)}{_ZWJ}/", value)
     parts: list[str] = []
     position = 0
     for match in _URL.finditer(value):
