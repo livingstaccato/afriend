@@ -110,7 +110,7 @@ def render(entries: list[dict[str, Any]], notes: list[str] | None = None) -> str
         "# Each [[friend]] needs name, cli and lens. Optional: model, effort",
         "# (low/medium/high/max, per adapter), scope (repo/doc), timeout.",
         "#",
-        "# Arbitrary flags are deliberately NOT settable here (§13): a roster",
+        "# Arbitrary flags are deliberately NOT settable here: a roster",
         "# supplies values only. Use --unsafe-extra-args on the command line",
         "# if you genuinely need more.",
         "",

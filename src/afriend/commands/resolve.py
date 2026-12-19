@@ -348,7 +348,7 @@ def cmd_resolve(args: argparse.Namespace) -> int:
             # well-supported.
             raise UsageError(
                 f"--evidence must name a location (e.g. src/auth.py:38), got "
-                f"{args.evidence!r}. §6.4 requires one: a resolution with no "
+                f"{args.evidence!r}. A resolution with no "
                 "location is an assertion nothing can check."
             )
 

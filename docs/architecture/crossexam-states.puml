@@ -1,7 +1,7 @@
 @startuml crossexam-states
 ' What a claim's state can become in --mode crossexam.
 ' Traced against src/afriend/verdicts.py (state_for,
-' should_discard, build_successor) and spec §7.1-§7.2.
+' should_discard, build_successor).
 
 ' Theme: colours sampled from docs/images/brand/afriend-logo-512.png.
 ' Avenir Next and SF Mono ship with macOS and are absent from the CI runner,
@@ -84,7 +84,7 @@ end note
 note right of UP
   A dispositive verdict whose judge
   could not locate the evidence is
-  downgraded to unproven first (§6.5),
+  downgraded to unproven first,
   so nobody settles a claim by not
   having looked.
 

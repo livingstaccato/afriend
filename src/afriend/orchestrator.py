@@ -272,7 +272,7 @@ def apply_merges(
 
 _EXTRACT_INSTRUCTIONS = (
     "This friend produced output that could not be parsed into claims, and "
-    "repair is a pure transformation with no model call (§14.2) -- so it "
+    "repair is a pure transformation with no model call -- so it "
     "stopped here rather than guessing. Read `raw` and fill in `findings` "
     "with what the friend actually claimed, using the same shape a friend "
     "returns: severity, claim, location, evidence, failure_scenario, "

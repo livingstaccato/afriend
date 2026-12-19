@@ -306,7 +306,7 @@ def _select_explicit_specs(
     if args.roster:
         downgrades.append(
             "both --friend and --roster were given; --friend replaces the "
-            "roster entirely (§10.1), so the roster file was not read."
+            "roster entirely, so the roster file was not read."
         )
     if _lens_was_passed(args):
         # --lens restricts what DISCOVERY assigns; --friend names each

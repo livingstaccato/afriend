@@ -228,7 +228,7 @@ def darwin_rules(ports: Iterable[int], loopback_ports: Iterable[int]) -> list[st
     """SBPL network lines: per-port allows, the localhost deny, loopback proxies."""
     allows = " ".join(f'(remote ip "*:{port}")' for port in sorted(set(ports)))
     lines = [
-        "; The friend must reach its model (§12.3) -- but only outward, and",
+        "; The friend must reach its model -- but only outward, and",
         "; only on its allowed ports. SBPL cannot match a numeric address, so",
         "; cloud metadata (169.254.169.254:80) is unreachable because port 80",
         "; is not allowed, not because the address is named.",

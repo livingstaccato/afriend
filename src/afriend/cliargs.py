@@ -320,7 +320,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
     run_p.add_argument(
         "--attributed",
         action="store_true",
-        help="show judges who wrote each claim (§5 defaults to blind)",
+        help="show judges who wrote each claim (judging is blind by default)",
     )
     # §7.4's ceilings. --max-calls defaults to None rather than a number
     # because its default is DERIVED from the roster size (see
@@ -364,7 +364,7 @@ def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
     resolve_p.add_argument(
         "--evidence",
         default=None,
-        help="a location the fix touched, e.g. src/auth.py:38 -- §6.4 requires one",
+        help="a location the fix touched, e.g. src/auth.py:38 (required)",
     )
     resolve_p.add_argument("--author", default=None, help="defaults to $USER")
     resolve_p.add_argument("--out", default=None, help="run root, if not the default")

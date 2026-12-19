@@ -285,7 +285,7 @@ effort = "high"        # optional; also model, scope, timeout
 for each CLI as comments. It asks nothing and refuses to overwrite without
 `--force` — it is a file you are meant to edit.
 
-**Where a roster may come from is a security question** (§13). A cloned
+**Where a roster may come from is a security question.** A cloned
 repository is hostile input, and a roster decides who reviews your code:
 
 | Location | Picked up automatically? |
@@ -427,21 +427,21 @@ behalf.
 
 | Flag | Effect |
 |---|---|
-| `--model NAME`, `--effort LEVEL` | Override every friend; §10.1's strongest layer |
+| `--model NAME`, `--effort LEVEL` | Override every friend; outranks `--friend`, a roster and provider defaults |
 | `--lens NAME` (repeatable) | Restrict which lenses discovery assigns |
 | `--max-friends N` | Cap the roster; reports what it dropped |
 | `--require-friends N` | Fail the run (exit 12) if fewer than `N` friends answered; opt-in, unset by default |
 | `--keep` | Leave friend worktrees under the run directory to inspect |
 | `--json` | Print run.json instead of the run directory path |
 | `--failure-summary terminal`, `--failure-summary report-only` | For a zero-response review, `terminal` (the default) prints the incomplete summary to stderr; `report-only` keeps it in run metadata, `report.md`, and status only |
-| `--attributed` | Show judges who wrote each claim (§5 defaults to blind) |
+| `--attributed` | Show judges who wrote each claim (judging is blind by default) |
 | `--include-self`, `--exclude-self` | Mutually exclusive overrides for host participation; host review remains advisory and non-independent |
 | `--enable-provider NAME`, `--disable-provider NAME` | Override persistent provider policy for this automatic roster only |
 | `--allow-external-tools=PROVIDER` | Explicitly inherit that provider's managed tools and connectors for this run; repeat per provider, or use `=*` globally |
 | `--allow-port PORT` (repeatable) | Also let OS-confined friends connect to TCP `PORT` (1–65535) on any host for this run, on top of 443, 53, each friend's proxy port, and `providers set-ports`; a resume must repeat it exactly |
 | `--pass-env VAR` (repeatable) | Allow an exported `VAR` through the filtered environment to every executable friend process; HTTP friends have no child environment |
 | `--no-progress` | Suppress the per-friend progress on stderr; stdout is unaffected |
-| `--allow-unsandboxed-friend` | Explicit risk acceptance for an adapter that requires OS confinement: only permits fallback when OS confinement is unavailable; it does not disable an available OS sandbox. In that fallback, it retains same-user filesystem read access (§12.2) |
+| `--allow-unsandboxed-friend` | Explicit risk acceptance for an adapter that requires OS confinement: only permits fallback when OS confinement is unavailable; it does not disable an available OS sandbox. In that fallback, it retains same-user filesystem read access |
 | `--unsafe-extra-args='...'` | Pass unvalidated flags; needs `--i-accept-unsandboxed` |
 
 ### Guided setup and profiles

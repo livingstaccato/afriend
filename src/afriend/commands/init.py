@@ -248,14 +248,14 @@ def _render_roster(
                 # not describe a sandbox that is absent and a run dispatch
                 # will refuse.
                 notes.append(
-                    f"{cli}: {reason}, and no OS sandbox is available here "
-                    f"(§12.2), so it runs at {entry['scope']} scope only with "
+                    f"{cli}: {reason}, and no OS sandbox is available here, "
+                    f"so it runs at {entry['scope']} scope only with "
                     "--allow-unsandboxed-friend."
                 )
             else:
                 notes.append(
                     f"{cli}: {reason}, so it runs under OS confinement "
-                    f"(§12.2) and runs at {entry['scope']} scope."
+                    f"and runs at {entry['scope']} scope."
                 )
         if adapter.effort_kind == "unverified":
             notes.append(

@@ -201,8 +201,7 @@ genuinely takes minutes — a short default would kill real reviews before they
 finish. Where a CLI has its own internal timeout (`agy --print-timeout`,
 which defaults to 5 minutes), the adapter sets it explicitly to the friend's
 configured `--timeout`, and the runner's own kill deadline is `--timeout +
-60s` — strictly *greater* than the CLI's own timeout, not equal to it (spec
-§11.3). That gap exists so a CLI with its own internal timeout gets the
+60s` — strictly *greater* than the CLI's own timeout, not equal to it. That gap exists so a CLI with its own internal timeout gets the
 chance to report its own timeout cleanly and exit, rather than being killed
 by the runner at the exact instant it was trying to write that out.
 
@@ -264,7 +263,7 @@ opencode-ops-0  failed: refused: opencode has no read-only mode, and no OS
                 to confine it.
 ```
 
-Spec §12.2. A CLI that does not restrain itself enforces nothing on what it
+A CLI that does not restrain itself enforces nothing on what it
 reads, and running it in a scratch directory is not containment: changing the
 working directory removes no authority, and agent tools take absolute paths.
 "Does not restrain itself" covers two cases: no read-only mode at all
@@ -383,7 +382,7 @@ repository (including a `--roster` file) can widen the set. A resumed run
 must repeat the original `--allow-port` flags exactly. Avoid allowing 80: it
 re-admits cloud metadata, and the report says so when it is allowed.
 
-**What the sandbox does not protect against** (§12.3): a friend needs network
+**What the sandbox does not protect against:** a friend needs network
 access to reach its model and its own credentials to authenticate, so both
 are inside the sandbox. Any host on an allowed port is reachable — the model
 provider included — so a successfully injected friend can still exfiltrate
