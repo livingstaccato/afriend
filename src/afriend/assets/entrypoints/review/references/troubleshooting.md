@@ -104,10 +104,13 @@ default does not. Grants are unioned; `afriend doctor`, `afriend providers
 list`, run.json (`external_tool_grant_sources`) and report.md name the source
 of each. The host never grants on the user's behalf. A grant may expose
 provider-managed integrations that the runner cannot inventory completely,
-and grants do not change provider defaults. A resume never restores
-authority from run.json: repeat the same normalized `--allow-external-tools`
-set exactly on the resume command line; the user configuration is re-read,
-and a profile's grants are not re-applied (use a provider grant instead).
+and grants do not change provider defaults. A resume uses exactly the grants
+the run recorded, whatever their source, and says so on stderr: repeat the
+same normalized `--allow-external-tools` set exactly on the resume command
+line; a recorded user-configuration or profile grant is kept only while that
+source still grants it (otherwise the resume is refused and names the
+grant); a grant made after the run started is not applied to it. run.json is
+the record, never the authority.
 
 `--unsafe-extra-args` requires `--i-accept-unsandboxed` and the global `*`
 grant; a provider-scoped grant is insufficient because arbitrary extra flags

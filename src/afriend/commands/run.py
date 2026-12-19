@@ -5,6 +5,7 @@ Split out of cli.py.
 """
 
 import argparse
+import dataclasses
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -122,7 +123,13 @@ def _initialize_store_inputs(
         downgrades = []
         extend_unique(downgrades, [*saved_downgrades, *setup.downgrades])
         specs = list(getattr(args, "_resume_roster", specs))
-        authority_policy = getattr(args, "_resume_authority_policy", authority_policy)
+        # The grants re-validated under the lock, keeping setup's ports.
+        resumed = args._resume_authority_policy
+        authority_policy = dataclasses.replace(
+            authority_policy,
+            allowed_providers=resumed.allowed_providers,
+            standing_grants=resumed.standing_grants,
+        )
         if isinstance(resume_meta.get("started_at"), str):
             invocation_started_at = str(resume_meta["started_at"])
         frozen = resume_frozen_artifact(resume_dir)

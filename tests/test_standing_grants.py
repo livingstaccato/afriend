@@ -4,7 +4,8 @@
 standing grant per provider in the user-level provider configuration, or in a
 custom review profile, so a "trusted" profile grants what the default does
 not. Every grant is unioned, its source is recorded, nothing under the
-reviewed repository can grant, and a resume never re-applies a profile grant.
+reviewed repository can grant, and a resume uses exactly the grants its run
+recorded, each only while its source still holds it.
 """
 
 import argparse
@@ -23,6 +24,10 @@ from afriend.authority import (
     ExternalToolPolicy,
 )
 from afriend.cli import main
+from afriend.cliargs import build_parser
+from afriend.commands import setup
+from afriend.commands.runmeta import _restore_args
+from afriend.commands.runmeta_schema import CURRENT_SCHEMA_VERSION
 from afriend.errors import UsageError
 from afriend.paths import ADAPTER_DIR
 
@@ -149,17 +154,119 @@ def test_effective_policy_unions_flag_user_and_profile(config_home, registry):
     assert policy.allowed_providers == ("codex",)
 
 
-def test_a_resume_rereads_user_grants_but_never_re_applies_a_profile(config_home, registry):
+def test_a_resume_takes_its_policy_from_the_run_not_from_current_grants(config_home, registry):
     providerconfig.set_external_tools("kimi", True, known=registry)
+    recorded = AuthorityPolicy(standing_grants=(("agy", PROFILE),))
     policy = grants.effective_policy(
         _args(
-            profile="trusted",
-            _profile_external_tools=("agy",),
-            _resume_authority_policy=AuthorityPolicy(),
+            profile="trusted", _profile_external_tools=("codex",), _resume_authority_policy=recorded
         ),
         registry,
     )
-    assert policy.grant_sources() == {"kimi": GRANT_SOURCE_USER_CONFIG}
+    assert policy == recorded
+
+
+# --- resume: exactly the recorded grants ----------------------------------------
+
+
+def _resumable_run(
+    tmp_path: Path, sources: dict[str, str] | None, flags: list[str], name: str = "run-test"
+) -> Path:
+    """A halted run waiting for its orchestrator, recording `sources`."""
+    run_dir = tmp_path / name
+    run_dir.mkdir()
+    artifact = tmp_path / "spec.md"
+    artifact.write_text("# spec\n")
+    snapshot = {
+        "repo_root": None,
+        "commit": None,
+        "tree": None,
+        "artifact_path": str(artifact),
+        "artifact_hash": "sha256:" + "0" * 64,
+        "predecessor": None,
+    }
+    meta: dict[str, object] = {
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "lifecycle_state": "waiting-for-orchestrator",
+        "invocation": {"artifact": str(artifact), "friend": [], "allow_external_tools": flags},
+        "external_tool_grants": sorted(sources or dict.fromkeys(flags)),
+        "roster": [],
+        "snapshot": snapshot,
+        "snapshot_history": [snapshot],
+        "successful_friend_ids": [],
+    }
+    if sources is not None:
+        meta["external_tool_grant_sources"] = sources
+    (run_dir / "round-1").mkdir()
+    (run_dir / "round-1" / "REQUEST.json").write_text(json.dumps({"question": "merge"}))
+    (run_dir / "run.json").write_text(json.dumps(meta))
+    return run_dir
+
+
+def _resume(run_dir: Path, *flags: str) -> argparse.Namespace:
+    return _restore_args(
+        build_parser().parse_args(["run", "--resume", str(run_dir), "--no-progress", *flags])
+    )
+
+
+@pytest.fixture
+def trusted_profile(config_home, capsys):
+    assert main(["profiles", "create", "trusted", "--base", "balanced",
+                 "--allow-external-tools", "agy"]) == 0  # fmt: skip
+    capsys.readouterr()
+
+
+def test_a_resume_restores_every_recorded_grant_and_nothing_newer(
+    config_home, registry, trusted_profile, monkeypatch, capsys
+):
+    providerconfig.set_external_tools("kimi", True, known=registry)
+    run_dir = _resumable_run(
+        config_home.parent,
+        {"agy": PROFILE, "kimi": GRANT_SOURCE_USER_CONFIG, "codex": GRANT_SOURCE_RUN_FLAG},
+        ["codex"],
+    )
+    # Granted after the run started: not part of this run.
+    providerconfig.set_external_tools("opencode", True, known=registry)
+
+    restored = _resume(run_dir, "--allow-external-tools=codex")
+    policy = restored._resume_authority_policy
+    assert policy.grant_sources() == {
+        "agy": PROFILE,
+        "codex": GRANT_SOURCE_RUN_FLAG,
+        "kimi": GRANT_SOURCE_USER_CONFIG,
+    }
+    assert policy.for_provider("opencode") is ExternalToolPolicy.DENY
+
+    monkeypatch.setattr(setup, "install_abort_handlers", lambda *_args: {})
+    prepared = setup.prepare_run(restored)
+    assert prepared.authority_policy.grant_sources() == policy.grant_sources()
+    notice = capsys.readouterr().err
+    assert "external-tool grants exactly as recorded in this run" in notice
+    assert f"agy ({PROFILE})" in notice
+    assert "grants made since the run started are not applied" in notice
+
+
+def test_a_resume_refuses_a_grant_its_source_has_withdrawn(config_home, registry, trusted_profile):
+    run_dir = _resumable_run(config_home.parent, {"kimi": GRANT_SOURCE_USER_CONFIG}, [])
+    with pytest.raises(UsageError, match="kimi came from the user provider configuration"):
+        _resume(run_dir)
+    assert main(["profiles", "update", "trusted", "--no-external-tools"]) == 0
+    run_dir = _resumable_run(config_home.parent, {"agy": PROFILE}, [], name="run-profile")
+    with pytest.raises(UsageError, match="no longer grants it"):
+        _resume(run_dir)
+
+
+def test_a_resume_refuses_an_unknown_grant_source(config_home):
+    run_dir = _resumable_run(config_home.parent, {"agy": "the repository"}, [])
+    with pytest.raises(UsageError, match="unknown external-tool grant source"):
+        _resume(run_dir)
+
+
+def test_a_run_from_before_grant_sources_resumes_on_its_flags_alone(config_home, registry):
+    providerconfig.set_external_tools("kimi", True, known=registry)
+    run_dir = _resumable_run(config_home.parent, None, ["codex"])
+    policy = _resume(run_dir, "--allow-external-tools=codex")._resume_authority_policy
+    assert policy.grant_sources() == {"codex": GRANT_SOURCE_RUN_FLAG}
 
 
 def test_a_profile_granting_an_unknown_provider_is_refused(registry):

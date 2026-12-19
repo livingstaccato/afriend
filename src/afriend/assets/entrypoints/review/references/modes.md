@@ -228,7 +228,7 @@ run directory, because the same response has to produce the same run:
 
 ```bash
 afriend run --resume <run-id>
-# If and only if the halted invocation granted external tools:
+# If and only if the halted invocation granted external tools on its command line:
 afriend run --resume <run-id> --allow-external-tools=agy
 ```
 

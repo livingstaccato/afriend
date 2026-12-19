@@ -14,6 +14,7 @@ import concurrent.futures
 import dataclasses
 from dataclasses import dataclass, field
 import os
+import sys
 import threading
 from typing import Any
 
@@ -59,6 +60,8 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     provider_policy = providerconfig.load(registry)
     # This run's flags plus the operator's standing grants (grants.py).
     authority_policy = grants.effective_policy(args, registry, provider_policy)
+    if getattr(args, "_resume_authority_policy", None) is not None:
+        print(grants.resume_notice(authority_policy), file=sys.stderr)
     # Egress ports come from the operator's user configuration and this
     # run's own flags, never from the repository (see netpolicy). Applied on
     # a resume too: `--allow-port` is a security grant the resume must repeat

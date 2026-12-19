@@ -78,7 +78,8 @@ the providers a run with this profile grants external tools
 (`--allow-external-tools NAME`, repeatable; `--no-external-tools` clears it).
 Built-in profiles grant nothing. A profile cannot encode a provider,
 `--friend`, model, credential, environment forwarding, unsafe arguments, or
-sandbox exception, and its grant is not re-applied on resume. Make a persistent change only for the exact
+sandbox exception. A resumed run keeps a profile grant it recorded only while
+the profile still grants it. Make a persistent change only for the exact
 user-requested selection; use `--profile NAME` for a per-run choice.
 
 Built-in profiles map to modes: `quick` keeps one report fan-out, `balanced`
@@ -154,8 +155,10 @@ explicit global grant `--allow-external-tools=*`. Unknown, duplicate, mixed `*` 
 acknowledgement.
 
 External-tool authority is independent of persistent and per-run provider
-enable/disable selection. Grants do not change provider defaults. Security
-grants are never restored by `--resume`: repeat the same normalized set
-exactly on the current command line. Resume uses the saved repository scope
+enable/disable selection. Grants do not change provider defaults. `--resume`
+uses exactly the external-tool grants the run recorded and nothing granted
+since: repeat the same normalized `--allow-external-tools` set exactly on the
+current command line, and keep each recorded standing grant in place, or the
+resume is refused. Resume uses the saved repository scope
 and rejects `--repo`; it cannot replace the original automatic or explicit
 repository selection.

@@ -49,6 +49,7 @@ base-commit check before placing line comments are in the review skill's
 This skill is read-only: it never dispatches friends and never changes
 configuration. The host, whichever harness it is, remains an advisory
 orchestrator. A past run's
-authority record is descriptive only: external tools are denied for a new
-`afriend run --resume` invocation unless the same normalized grant is supplied
-again on that command line.
+authority record is a record, not a grant: `afriend run --resume` uses exactly
+the external-tool grants the run recorded, and only while each still holds --
+a run-flag grant must be supplied again on that command line, and a standing
+grant must still be in the user configuration or profile it came from.

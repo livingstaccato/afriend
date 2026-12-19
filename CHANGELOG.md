@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**A resume uses exactly the grants its run recorded.** It used to repeat the
+run-flag grants, re-read the user configuration (so a grant made after the run
+started applied to it) and drop a profile's grants (so a run granted agy by
+its profile could not be resumed). Now every recorded grant is restored,
+whatever its source, and nothing else: run-flag grants must still be repeated,
+and a recorded user-configuration or profile grant is kept only while that
+source still holds it -- run.json is the record, never the authority. The
+resume prints the grants it restored. This also fixes the resumed dispatch
+losing the user's and the run's `--allow-port` egress ports, which the
+re-validated policy used to replace.
+
 **Kimi Code: a repository's AGENTS.md and skills do not reach the model.**
 Measured on kimi 2.5.0 against a local stub endpoint that recorded each
 request: canary text in the repository's `AGENTS.md`, `.kimi-code/AGENTS.md`,

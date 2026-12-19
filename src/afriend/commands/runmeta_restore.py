@@ -1,12 +1,15 @@
 """Restore a halted run's frozen invocation and checkpoint state."""
 
 import argparse
+import dataclasses
 from pathlib import Path
 
-from ..adapters import FriendSpec, validate_roster_entry_uniqueness
+from .. import grants
+from ..adapters import FriendSpec, load_adapters, validate_roster_entry_uniqueness
 from ..authority import GRANT_SOURCE_RUN_FLAG, AuthorityPolicy
 from ..errors import UsageError
 from ..jsonio import load_json_object
+from ..paths import ADAPTER_DIR
 from ..readiness import can_be_host_provider
 from ..runmeta_contract import (
     _RESUMABLE_ARGS,
@@ -42,12 +45,12 @@ def _find_run_dir(run_id: str, out: str | None) -> Path:
     return resolved
 
 
-def _check_grant_audit(meta: dict[str, object], saved_flags: list[str]) -> None:
+def _check_grant_audit(meta: dict[str, object], saved_flags: list[str]) -> dict[str, str]:
     """The audited grants must agree with the saved invocation's flags.
 
-    Standing grants (user configuration, a profile) are recorded beside the
-    flags but never restored from run.json: resume re-reads the user
-    configuration, and a profile is provenance only.
+    Returns every recorded grant and its source. A resume restores exactly
+    these (grants.resumed_grants), each standing one only while its source
+    still holds it; run.json never confers a grant by itself.
     """
     audit = _normalize_saved_grants(meta.get("external_tool_grants", []))
     sources = meta.get("external_tool_grant_sources")
@@ -57,7 +60,7 @@ def _check_grant_audit(meta: dict[str, object], saved_flags: list[str]) -> None:
             raise UsageError(
                 "cannot resume: external_tool_grants disagrees with the saved invocation"
             )
-        return
+        return dict.fromkeys(audit, GRANT_SOURCE_RUN_FLAG)
     if not isinstance(sources, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in sources.items()
     ):
@@ -65,6 +68,7 @@ def _check_grant_audit(meta: dict[str, object], saved_flags: list[str]) -> None:
     flagged = sorted(name for name, source in sources.items() if source == GRANT_SOURCE_RUN_FLAG)
     if flagged != saved_flags or sorted(sources) != audit:
         raise UsageError("cannot resume: external_tool_grants disagrees with the saved invocation")
+    return dict(sources)
 
 
 def restore_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -118,7 +122,13 @@ def restore_args(args: argparse.Namespace) -> argparse.Namespace:
                 f"cannot resume: prior --{name.replace('_', '-')} authority must be "
                 "repeated exactly on the resume command line"
             )
-    _check_grant_audit(meta, _normalize_saved_grants(saved.get("allow_external_tools", [])))
+    recorded = _check_grant_audit(
+        meta, _normalize_saved_grants(saved.get("allow_external_tools", []))
+    )
+    resume_authority_policy = dataclasses.replace(
+        resume_authority_policy,
+        standing_grants=grants.resumed_grants(recorded, load_adapters(ADAPTER_DIR)),
+    )
     host_context_known, detected_host, effective_include_self = _frozen_host_context(meta, saved)
     raw_roster = meta.get("roster", [])
     roster_entries = _validated_roster_entries(

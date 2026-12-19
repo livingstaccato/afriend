@@ -11,10 +11,14 @@ all of them the operator's:
 They are unioned; a grant's recorded source is the first of those that names
 it. None of them is ever read from the repository under review, and a host
 agent never grants on the user's behalf -- it can only pass on a flag the
-user wrote. On resume the flags must be repeated exactly (runmeta_restore),
-the user configuration is re-read, and the profile's grants are NOT
-re-applied: a resumed run's profile is provenance read from run.json, which
-must never confer authority.
+user wrote.
+
+A resume uses exactly the grants the run recorded, whatever their source, and
+nothing granted since (`resumed_grants`): the flags must be repeated on the
+resume command line (runmeta_restore), and each recorded standing grant must
+still be held by the source it names. run.json is the record, never the
+authority: a grant the user configuration or the profile has since withdrawn
+refuses the resume rather than being restored from the file.
 """
 
 import argparse
@@ -24,6 +28,7 @@ import dataclasses
 from . import providerconfig, reviewprofiles, sessionconfig
 from .authority import (
     GRANT_SOURCE_PROFILE_PREFIX,
+    GRANT_SOURCE_RUN_FLAG,
     GRANT_SOURCE_USER_CONFIG,
     AuthorityPolicy,
 )
@@ -56,13 +61,14 @@ def effective_policy(
     registry: Mapping[str, object],
     provider_policy: providerconfig.ProviderPolicy | None = None,
 ) -> AuthorityPolicy:
-    """Flags (or a resume's re-asserted flags) plus every standing grant."""
-    base = getattr(args, "_resume_authority_policy", None)
-    resumed = base is not None
-    if base is None:
-        base = AuthorityPolicy.from_grants(getattr(args, "allow_external_tools", []), registry)
+    """Flags plus every standing grant -- or, on a resume, exactly the grants
+    the run recorded (runmeta_restore built that policy)."""
+    resumed = getattr(args, "_resume_authority_policy", None)
+    if isinstance(resumed, AuthorityPolicy):
+        return resumed
+    base = AuthorityPolicy.from_grants(getattr(args, "allow_external_tools", []), registry)
     policy = provider_policy if provider_policy is not None else providerconfig.load(registry)
-    profile_grants = () if resumed else getattr(args, "_profile_external_tools", ())
+    profile_grants = getattr(args, "_profile_external_tools", ())
     standing = standing_grants(registry, policy, getattr(args, "profile", None), profile_grants)
     return dataclasses.replace(base, standing_grants=standing)
 
@@ -86,4 +92,55 @@ def default_run_policy(
     profile_name, grants = default_profile_grants()
     return AuthorityPolicy(
         standing_grants=standing_grants(registry, provider_policy, profile_name, grants)
+    )
+
+
+def _profile_grants(profile_name: str) -> tuple[str, ...] | None:
+    """A user-level profile's current grants, or None if it no longer exists."""
+    config = sessionconfig.load()
+    profile = reviewprofiles.resolve(profile_name, config.profiles)
+    if profile is None:
+        return None
+    raw = profile.settings.get("allow_external_tools", ())
+    return tuple(str(name) for name in raw) if isinstance(raw, (list, tuple)) else ()
+
+
+def resumed_grants(
+    recorded: Mapping[str, str],
+    registry: Mapping[str, object],
+) -> tuple[tuple[str, str], ...]:
+    """The standing grants a resume restores: the run's recorded ones, each
+    still held by its source. Run-flag grants are checked separately (they
+    must be repeated); anything granted since the run started is left out."""
+    current_user = set(providerconfig.load(registry).external_tool_grants())
+    pairs: list[tuple[str, str]] = []
+    for name, source in sorted(recorded.items()):
+        if source == GRANT_SOURCE_RUN_FLAG:
+            continue
+        if source == GRANT_SOURCE_USER_CONFIG:
+            held = name in current_user
+        elif source.startswith(GRANT_SOURCE_PROFILE_PREFIX):
+            profile = _profile_grants(source.removeprefix(GRANT_SOURCE_PROFILE_PREFIX))
+            held = profile is not None and name in profile
+        else:
+            raise UsageError(f"cannot resume: unknown external-tool grant source {source!r}")
+        if not held:
+            raise UsageError(
+                f"cannot resume: this run's external-tool grant for {name} came from "
+                f"the {source}, which no longer grants it; restore that grant, or "
+                "start a new run"
+            )
+        pairs.append((name, source))
+    return tuple(pairs)
+
+
+def resume_notice(policy: AuthorityPolicy) -> str:
+    """What a resumed run says about its grants."""
+    sources = policy.grant_sources()
+    if not sources:
+        return "resume: no external-tool grants, as recorded in this run"
+    named = ", ".join(f"{name} ({source})" for name, source in sources.items())
+    return (
+        f"resume: external-tool grants exactly as recorded in this run: {named}; "
+        "grants made since the run started are not applied"
     )

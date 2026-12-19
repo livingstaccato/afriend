@@ -174,10 +174,11 @@ def test_resume_is_claimed_by_review_and_disclaimed_by_status_in_activation_text
     assert "read-only" in status
 
 
-def test_status_describes_resume_authority_as_current_command_line_grant():
+def test_status_describes_resume_authority_as_the_recorded_grants_still_held():
     status = " ".join((ENTRYPOINTS / "status" / "SKILL.md").read_text().lower().split())
-    assert "past run's authority record is descriptive only" in status
-    assert "same normalized grant is supplied again" in status
+    assert "authority record is a record, not a grant" in status
+    assert "exactly the external-tool grants the run recorded" in status
+    assert "must be supplied again on that command line" in status
 
 
 def test_plugin_install_metadata_matches_narrow_activation_and_advisory_host_contract():
