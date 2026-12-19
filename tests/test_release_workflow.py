@@ -243,14 +243,31 @@ def test_wheel_asset_verifier_ignores_stale_intermediate_assets():
     stale_asset = ROOT / "build/lib/afriend/assets/SKILL.md"
     stale_asset.parent.mkdir(parents=True, exist_ok=True)
     stale_asset.write_text("stale legacy asset\n", encoding="utf-8")
-
-    completed = subprocess.run(
-        ["bash", "ci/verify_wheel_assets.sh"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            ["bash", "ci/verify_wheel_assets.sh"],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        stale_asset.unlink(missing_ok=True)
 
     assert completed.returncode == 0, completed.stderr
-    assert not stale_asset.exists()
+
+
+@pytest.mark.parametrize(
+    "script",
+    ["verify_wheel_assets.sh", "verify_wheel_install.sh", "verify_release_distributions.sh"],
+)
+def test_wheel_builds_never_share_the_checkouts_build_directory(script):
+    """Two builds through <project>/build race under `pytest -n auto`: one
+    deletes files the other is still packing. Every wheel is built into a
+    build directory of its own."""
+    text = (ROOT / "ci" / script).read_text(encoding="utf-8")
+    wheel_builds = [line for line in text.splitlines() if "uv build" in line and "--wheel" in line]
+
+    assert wheel_builds
+    assert text.count("--build-base=") >= 1
+    assert 'rm -rf "$repo/build"' not in text

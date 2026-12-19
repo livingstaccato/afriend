@@ -18,9 +18,20 @@ else
     exit 2
 fi
 
-uv build --wheel --sdist --out-dir "$dist" "$repo"
-uv build --wheel --sdist --out-dir "$dist" "$repo/aliases/adversarial-friends"
-uv build --wheel --sdist --out-dir "$dist" "$repo/aliases/afriends"
+# setuptools builds a wheel through <project>/build, a directory shared by every
+# build of that project, so two concurrent runs (the test suite under
+# `pytest -n auto`) delete files out from under each other. Each wheel is
+# built in its own directory under $scratch instead, and the checkout's build/
+# is never read or written.
+build_dist() {
+    local project="$1" name="$2"
+    uv build --sdist --out-dir "$dist" "$project"
+    uv build --wheel --out-dir "$dist" \
+        -C--global-option=build -C--global-option="--build-base=$scratch/build/$name" "$project"
+}
+build_dist "$repo" afriend
+build_dist "$repo/aliases/adversarial-friends" adversarial-friends
+build_dist "$repo/aliases/afriends" afriends
 
 test -f "$dist/afriend-${version}-py3-none-any.whl"
 test -f "$dist/afriend-${version}.tar.gz"

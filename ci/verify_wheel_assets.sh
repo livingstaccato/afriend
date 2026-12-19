@@ -7,10 +7,11 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 # setuptools reuses build/lib across invocations but does not remove package
-# data deleted from the source tree. Start from the repository's ignored,
-# generated intermediate directory so the wheel reflects this checkout only.
-rm -rf "$repo/build"
-uv build --wheel --out-dir "$scratch/dist" "$repo"
+# data deleted from the source tree, and the checkout's build/ is shared by
+# every concurrent build. Build in a directory of our own, so the wheel
+# reflects this checkout only and no other run can touch it.
+uv build --wheel --out-dir "$scratch/dist" \
+    -C--global-option=build -C--global-option="--build-base=$scratch/build" "$repo"
 wheel=$(find "$scratch/dist" -name '*.whl' -print -quit)
 
 python3 - "$repo" "$wheel" <<'PY'
