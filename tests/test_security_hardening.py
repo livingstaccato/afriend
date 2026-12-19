@@ -311,12 +311,8 @@ def test_taskkill_executable_raises_instead_of_bare_fallback(monkeypatch):
 def test_isolation_and_snapshots_pass_hardened_git_flags(tmp_path, monkeypatch):
     recorded: list[list[str]] = []
 
-    def fake_run(cmd, **_kwargs):
-        recorded.append(list(cmd))
-        return subprocess.CompletedProcess(cmd, 0, stdout=str(tmp_path.resolve()) + "\n", stderr="")
-
     class FakePopen:
-        """isolation's git calls go through gitproc's bounded runner."""
+        """isolation's and snapshots' git calls go through gitproc's bounded runner."""
 
         returncode = 0
 
@@ -327,9 +323,7 @@ def test_isolation_and_snapshots_pass_hardened_git_flags(tmp_path, monkeypatch):
             return (str(tmp_path.resolve()) + "\n").encode(), b""
 
     monkeypatch.setattr(gitproc.subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(snapshots.subprocess, "run", fake_run)
     monkeypatch.setattr(gitproc.execresolve, "git_executable", lambda: "/usr/bin/git")
-    monkeypatch.setattr(snapshots, "git_executable", lambda: "/usr/bin/git")
 
     isolation._git(tmp_path, "status")
     isolation._resolve_head(tmp_path)

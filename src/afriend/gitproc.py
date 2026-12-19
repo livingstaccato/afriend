@@ -101,6 +101,23 @@ def run_git(
     timeout_s: float | None = None,
     abort_event: threading.Event | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """`run_git_bytes`, with stdout and stderr decoded as text."""
+    raw = run_git_bytes(repo, *args, env=env, timeout_s=timeout_s, abort_event=abort_event)
+    return subprocess.CompletedProcess(
+        raw.args,
+        raw.returncode,
+        raw.stdout.decode(errors="replace"),
+        raw.stderr.decode(errors="replace"),
+    )
+
+
+def run_git_bytes(
+    repo: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    timeout_s: float | None = None,
+    abort_event: threading.Event | None = None,
+) -> subprocess.CompletedProcess[bytes]:
     """Run `git <SAFE_GIT_CONFIG> <args>` in `repo`; never block forever.
 
     Returns the completed process whatever its exit status -- callers decide
@@ -137,9 +154,4 @@ def run_git(
             continue
         _reap(process)
         raise AfError(f"git {' '.join(args)} {reason}")
-    return subprocess.CompletedProcess(
-        argv,
-        process.returncode,
-        stdout.decode(errors="replace"),
-        stderr.decode(errors="replace"),
-    )
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)

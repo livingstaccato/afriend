@@ -9,12 +9,10 @@ import errno
 import hashlib
 import os
 from pathlib import Path
-import subprocess
 import sys
 
-from . import childenv, isolation
-from .errors import UsageError
-from .execresolve import git_executable
+from . import gitproc, isolation
+from .errors import AfError, UsageError
 from .jsonio import MAX_JSON_FILE_BYTES
 from .secureio import secure_open_directory, secure_open_read, secure_validate_directory
 from .snapshotvalidation import (
@@ -52,13 +50,8 @@ def _unavailable(detail: str) -> UsageError:
 
 def _git(repo: Path, *args: str) -> str:
     try:
-        result = subprocess.run(
-            [git_executable(), *isolation.SAFE_GIT_CONFIG, "-C", str(repo), *args],
-            capture_output=True,
-            text=True,
-            env=childenv.protect_executable_search(os.environ),
-        )
-    except OSError as exc:
+        result = gitproc.run_git(repo, *args)
+    except (OSError, AfError) as exc:
         raise _unavailable(str(exc)) from exc
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "git lookup failed"
@@ -169,20 +162,8 @@ def _verify_source_target(artifact: Path, expected: Path) -> None:
 
 def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
     try:
-        result = subprocess.run(
-            [
-                git_executable(),
-                *isolation.SAFE_GIT_CONFIG,
-                "-C",
-                str(repo),
-                "cat-file",
-                "blob",
-                f"{commit}:{relative.as_posix()}",
-            ],
-            capture_output=True,
-            env=childenv.protect_executable_search(os.environ),
-        )
-    except OSError as exc:
+        result = gitproc.run_git_bytes(repo, "cat-file", "blob", f"{commit}:{relative.as_posix()}")
+    except (OSError, AfError) as exc:
         raise UsageError(
             f"cannot create snapshot: cannot read captured artifact blob: {exc}"
         ) from exc
@@ -196,20 +177,8 @@ def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
 
 def _resume_commit_blob(repo: Path, commit: str, source_path: str) -> bytes:
     try:
-        result = subprocess.run(
-            [
-                git_executable(),
-                *isolation.SAFE_GIT_CONFIG,
-                "-C",
-                str(repo),
-                "cat-file",
-                "blob",
-                f"{commit}:{source_path}",
-            ],
-            capture_output=True,
-            env=childenv.protect_executable_search(os.environ),
-        )
-    except OSError as exc:
+        result = gitproc.run_git_bytes(repo, "cat-file", "blob", f"{commit}:{source_path}")
+    except (OSError, AfError) as exc:
         raise _unavailable(f"cannot read saved commit artifact: {exc}") from exc
     if result.returncode != 0:
         detail = result.stderr.decode(errors="replace").strip() or "blob is missing"

@@ -188,7 +188,7 @@ def test_unusable_nested_snapshot_is_contextual():
 )
 def test_invalid_commit_is_rejected_before_any_git_subprocess(monkeypatch, halted_run, commit):
     git = Mock(side_effect=AssertionError("git invoked"))
-    monkeypatch.setattr("afriend.snapshots.subprocess.run", git)
+    monkeypatch.setattr("afriend.gitproc.subprocess.Popen", git)
     with pytest.raises(UsageError, match="40 hexadecimal"):
         SnapshotIdentity.from_meta(
             {**halted_run.meta, "snapshot": {**halted_run.snapshot, "commit": commit}}
@@ -198,7 +198,7 @@ def test_invalid_commit_is_rejected_before_any_git_subprocess(monkeypatch, halte
 
 def test_artifact_hash_mismatch_fails_before_git(monkeypatch, halted_run):
     git = Mock(side_effect=AssertionError("git invoked"))
-    monkeypatch.setattr("afriend.snapshots.subprocess.run", git)
+    monkeypatch.setattr("afriend.gitproc.subprocess.Popen", git)
     identity = SnapshotIdentity.from_meta(
         {
             **halted_run.meta,
@@ -236,7 +236,7 @@ def test_repository_filesystem_error_is_translated(monkeypatch, halted_run):
 def test_git_launch_filesystem_error_is_translated(monkeypatch, halted_run):
     identity = SnapshotIdentity.from_meta(halted_run.meta)
     monkeypatch.setattr(
-        "afriend.snapshots.subprocess.run",
+        "afriend.gitproc.subprocess.Popen",
         Mock(side_effect=OSError("argument list too long")),
     )
     with pytest.raises(UsageError, match=r"saved snapshot.*unavailable.*argument list"):
