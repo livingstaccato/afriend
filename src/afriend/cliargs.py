@@ -57,7 +57,7 @@ class _ExplicitProfileSettingAction(argparse.Action):
         del parser, option_string
         current = getattr(namespace, self.dest, None)
         if isinstance(current, list):
-            current.append(values)
+            setattr(namespace, self.dest, [*current, values])
         else:
             setattr(namespace, self.dest, values)
         explicit = set(getattr(namespace, "_profile_settings_explicit", set()))

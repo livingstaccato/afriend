@@ -58,7 +58,7 @@ match_field = "type"
 type = "text"
 field = "part.text"
 
-[[envelope.rules]]
+[[envelope.error_rules]]
 type = "error"
 field = "error.data.message"
 

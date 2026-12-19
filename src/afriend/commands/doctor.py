@@ -5,6 +5,7 @@ Split out of cli.py.
 """
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import sys
 import tempfile
 from typing import Any
 
-from .. import execresolve, http_transport, providerconfig
+from .. import execresolve, filelock, http_transport, providerconfig
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
 from ..claimschema import schema_path
@@ -38,6 +39,29 @@ def _compact_status(row: FriendReadiness, adapter: Adapter) -> str:
     return row.state.value
 
 
+def _is_run_locked(entry: Path) -> bool:
+    """Return True if a run directory holds an active exclusive lock."""
+    lock_path = entry / ".lock"
+    if lock_path.is_symlink():
+        return True
+    if not lock_path.exists():
+        return False
+    try:
+        handle = lock_path.open("rb")
+    except OSError:
+        return True
+    try:
+        filelock.lock_exclusive(handle.fileno(), blocking=False)
+    except (BlockingIOError, OSError):
+        return True
+    else:
+        with contextlib.suppress(OSError):
+            filelock.unlock(handle.fileno())
+        return False
+    finally:
+        handle.close()
+
+
 def _gc(root: Path) -> tuple[int, list[str]]:
     """§17: remove worktrees and run directories left by abandoned runs.
 
@@ -55,11 +79,16 @@ def _gc(root: Path) -> tuple[int, list[str]]:
     if not root.is_dir():
         return 0, removed
     for entry in sorted(root.iterdir()):
-        if not entry.is_dir() or not entry.name.startswith("run-"):
+        if entry.is_symlink() or not entry.is_dir() or not entry.name.startswith("run-"):
             continue
         if (entry / "report.md").is_file():
             continue
-        shutil.rmtree(entry, ignore_errors=True)
+        if _is_run_locked(entry):
+            continue
+        try:
+            shutil.rmtree(entry)
+        except OSError:
+            continue
         removed.append(entry.name)
     return len(removed), removed
 

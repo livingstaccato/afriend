@@ -160,7 +160,7 @@ def test_an_unknown_provider_is_named_along_with_the_known_ones():
 
 def test_the_shipped_adapters_declare_only_supported_formats():
     for name, adapter in load_adapters(ADAPTER_DIR).items():
-        assert adapter.models_format in {"lines", "tsv", "columns"}, name
+        assert adapter.models_format in {"lines", "tsv", "columns", "json"}, name
         if adapter.models_argv:
             assert adapter.models_argv[0], name
 

@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill ($afriend:review), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.
+description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill ($afriend:review), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
 ---
 
 # afriend review
@@ -310,7 +310,10 @@ your obligation as the host, not something the CLI enforces. `afriend run
 caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
-Non-Codex hosts remain excluded by default. `--include-self` and
+Non-Codex hosts remain excluded by default. Claude Code, Codex, OpenCode, and
+oh-my-pi (`OMPCODE`) are auto-detected; a host with no environment marker
+afriend detects (Kimi Code, Antigravity) passes `--host-provider NAME` on every
+`afriend run`, or its own CLI counts as independent. `--include-self` and
 `--exclude-self` are mutually exclusive per-run overrides. An explicit
 `--friend` roster remains a deliberate selection and may name the host or a
 disabled provider, but host-role marking and independent-authority rules still
@@ -327,7 +330,7 @@ afriend providers disable opencode
 afriend providers set-model ollama qwen3:8b
 afriend providers clear-model ollama
 afriend providers models          # every provider that can be asked
-afriend providers models agy      # one of them
+afriend providers models omp      # one of them (add --json for machine-readable output)
 ```
 
 Never state what models a provider offers from memory. `providers models`

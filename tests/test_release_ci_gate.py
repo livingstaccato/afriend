@@ -33,9 +33,11 @@ def jobs():
         "quality (3.11)",
         "quality (3.12)",
         "quality (3.13)",
+        "macos",
         "windows",
         "Windows startup (claude)",
         "Windows startup (codex)",
+        "Windows startup (kimi)",
         "Windows startup (opencode)",
         "Windows startup (pi)",
     ]
@@ -44,7 +46,7 @@ def jobs():
             steps = ["pytest", "assert containment tests ran"]
             if name == "quality (3.13)":
                 steps.extend(["friend-eval provenance", "mutation-probe"])
-        elif name == "windows":
+        elif name in ("macos", "windows"):
             steps = ["pytest"]
         else:
             steps = ["Install real reviewer CLI", "Exercise native startup and expected rejection"]
@@ -229,7 +231,7 @@ def test_required_ci_evidence_names_match_actual_workflow_configuration():
     text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
     blocks = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", text, re.M | re.S))
     expanded = {}
-    for key in ("quality", "windows", "windows-cli-startup"):
+    for key in ("quality", "macos", "windows", "windows-cli-startup"):
         block = blocks[key]
         display = re.search(r"^    name: (.+)$", block, re.M)
         assert display, f"{key} needs an explicit display name for release evidence"

@@ -579,13 +579,26 @@ def test_a_checkpoint_with_conflicting_duplicate_friend_status_is_refused(tmp_pa
 
 
 def test_a_checkpoint_missing_pending_critique_rows_is_refused(tmp_path):
-    run_dir = _write_checkpoint_fixture(
+    run_dir = _write_resume_fixture(
         tmp_path,
+        {
+            "mode": "loop",
+            "merge": "orchestrator",
+            "max_rounds": 2,
+            "max_loop_iterations": 3,
+            "require_friends": 1,
+        },
+        [_saved_spec("fake-good-0")],
+    )
+    path = run_dir / "run.json"
+    meta = json.loads(path.read_text())
+    meta.update(
         {
             "iterations_run": 2,
             "friends": [_friend_row("fake-good-0", 1, "ok")],
-        },
+        }
     )
+    path.write_text(json.dumps(meta))
     with pytest.raises(UsageError, match=r"friends.*pending critique round"):
         _restore_args(_resume_args(run_dir))
 

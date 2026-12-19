@@ -45,6 +45,8 @@ always back at a `stop_event` check within one `_POLL_INTERVAL_S`.
 
 import contextlib
 from dataclasses import dataclass
+import errno
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -81,6 +83,36 @@ else:
     from .procgroup import _terminate_group
 
     _CREATIONFLAGS = 0
+
+
+def _child_exited(process: subprocess.Popen[bytes]) -> bool:
+    """Return whether `process` has exited without reaping it on Linux.
+
+    Keeping our direct child as an unreaped zombie via `waitid(WNOWAIT)` until
+    `_terminate_group` finishes prevents Linux from recycling its PID/PGID
+    before we signal the group. macOS XNU returns EPERM from `killpg` when the
+    only process remaining in a group is a zombie, which would falsely flag
+    `orphans_suspected` on every clean exit, so non-Linux POSIX reaps via
+    `process.poll()`.
+    """
+    if process.returncode is not None:
+        return True
+    if sys.platform.startswith("linux") and hasattr(os, "waitid"):
+        try:
+            result = os.waitid(
+                os.P_PID,
+                process.pid,
+                os.WEXITED | os.WNOWAIT | os.WNOHANG,
+            )
+        except ChildProcessError:
+            return True
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSYS, errno.EPERM, errno.EINVAL):
+                raise
+            return process.poll() is not None
+        return result is not None
+    return process.poll() is not None
+
 
 # Wait windows for group escalation: this long for the group to exit after
 # SIGTERM, then (if anything is still alive) this long for it to actually
@@ -182,6 +214,575 @@ def _early_failure(
     )
 
 
+@dataclass(frozen=True)
+class _LaunchedProcess:
+    process: subprocess.Popen[bytes]
+    pgid: int
+    job: int | None
+
+
+@dataclass
+class _PumpState:
+    stdout_chunks: list[str]
+    stderr_chunks: list[str]
+    stdout_overflow: threading.Event
+    stderr_overflow: threading.Event
+    stdout_failed: threading.Event
+    stderr_failed: threading.Event
+    stop_event: threading.Event
+    threads: tuple[threading.Thread, threading.Thread, threading.Thread]
+    started_threads: list[threading.Thread]
+
+
+@dataclass(frozen=True)
+class _MonitorOutcome:
+    timed_out: bool
+    aborted: bool
+    answered: bool
+
+
+@dataclass(frozen=True)
+class _ReapOutcome:
+    orphans_suspected: bool
+    killed_by_runner: bool
+
+
+def _launch_child(
+    argv: list[str],
+    cwd: Path,
+    env: dict[str, str] | None,
+    started: float,
+) -> _LaunchedProcess | SpawnResult:
+    """Spawn the child process and attach platform process-group tracking.
+
+    On POSIX, `start_new_session=True` places the child in its own session and
+    process group (pgid == pid). On Windows, the child starts suspended so it
+    can be assigned to a Job Object before running any code of its own, then
+    resumed; any failure in that window tears down the suspended process.
+    """
+    try:
+        process = subprocess.Popen(
+            argv,
+            cwd=str(cwd),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            creationflags=_CREATIONFLAGS,
+            # None inherits, which is what an unconfined friend gets. A
+            # confined one is handed an allowlisted environment instead --
+            # see childenv, and dispatch._dispatch for who gets which.
+            env=env,
+        )
+    except FileNotFoundError:
+        # Popen raises the same error for a missing executable and a missing
+        # working directory, and reporting both as "binary not found" sends
+        # a reader hunting for a CLI that is installed. A missing agent CLI
+        # is this tool's most common setup problem, so the message has to
+        # name the right thing.
+        missing = (
+            f"binary not found: {argv[0]}"
+            if cwd is not None and Path(cwd).is_dir()
+            else f"working directory not found: {cwd}"
+        )
+        return _early_failure(argv, time.monotonic() - started, missing)
+    except PermissionError:
+        return _early_failure(argv, time.monotonic() - started, f"binary not executable: {argv[0]}")
+    except ValueError as exc:
+        # An argv element with a NUL byte: an argv-prompt friend handed an
+        # artifact containing U+0000. One friend's bad input, not a crash.
+        return _early_failure(argv, time.monotonic() - started, f"failed to start {argv[0]}: {exc}")
+    except OSError as exc:
+        if cwd is not None and not Path(cwd).is_dir():
+            # Windows reports a missing working directory as a generic OSError
+            # (WinError 267), not the FileNotFoundError handled above.
+            return _early_failure(
+                argv, time.monotonic() - started, f"working directory not found: {cwd}"
+            )
+        # The path is named explicitly rather than trusted to `exc`'s own
+        # string form: verified on Windows, `OSError.filename` is None and
+        # `str(exc)` omits the path entirely for this failure (e.g. WinError
+        # 193, "%1 is not a valid Win32 application") -- unlike POSIX, where
+        # Popen sets `.filename` and it appears in `str(exc)` on its own.
+        return _early_failure(argv, time.monotonic() - started, f"failed to start {argv[0]}: {exc}")
+
+    # start_new_session=True runs setsid() in the child before exec, which
+    # makes it both a new session leader and a new process group leader --
+    # its pgid is therefore always its own pid. Capturing that now means
+    # later cleanup never has to call os.getpgid() on a pid that may
+    # already have been reaped (and, at least in principle, recycled). Has
+    # no effect on Windows (verified: accepted there as a harmless no-op),
+    # which uses a Job Object instead -- see the `sys.platform == "win32"`
+    # branch below.
+    pgid = process.pid
+    job: int | None = None
+    if sys.platform == "win32":
+        # The whole Popen-to-resume window is one try/except BaseException,
+        # not just OSError: a second code review found that catching only
+        # OSError (the first review's own fix) still let anything else --
+        # MemoryError allocating the ctypes structures, a KeyboardInterrupt
+        # delivered on the main thread, a future refactor raising something
+        # unrelated -- escape with `process` created but never resumed. It
+        # has run no code of its own, so it consumes no CPU and does not
+        # look like a runaway; it simply sits suspended, holding three pipe
+        # handles and (if assignment succeeded) a Job Object membership,
+        # until the machine is rebooted. This handler cleans up for any
+        # exception and only degrades to an ordinary SpawnResult for the
+        # specific, anticipated OSError case; anything else re-raises,
+        # matching this function's existing exception-safety contract (see
+        # the module docstring) rather than mislabeling a genuinely
+        # unexpected failure as a mundane "resume failed".
+        try:
+            try:
+                job = wingroup.create_job()
+                wingroup.assign(job, process.pid)
+            except OSError:
+                # Job Object setup failed for a reason nobody chose. Falls
+                # back to `wingroup.taskkill_tree` on this one process at
+                # cleanup time (see `_reap_and_drain`) rather than losing
+                # group tracking silently.
+                if job is not None:
+                    wingroup.close(job)
+                job = None
+            # Resume only after assignment has been attempted, successfully
+            # or not: `process` was created with CREATE_SUSPENDED and has
+            # run no code of its own yet, so nothing it might spawn can
+            # exist -- see wingroup.py's module docstring. Unconditional: a
+            # friend whose Job Object setup failed must still run, or it
+            # would simply hang forever, suspended, instead of degrading to
+            # the taskkill-based fallback in `_reap_and_drain`.
+            wingroup.resume(process.pid)
+        except BaseException as exc:
+            # A leaked-orphan signal, not a discarded one: an earlier fix
+            # for this same window called terminate()/taskkill_tree() for
+            # effect only and always reported orphans_suspected=False,
+            # which a code review caught -- a process this cleanup could not
+            # actually kill was reported as a clean sweep, the one thing
+            # this signal exists to never do.
+            leaked = (
+                wingroup.terminate(job, grace_seconds=KILL_GRACE_SECONDS)
+                if job is not None
+                else wingroup.taskkill_tree(process.pid, timeout=KILL_GRACE_SECONDS)
+            )
+            if job is not None:
+                wingroup.close(job)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=KILL_GRACE_SECONDS)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            if not isinstance(exc, OSError):
+                raise
+            return _early_failure(
+                argv,
+                time.monotonic() - started,
+                f"failed to resume suspended process: {exc}",
+                orphans_suspected=leaked,
+            )
+
+    return _LaunchedProcess(process=process, pgid=pgid, job=job)
+
+
+def _build_io_pumps(
+    process: subprocess.Popen[bytes],
+    stdin_text: str | None,
+    max_output_bytes: int,
+) -> _PumpState:
+    """Create the background stdin/stdout/stderr pump threads and shared state."""
+    stdout_chunks: list[str] = []
+    stderr_chunks: list[str] = []
+    stdout_overflow = threading.Event()
+    stderr_overflow = threading.Event()
+    stdout_failed = threading.Event()
+    stderr_failed = threading.Event()
+    stop_event = threading.Event()
+    stdin_thread = threading.Thread(
+        target=_pump_stdin, args=(process, stdin_text, stop_event), daemon=True, name="stdin"
+    )
+    stdout_thread = threading.Thread(
+        target=_pump_output,
+        args=(
+            process.stdout,
+            stdout_chunks,
+            stop_event,
+            max_output_bytes,
+            stdout_overflow,
+            stdout_failed,
+        ),
+        daemon=True,
+        name="stdout",
+    )
+    stderr_thread = threading.Thread(
+        target=_pump_output,
+        args=(
+            process.stderr,
+            stderr_chunks,
+            stop_event,
+            max_output_bytes,
+            stderr_overflow,
+            stderr_failed,
+        ),
+        daemon=True,
+        name="stderr",
+    )
+    return _PumpState(
+        stdout_chunks=stdout_chunks,
+        stderr_chunks=stderr_chunks,
+        stdout_overflow=stdout_overflow,
+        stderr_overflow=stderr_overflow,
+        stdout_failed=stdout_failed,
+        stderr_failed=stderr_failed,
+        stop_event=stop_event,
+        threads=(stdin_thread, stdout_thread, stderr_thread),
+        started_threads=[],
+    )
+
+
+def _start_io_pumps(pumps: _PumpState) -> None:
+    """Start each pump thread and record it immediately so partial starts drain."""
+    for thread in pumps.threads:
+        thread.start()
+        pumps.started_threads.append(thread)
+
+
+def _monitor_child(
+    process: subprocess.Popen[bytes],
+    started: float,
+    timeout_s: int,
+    abort_event: threading.Event | None,
+    envelope: Envelope | None,
+    stdout_chunks: list[str],
+    stdout_overflow: threading.Event,
+) -> _MonitorOutcome:
+    """Poll the running child until exit, timeout, abort, overflow, or full answer."""
+    # Hoisted out of the loop. An envelope that cannot answer "has it
+    # finished?" must not reach the guard below: `_buffer_looks_finished`
+    # is TRUE on almost every NDJSON poll, since each line ends with
+    # `}`, so the whole buffer would be joined ~20 times a second to
+    # answer a question the envelope kind had already settled.
+    #
+    # An ndjson envelope qualifies only once it declares the event that
+    # ends its stream. Then the check is real and cheap: only the last
+    # line is parsed.
+    early_envelope = (
+        envelope
+        if envelope is not None
+        and (
+            envelope.kind == "json_path" or (envelope.kind == "ndjson" and envelope.terminal_event)
+        )
+        else None
+    )
+
+    deadline = started + timeout_s
+    timed_out = False
+    aborted = False
+    answered = False
+    while not _child_exited(process):
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+        if abort_event is not None and abort_event.is_set():
+            aborted = True
+            break
+        if stdout_overflow.is_set():
+            # Only stdout ends the wait. A friend flooding stderr is
+            # noisy, not unanswerable.
+            break
+        if (
+            early_envelope is not None
+            and _buffer_looks_finished(stdout_chunks)
+            and answer_is_complete("".join(stdout_chunks), early_envelope)
+        ):
+            answered = True
+            break
+        time.sleep(_POLL_INTERVAL_S)
+    return _MonitorOutcome(timed_out=timed_out, aborted=aborted, answered=answered)
+
+
+def _reap_and_drain(
+    launched: _LaunchedProcess,
+    pumps: _PumpState,
+    argv: list[str],
+) -> _ReapOutcome:
+    """Sweep the child's process group/job and drain all started pump threads."""
+    # Whether the friend finished on its own, ran long, or the try block
+    # raised, sweep its process group. On a timeout this is the kill
+    # that hazard #1 exists for. On a clean exit it is just as
+    # necessary: a friend can exit 0 while a descendant it spawned (and
+    # never waited on) is still alive in the same group -- left alone,
+    # that descendant would keep making network calls or writing files
+    # after this round has already been decided. This is also what
+    # unblocks the output-pump threads when a descendant was holding a
+    # pipe open: killing the group closes its copy of the fd.
+    process = launched.process
+    orphans_suspected = False
+    killed_by_runner = False
+    if sys.platform == "win32":
+        # Captured before either cleanup path runs: whether OUR kill is
+        # what stops this process, as opposed to a friend that had
+        # already exited (with its own real exit code) before cleanup
+        # ever got here. A code review found the taskkill fallback
+        # could not tell these apart any other way -- it does not let
+        # this process choose the resulting exit code, so a friend that
+        # answered and was then killed via taskkill looked identical to
+        # one that answered and then genuinely failed with exit 1,
+        # discarding an already-normalized answer as `failed: exit 1`.
+        killed_by_runner = process.poll() is None
+        if launched.job is not None:
+            orphans_suspected = wingroup.terminate(
+                launched.job,
+                WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE,
+                grace_seconds=KILL_GRACE_SECONDS,
+            )
+            wingroup.close(launched.job)
+        else:
+            # Job Object setup failed at spawn time; fall back to
+            # killing just this process's own tree rather than losing
+            # cleanup entirely.
+            orphans_suspected = wingroup.taskkill_tree(process.pid, timeout=KILL_GRACE_SECONDS)
+        # TerminateJobObject/taskkill change what GetExitCodeProcess
+        # reports, but Python's Popen only queries that when told to:
+        # unlike POSIX's `_reap_after_signal`, nothing above this point
+        # calls wait()/poll() after the kill, so `process.returncode`
+        # would otherwise stay None forever -- verified live: a friend
+        # correctly stopped after answering was reported as "exit None"
+        # and treated as a failure.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=KILL_GRACE_SECONDS)
+        if process.returncode is None:
+            # The wait above timed out: this process's own rundown
+            # (closing handles, unloading DLLs) outlived KILL_GRACE_
+            # SECONDS -- a stalled network share or AV filter driver can
+            # do this even though TerminateJobObject already initiated
+            # termination. Recorded as its own suspected-orphan signal,
+            # independent of wingroup.terminate()'s membership check
+            # above; `killed_after_answering` in `_assemble_result` treats
+            # it the same as the ordinary sentinel so an answer this runner
+            # deliberately stopped is never reported as "exit None"
+            # merely because rundown was slow.
+            orphans_suspected = True
+    else:
+        orphans_suspected = _terminate_group(process, launched.pgid)
+        if process.returncode is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=KILL_GRACE_SECONDS)
+            if process.returncode is None:
+                orphans_suspected = True
+
+    for thread in pumps.started_threads:
+        thread.join(timeout=_DRAIN_JOIN_S)
+    # A pump thread still alive here, well after the group sweep above
+    # has finished, has nothing left it could still be legitimately
+    # waiting for -- every process we can reach is dead. It being
+    # blocked anyway is itself the evidence: something still holds this
+    # pipe's write end open. That is deliberately used as a second,
+    # independent source for orphans_suspected, not just the group/job
+    # membership check above. A descendant that calls os.setsid() (see
+    # test_setsid_escapee_is_not_reaped) leaves the *original* process
+    # group by definition, so pgid membership can never observe it --
+    # the pipe it forgot to close is the only externally visible trace
+    # of it this process has.
+    # stdin counts too. It was excluded, so a descendant holding fd 0
+    # open without reading it -- while stdout and stderr reached EOF,
+    # the shape of a daemon started with its output redirected --
+    # produced a stdin pump that was detected (it warns, below) and then
+    # never asked to stop. Its non-blocking write loop polls a
+    # stop_event nobody set, so the thread and the artifact-sized prompt
+    # it pins leaked for the life of the process. It is the same
+    # evidence of a surviving descendant as the other two: a setsid()
+    # escapee cannot be seen by the pgid check, and the pipe it forgot
+    # to close is the only trace left.
+    if any(thread.is_alive() for thread in pumps.started_threads):
+        orphans_suspected = True
+        pumps.stop_event.set()
+        for thread in pumps.started_threads:
+            thread.join(timeout=_DRAIN_JOIN_S + 2 * _POLL_INTERVAL_S)
+    for thread in pumps.started_threads:
+        if thread.is_alive():
+            # Should not happen given the design above (a selector-
+            # polled non-blocking read always returns to check
+            # stop_event within _POLL_INTERVAL_S) -- recorded rather
+            # than left to leak silently if it ever does.
+            warnings.warn(
+                f"spawn: {thread.name} pump thread for {argv!r} did not exit",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+    return _ReapOutcome(
+        orphans_suspected=orphans_suspected,
+        killed_by_runner=killed_by_runner,
+    )
+
+
+def _assemble_result(
+    argv: list[str],
+    process: subprocess.Popen[bytes],
+    pumps: _PumpState,
+    monitor: _MonitorOutcome,
+    reap: _ReapOutcome,
+    started: float,
+    *,
+    envelope: Envelope | None,
+    structured_output: bool,
+    contract: PayloadContract,
+    max_output_bytes: int,
+) -> SpawnResult:
+    """Finalize captured streams, enforce truncation/timeout rules, and normalize."""
+    stdout = "".join(pumps.stdout_chunks)
+    stderr = "".join(pumps.stderr_chunks)
+    # The joined string and the chunk list hold the same bytes twice, and the
+    # lists are dead from here on. Dropping them halves peak footprint at the
+    # exact moment it is highest -- which matters most for the flooding friend
+    # this ceiling exists for.
+    pumps.stdout_chunks.clear()
+    pumps.stderr_chunks.clear()
+    duration = time.monotonic() - started
+
+    # Output that hit the ceiling is truncated, so it is not a candidate for
+    # repair -- the same rule a timeout already follows, and for the same
+    # reason: a partial answer that happens to parse would be reported as a
+    # whole one. Checked before `timed_out` because a flooding friend often
+    # trips both, and the ceiling is the more specific diagnosis.
+    # Only a STDOUT overflow discards the answer. One event used to be
+    # shared by both pumps, so a friend that answered correctly on stdout and
+    # merely chattered on stderr had its valid answer thrown away unparsed --
+    # nothing reads stderr for content, so its truncation cannot make the
+    # answer wrong. A stderr overflow is recorded and the answer still goes
+    # through normalize() below.
+    # A stdout pipe that failed mid-stream is truncated for a reason nobody
+    # chose, which is exactly the condition the ceiling and the timeout both
+    # refuse to parse. Checked with overflow, before any parsing.
+    if pumps.stdout_failed.is_set():
+        return SpawnResult(
+            argv,
+            process.returncode,
+            stdout,
+            stderr,
+            duration,
+            monitor.timed_out,
+            NormalizeResult(None, ["stdout stream failed before it ended"], False),
+            "stdout stream failed",
+            reap.orphans_suspected,
+            stopped_after_answer=monitor.answered,
+            output_truncated=True,
+        )
+    if pumps.stdout_overflow.is_set():
+        return SpawnResult(
+            argv,
+            process.returncode,
+            stdout,
+            stderr,
+            duration,
+            monitor.timed_out,
+            NormalizeResult(None, ["stdout exceeded the byte ceiling"], False),
+            f"stdout exceeded {max_output_bytes} bytes",
+            reap.orphans_suspected,
+            stopped_after_answer=monitor.answered,
+            output_truncated=True,
+        )
+    # Timeout wins over parsing: truncated output from a killed process is
+    # not a candidate for repair, it is simply a failed round.
+    if monitor.timed_out:
+        return SpawnResult(
+            argv,
+            process.returncode,
+            stdout,
+            stderr,
+            duration,
+            True,
+            NormalizeResult(None, ["killed on timeout"], False),
+            "timeout",
+            reap.orphans_suspected,
+            stopped_after_answer=monitor.answered,
+        )
+    # An abort is not a timeout (timed_out stays False -- nothing here
+    # timed out on its own) and, like a timeout, its output is never a
+    # candidate for repair: the process was killed mid-run by request, not
+    # because it finished and produced something unusable.
+    if monitor.aborted:
+        return SpawnResult(
+            argv,
+            process.returncode,
+            stdout,
+            stderr,
+            duration,
+            False,
+            NormalizeResult(None, ["aborted"], False),
+            "aborted",
+            reap.orphans_suspected,
+            stopped_after_answer=monitor.answered,
+        )
+
+    result = normalize(
+        stdout, envelope=envelope, structured_output=structured_output, contract=contract
+    )
+    failure_reason = None
+    # A friend we stopped ourselves cannot be judged by its exit code: the
+    # code IS our signal. `answered` means the wait loop broke because the
+    # answer was already complete, and the group sweep in `_reap_and_drain`
+    # then killed a still-running process -- so a negative (signal) code here
+    # is this module's own doing, not the friend's verdict. Reporting it as
+    # `exit -15` discarded a payload that had already normalized successfully,
+    # turning agy's answer-then-hang path from a slow success into a fast
+    # failure. Restricted to negative codes on purpose: a friend that
+    # exited nonzero ON ITS OWN in the same instant is still a failure, and
+    # that is a real exit status rather than a signal we sent.
+    #
+    # Windows has no negative-return-code-means-signalled convention. Its
+    # primary signal is `killed_by_runner`, captured in `_reap_and_drain`
+    # from whether the process was still running the moment cleanup
+    # began: a friend that answered and was then killed via the taskkill
+    # fallback does not let this process choose the resulting exit code (it
+    # is whatever taskkill produces, commonly 1), so a code review found the
+    # exit-code-only version of this check could not tell that case apart
+    # from a friend that answered and then genuinely failed with exit 1 --
+    # discarding an already-normalized answer as a false failure. The
+    # sentinel/None check is kept as a second, independent signal: a friend
+    # that had already exited on its own in the same instant keeps ITS code
+    # (termination of an empty job changes nothing for it to report), and
+    # `returncode is None` covers the post-termination process.wait() in
+    # `_reap_and_drain` itself timing out on a rundown slower than
+    # KILL_GRACE_SECONDS, which used to leave returncode None forever and
+    # report a validly-answered friend as `failed: exit None` -- the exact
+    # regression this sentinel exists to prevent. orphans_suspected is
+    # already set above for that case, so it is not reported as a silent
+    # success either.
+    if _WINDOWS:
+        killed_after_answering = monitor.answered and (
+            reap.killed_by_runner
+            or process.returncode in (None, WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE)
+        )
+    else:
+        killed_after_answering = (
+            monitor.answered and process.returncode is not None and process.returncode < 0
+        )
+    if process.returncode != 0 and not killed_after_answering:
+        failure_reason = f"exit {process.returncode}"
+    elif not result.succeeded:
+        failure_reason = "; ".join(result.errors) or "unusable output"
+    # Only on the failure path: envelope_error must never turn a working
+    # answer into a failure.
+    provider_error = (
+        envelope_error(stdout, envelope)
+        if failure_reason is not None and envelope is not None
+        else None
+    )
+    return SpawnResult(
+        argv,
+        process.returncode,
+        stdout,
+        stderr,
+        duration,
+        False,
+        result,
+        failure_reason,
+        reap.orphans_suspected,
+        stopped_after_answer=monitor.answered,
+        provider_error=provider_error,
+        output_truncated=pumps.stderr_overflow.is_set() or pumps.stderr_failed.is_set(),
+    )
+
+
 def run_process(
     argv: list[str],
     stdin_text: str | None,
@@ -226,461 +827,42 @@ def run_process(
     through, one friend's exception must never end the whole run).
     """
     started = time.monotonic()
+    launched = _launch_child(argv, cwd, env, started)
+    if isinstance(launched, SpawnResult):
+        return launched
+
+    pumps = _build_io_pumps(launched.process, stdin_text, max_output_bytes)
+    # Everything from starting the pump threads through the wait loop is
+    # wrapped in try/finally: a pump thread failing to start (RuntimeError:
+    # can't start new thread) or an exception raised while inspecting a
+    # malformed envelope inside the poll loop must still reach the group/job
+    # sweep in `_reap_and_drain`. Before this was wrapped, either escaped
+    # run_process with the friend's whole process tree (and, on Windows, its
+    # Job Object handle) never terminated or closed -- KILL_ON_JOB_CLOSE
+    # cannot fire on a handle nothing ever closes.
     try:
-        process = subprocess.Popen(
-            argv,
-            cwd=str(cwd),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            creationflags=_CREATIONFLAGS,
-            # None inherits, which is what an unconfined friend gets. A
-            # confined one is handed an allowlisted environment instead --
-            # see childenv, and dispatch._dispatch for who gets which.
-            env=env,
+        _start_io_pumps(pumps)
+        monitor = _monitor_child(
+            launched.process,
+            started,
+            timeout_s,
+            abort_event,
+            envelope,
+            pumps.stdout_chunks,
+            pumps.stdout_overflow,
         )
-    except FileNotFoundError:
-        # Popen raises the same error for a missing executable and a missing
-        # working directory, and reporting both as "binary not found" sends
-        # a reader hunting for a CLI that is installed. A missing agent CLI
-        # is this tool's most common setup problem, so the message has to
-        # name the right thing.
-        missing = (
-            f"binary not found: {argv[0]}"
-            if cwd is not None and Path(cwd).is_dir()
-            else f"working directory not found: {cwd}"
-        )
-        return _early_failure(argv, time.monotonic() - started, missing)
-    except PermissionError:
-        return _early_failure(argv, time.monotonic() - started, f"binary not executable: {argv[0]}")
-    except OSError as exc:
-        if cwd is not None and not Path(cwd).is_dir():
-            # Windows reports a missing working directory as a generic OSError
-            # (WinError 267), not the FileNotFoundError handled above.
-            return _early_failure(
-                argv, time.monotonic() - started, f"working directory not found: {cwd}"
-            )
-        # The path is named explicitly rather than trusted to `exc`'s own
-        # string form: verified on Windows, `OSError.filename` is None and
-        # `str(exc)` omits the path entirely for this failure (e.g. WinError
-        # 193, "%1 is not a valid Win32 application") -- unlike POSIX, where
-        # Popen sets `.filename` and it appears in `str(exc)` on its own.
-        return _early_failure(argv, time.monotonic() - started, f"failed to start {argv[0]}: {exc}")
-    # start_new_session=True runs setsid() in the child before exec, which
-    # makes it both a new session leader and a new process group leader --
-    # its pgid is therefore always its own pid. Capturing that now means
-    # later cleanup never has to call os.getpgid() on a pid that may
-    # already have been reaped (and, at least in principle, recycled). Has
-    # no effect on Windows (verified: accepted there as a harmless no-op),
-    # which uses a Job Object instead -- see the `_WINDOWS` branch below.
-    pgid = process.pid
-    job: int | None = None
-    if sys.platform == "win32":
-        # The whole Popen-to-resume window is one try/except BaseException,
-        # not just OSError: a second code review found that catching only
-        # OSError (the first review's own fix) still let anything else --
-        # MemoryError allocating the ctypes structures, a KeyboardInterrupt
-        # delivered on the main thread, a future refactor raising something
-        # unrelated -- escape with `process` created but never resumed. It
-        # has run no code of its own, so it consumes no CPU and does not
-        # look like a runaway; it simply sits suspended, holding three pipe
-        # handles and (if assignment succeeded) a Job Object membership,
-        # until the machine is rebooted. This handler cleans up for any
-        # exception and only degrades to an ordinary SpawnResult for the
-        # specific, anticipated OSError case; anything else re-raises,
-        # matching this function's existing exception-safety contract (see
-        # the module docstring) rather than mislabeling a genuinely
-        # unexpected failure as a mundane "resume failed".
-        try:
-            try:
-                job = wingroup.create_job()
-                wingroup.assign(job, process.pid)
-            except OSError:
-                # Job Object setup failed for a reason nobody chose. Falls
-                # back to `wingroup.taskkill_tree` on this one process at
-                # cleanup time (see below) rather than losing group
-                # tracking silently.
-                if job is not None:
-                    wingroup.close(job)
-                job = None
-            # Resume only after assignment has been attempted, successfully
-            # or not: `process` was created with CREATE_SUSPENDED and has
-            # run no code of its own yet, so nothing it might spawn can
-            # exist -- see wingroup.py's module docstring. Unconditional: a
-            # friend whose Job Object setup failed must still run, or it
-            # would simply hang forever, suspended, instead of degrading to
-            # the taskkill-based fallback below.
-            wingroup.resume(process.pid)
-        except BaseException as exc:
-            # A leaked-orphan signal, not a discarded one: an earlier fix
-            # for this same window called terminate()/taskkill_tree() for
-            # effect only and always reported orphans_suspected=False,
-            # which a code review caught -- a process this cleanup could not
-            # actually kill was reported as a clean sweep, the one thing
-            # this signal exists to never do.
-            leaked = (
-                wingroup.terminate(job, grace_seconds=KILL_GRACE_SECONDS)
-                if job is not None
-                else wingroup.taskkill_tree(process.pid, timeout=KILL_GRACE_SECONDS)
-            )
-            if job is not None:
-                wingroup.close(job)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=KILL_GRACE_SECONDS)
-            for stream in (process.stdin, process.stdout, process.stderr):
-                if stream is not None:
-                    stream.close()
-            if not isinstance(exc, OSError):
-                raise
-            return _early_failure(
-                argv,
-                time.monotonic() - started,
-                f"failed to resume suspended process: {exc}",
-                orphans_suspected=leaked,
-            )
-
-    stdout_chunks: list[str] = []
-    stderr_chunks: list[str] = []
-    stdout_overflow = threading.Event()
-    stderr_overflow = threading.Event()
-    stdout_failed = threading.Event()
-    stderr_failed = threading.Event()
-    stop_event = threading.Event()
-    stdin_thread = threading.Thread(
-        target=_pump_stdin, args=(process, stdin_text, stop_event), daemon=True, name="stdin"
-    )
-    stdout_thread = threading.Thread(
-        target=_pump_output,
-        args=(
-            process.stdout,
-            stdout_chunks,
-            stop_event,
-            max_output_bytes,
-            stdout_overflow,
-            stdout_failed,
-        ),
-        daemon=True,
-        name="stdout",
-    )
-    stderr_thread = threading.Thread(
-        target=_pump_output,
-        args=(
-            process.stderr,
-            stderr_chunks,
-            stop_event,
-            max_output_bytes,
-            stderr_overflow,
-            stderr_failed,
-        ),
-        daemon=True,
-        name="stderr",
-    )
-
-    # Everything from here through the wait loop is wrapped in try/finally:
-    # a pump thread failing to start (RuntimeError: can't start new thread)
-    # or an exception raised while inspecting a malformed envelope inside
-    # the poll loop must still reach the group/job sweep below. Before this
-    # was a bare sequence of statements, either escaped run_process with the
-    # friend's whole process tree (and, on Windows, its Job Object handle)
-    # never terminated or closed -- KILL_ON_JOB_CLOSE cannot fire on a
-    # handle nothing ever closes.
-    orphans_suspected = False
-    killed_by_runner = False
-    started_threads: list[threading.Thread] = []
-    try:
-        stdin_thread.start()
-        started_threads.append(stdin_thread)
-        stdout_thread.start()
-        started_threads.append(stdout_thread)
-        stderr_thread.start()
-        started_threads.append(stderr_thread)
-
-        # Hoisted out of the loop. An envelope that cannot answer "has it
-        # finished?" must not reach the guard below: `_buffer_looks_finished`
-        # is TRUE on almost every NDJSON poll, since each line ends with
-        # `}`, so the whole buffer would be joined ~20 times a second to
-        # answer a question the envelope kind had already settled.
-        #
-        # An ndjson envelope qualifies only once it declares the event that
-        # ends its stream. Then the check is real and cheap: only the last
-        # line is parsed.
-        early_envelope = (
-            envelope
-            if envelope is not None
-            and (
-                envelope.kind == "json_path"
-                or (envelope.kind == "ndjson" and envelope.terminal_event)
-            )
-            else None
-        )
-
-        deadline = started + timeout_s
-        timed_out = False
-        aborted = False
-        answered = False
-        while process.poll() is None:
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            if abort_event is not None and abort_event.is_set():
-                aborted = True
-                break
-            if stdout_overflow.is_set():
-                # Only stdout ends the wait. A friend flooding stderr is
-                # noisy, not unanswerable.
-                break
-            if (
-                early_envelope is not None
-                and _buffer_looks_finished(stdout_chunks)
-                and answer_is_complete("".join(stdout_chunks), early_envelope)
-            ):
-                answered = True
-                break
-            time.sleep(_POLL_INTERVAL_S)
     finally:
-        # Whether the friend finished on its own, ran long, or this block
-        # raised, sweep its process group. On a timeout this is the kill
-        # that hazard #1 exists for. On a clean exit it is just as
-        # necessary: a friend can exit 0 while a descendant it spawned (and
-        # never waited on) is still alive in the same group -- left alone,
-        # that descendant would keep making network calls or writing files
-        # after this round has already been decided. This is also what
-        # unblocks the output-pump threads when a descendant was holding a
-        # pipe open: killing the group closes its copy of the fd.
-        if sys.platform == "win32":
-            # Captured before either cleanup path runs: whether OUR kill is
-            # what stops this process, as opposed to a friend that had
-            # already exited (with its own real exit code) before cleanup
-            # ever got here. A code review found the taskkill fallback
-            # could not tell these apart any other way -- it does not let
-            # this process choose the resulting exit code, so a friend that
-            # answered and was then killed via taskkill looked identical to
-            # one that answered and then genuinely failed with exit 1,
-            # discarding an already-normalized answer as `failed: exit 1`.
-            killed_by_runner = process.poll() is None
-            if job is not None:
-                orphans_suspected = wingroup.terminate(
-                    job, WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE, grace_seconds=KILL_GRACE_SECONDS
-                )
-                wingroup.close(job)
-            else:
-                # Job Object setup failed at spawn time; fall back to
-                # killing just this process's own tree rather than losing
-                # cleanup entirely.
-                orphans_suspected = wingroup.taskkill_tree(process.pid, timeout=KILL_GRACE_SECONDS)
-            # TerminateJobObject/taskkill change what GetExitCodeProcess
-            # reports, but Python's Popen only queries that when told to:
-            # unlike POSIX's `_reap_after_signal`, nothing above this point
-            # calls wait()/poll() after the kill, so `process.returncode`
-            # would otherwise stay None forever -- verified live: a friend
-            # correctly stopped after answering was reported as "exit None"
-            # and treated as a failure.
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=KILL_GRACE_SECONDS)
-            if process.returncode is None:
-                # The wait above timed out: this process's own rundown
-                # (closing handles, unloading DLLs) outlived KILL_GRACE_
-                # SECONDS -- a stalled network share or AV filter driver can
-                # do this even though TerminateJobObject already initiated
-                # termination. Recorded as its own suspected-orphan signal,
-                # independent of wingroup.terminate()'s membership check
-                # above; `killed_after_answering` below treats it the same
-                # as the ordinary sentinel so an answer this runner
-                # deliberately stopped is never reported as "exit None"
-                # merely because rundown was slow.
-                orphans_suspected = True
-        else:
-            orphans_suspected = _terminate_group(process, pgid)
+        reap = _reap_and_drain(launched, pumps, argv)
 
-        for thread in started_threads:
-            thread.join(timeout=_DRAIN_JOIN_S)
-        # A pump thread still alive here, well after the group sweep above
-        # has finished, has nothing left it could still be legitimately
-        # waiting for -- every process we can reach is dead. It being
-        # blocked anyway is itself the evidence: something still holds this
-        # pipe's write end open. That is deliberately used as a second,
-        # independent source for orphans_suspected, not just the group/job
-        # membership check above. A descendant that calls os.setsid() (see
-        # test_setsid_escapee_is_not_reaped) leaves the *original* process
-        # group by definition, so pgid membership can never observe it --
-        # the pipe it forgot to close is the only externally visible trace
-        # of it this process has.
-        # stdin counts too. It was excluded, so a descendant holding fd 0
-        # open without reading it -- while stdout and stderr reached EOF,
-        # the shape of a daemon started with its output redirected --
-        # produced a stdin pump that was detected (it warns, below) and then
-        # never asked to stop. Its non-blocking write loop polls a
-        # stop_event nobody set, so the thread and the artifact-sized prompt
-        # it pins leaked for the life of the process. It is the same
-        # evidence of a surviving descendant as the other two: a setsid()
-        # escapee cannot be seen by the pgid check, and the pipe it forgot
-        # to close is the only trace left.
-        if any(thread.is_alive() for thread in started_threads):
-            orphans_suspected = True
-            stop_event.set()
-            for thread in started_threads:
-                thread.join(timeout=_DRAIN_JOIN_S)
-        for thread in started_threads:
-            if thread.is_alive():
-                # Should not happen given the design above (a selector-
-                # polled non-blocking read always returns to check
-                # stop_event within _POLL_INTERVAL_S) -- recorded rather
-                # than left to leak silently if it ever does.
-                warnings.warn(
-                    f"spawn: {thread.name} pump thread for {argv!r} did not exit",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-
-    stdout = "".join(stdout_chunks)
-    stderr = "".join(stderr_chunks)
-    # The joined string and the chunk list hold the same bytes twice, and the
-    # lists are dead from here on. Dropping them halves peak footprint at the
-    # exact moment it is highest -- which matters most for the flooding friend
-    # this ceiling exists for.
-    stdout_chunks.clear()
-    stderr_chunks.clear()
-    duration = time.monotonic() - started
-
-    # Output that hit the ceiling is truncated, so it is not a candidate for
-    # repair -- the same rule a timeout already follows, and for the same
-    # reason: a partial answer that happens to parse would be reported as a
-    # whole one. Checked before `timed_out` because a flooding friend often
-    # trips both, and the ceiling is the more specific diagnosis.
-    # Only a STDOUT overflow discards the answer. One event used to be
-    # shared by both pumps, so a friend that answered correctly on stdout and
-    # merely chattered on stderr had its valid answer thrown away unparsed --
-    # nothing reads stderr for content, so its truncation cannot make the
-    # answer wrong. A stderr overflow is recorded and the answer still goes
-    # through normalize() below.
-    # A stdout pipe that failed mid-stream is truncated for a reason nobody
-    # chose, which is exactly the condition the ceiling and the timeout both
-    # refuse to parse. Checked with overflow, before any parsing.
-    if stdout_failed.is_set():
-        return SpawnResult(
-            argv,
-            process.returncode,
-            stdout,
-            stderr,
-            duration,
-            timed_out,
-            NormalizeResult(None, ["stdout stream failed before it ended"], False),
-            "stdout stream failed",
-            orphans_suspected,
-            stopped_after_answer=answered,
-            output_truncated=True,
-        )
-    if stdout_overflow.is_set():
-        return SpawnResult(
-            argv,
-            process.returncode,
-            stdout,
-            stderr,
-            duration,
-            timed_out,
-            NormalizeResult(None, ["stdout exceeded the byte ceiling"], False),
-            f"stdout exceeded {max_output_bytes} bytes",
-            orphans_suspected,
-            stopped_after_answer=answered,
-            output_truncated=True,
-        )
-    # Timeout wins over parsing: truncated output from a killed process is
-    # not a candidate for repair, it is simply a failed round.
-    if timed_out:
-        return SpawnResult(
-            argv,
-            process.returncode,
-            stdout,
-            stderr,
-            duration,
-            True,
-            NormalizeResult(None, ["killed on timeout"], False),
-            "timeout",
-            orphans_suspected,
-            stopped_after_answer=answered,
-        )
-    # An abort is not a timeout (timed_out stays False -- nothing here
-    # timed out on its own) and, like a timeout, its output is never a
-    # candidate for repair: the process was killed mid-run by request, not
-    # because it finished and produced something unusable.
-    if aborted:
-        return SpawnResult(
-            argv,
-            process.returncode,
-            stdout,
-            stderr,
-            duration,
-            False,
-            NormalizeResult(None, ["aborted"], False),
-            "aborted",
-            orphans_suspected,
-            stopped_after_answer=answered,
-        )
-
-    result = normalize(
-        stdout, envelope=envelope, structured_output=structured_output, contract=contract
-    )
-    failure_reason = None
-    # A friend we stopped ourselves cannot be judged by its exit code: the
-    # code IS our signal. `answered` means the wait loop broke because the
-    # answer was already complete, and the group sweep below it then killed
-    # a still-running process -- so a negative (signal) code here is this
-    # module's own doing, not the friend's verdict. Reporting it as `exit
-    # -15` discarded a payload that had already normalized successfully,
-    # turning agy's answer-then-hang path from a slow success into a fast
-    # failure. Restricted to negative codes on purpose: a friend that
-    # exited nonzero ON ITS OWN in the same instant is still a failure, and
-    # that is a real exit status rather than a signal we sent.
-    #
-    # Windows has no negative-return-code-means-signalled convention. Its
-    # primary signal is `killed_by_runner`, captured in the cleanup `finally`
-    # above from whether the process was still running the moment cleanup
-    # began: a friend that answered and was then killed via the taskkill
-    # fallback does not let this process choose the resulting exit code (it
-    # is whatever taskkill produces, commonly 1), so a code review found the
-    # exit-code-only version of this check could not tell that case apart
-    # from a friend that answered and then genuinely failed with exit 1 --
-    # discarding an already-normalized answer as a false failure. The
-    # sentinel/None check is kept as a second, independent signal: a friend
-    # that had already exited on its own in the same instant keeps ITS code
-    # (termination of an empty job changes nothing for it to report), and
-    # `returncode is None` covers the post-termination process.wait() above
-    # itself timing out on a rundown slower than KILL_GRACE_SECONDS, which
-    # used to leave returncode None forever and report a validly-answered
-    # friend as `failed: exit None` -- the exact regression this sentinel
-    # exists to prevent. orphans_suspected is already set above for that
-    # case, so it is not reported as a silent success either.
-    if _WINDOWS:
-        killed_after_answering = answered and (
-            killed_by_runner or process.returncode in (None, WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE)
-        )
-    else:
-        killed_after_answering = (
-            answered and process.returncode is not None and process.returncode < 0
-        )
-    if process.returncode != 0 and not killed_after_answering:
-        failure_reason = f"exit {process.returncode}"
-    elif not result.succeeded:
-        failure_reason = "; ".join(result.errors) or "unusable output"
-    # Only on the failure path: envelope_error must never turn a working
-    # answer into a failure.
-    provider_error = (
-        envelope_error(stdout, envelope)
-        if failure_reason is not None and envelope is not None
-        else None
-    )
-    return SpawnResult(
+    return _assemble_result(
         argv,
-        process.returncode,
-        stdout,
-        stderr,
-        duration,
-        False,
-        result,
-        failure_reason,
-        orphans_suspected,
-        stopped_after_answer=answered,
-        provider_error=provider_error,
-        output_truncated=stderr_overflow.is_set() or stderr_failed.is_set(),
+        launched.process,
+        pumps,
+        monitor,
+        reap,
+        started,
+        envelope=envelope,
+        structured_output=structured_output,
+        contract=contract,
+        max_output_bytes=max_output_bytes,
     )

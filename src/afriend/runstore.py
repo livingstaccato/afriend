@@ -6,11 +6,14 @@ review the tool's own scratch files as part of the diff under review.
 """
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
+import sys
 from typing import IO, Any
 
 from . import filelock
@@ -20,13 +23,14 @@ from .ids import validate_friend_name
 from .ledger import Ledger
 from .outcomes import json_node_count
 from .secureio import (
+    FILE_MODE,
     repair_private_tree,
     secure_copy,
     secure_create_bytes,
     secure_init_root,
     secure_mkdir,
+    secure_open_directory,
     secure_open_read,
-    secure_open_write,
     secure_read_bytes,
     secure_read_text,
     secure_regular_exists,
@@ -114,8 +118,8 @@ class RunStore:
         exactly that lifetime.
         """
         lock_path = self.run_dir / ".lock"
-        descriptor = secure_open_write(lock_path, root=self.root)
-        self._lock_handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        descriptor = self._open_lock_fd(lock_path)
+        self._lock_handle = os.fdopen(descriptor, "r+", encoding="utf-8")
         try:
             filelock.lock_exclusive(self._lock_handle.fileno(), blocking=False)
         except OSError as exc:
@@ -126,8 +130,48 @@ class RunStore:
                 "Two runs writing one directory duplicate ledger records and "
                 "overwrite each other's output; wait for the other to finish."
             ) from exc
+        self._lock_handle.seek(0)
+        os.ftruncate(self._lock_handle.fileno(), 0)
         self._lock_handle.write(f"{os.getpid()}\n")
         self._lock_handle.flush()
+
+    def _open_lock_fd(self, lock_path: Path) -> int:
+        """Open .lock with O_RDWR|O_CREAT (never O_TRUNC) beneath validated run_dir."""
+        flags = os.O_RDWR | os.O_CREAT
+        if sys.platform == "win32":
+            secure_validate_directory(self.run_dir, root=self.root)
+            try:
+                info = os.lstat(lock_path)
+            except FileNotFoundError:
+                info = None
+            if info is not None and (
+                stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) != 0
+            ):
+                raise OSError(
+                    errno.ELOOP, "lock path is a symlink or reparse point", str(lock_path)
+                )
+            descriptor = os.open(lock_path, flags | getattr(os, "O_BINARY", 0), FILE_MODE)
+        else:
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            dir_fd = secure_open_directory(self.run_dir, root=self.root)
+            try:
+                descriptor = os.open(lock_path.name, flags, FILE_MODE, dir_fd=dir_fd)
+            finally:
+                os.close(dir_fd)
+            try:
+                os.fchmod(descriptor, FILE_MODE)
+            except BaseException:
+                os.close(descriptor)
+                raise
+        try:
+            st = os.fstat(descriptor)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        if not stat.S_ISREG(st.st_mode):
+            os.close(descriptor)
+            raise OSError(errno.ELOOP, "lock file must be regular", str(lock_path))
+        return descriptor
 
     def release_lock(self) -> None:
         if self._lock_handle is not None:
@@ -273,14 +317,14 @@ class RunStore:
         with contextlib.suppress(OSError):
             secure_sync_directory(self.run_dir, root=self.root)
 
-    def write_terminal_artifacts(self, meta: dict[str, Any], report: str) -> None:
-        """Commit terminal run.json and report.md as one rollback-safe pair.
+    def write_run_artifacts(self, meta: dict[str, Any], report: str) -> None:
+        """Commit run.json and report.md as one rollback-safe atomic pair.
 
         Both payloads are serialized and staged before either public file is
         replaced. The report is replaced first, so a process can never expose
-        terminal run.json beside the old waiting report. If the second replace
-        fails, the staged old report is restored before the original exception
-        is re-raised.
+        updated run.json beside a stale report. If the second replace fails,
+        the staged old report is restored before the original exception is
+        re-raised.
         """
         json_node_count(meta)
         metadata = json.dumps(meta, indent=2, sort_keys=True)
@@ -317,6 +361,10 @@ class RunStore:
             for path in staged:
                 with contextlib.suppress(OSError):
                     secure_unlink(path, root=self.root)
+
+    def write_terminal_artifacts(self, meta: dict[str, Any], report: str) -> None:
+        """Commit terminal run.json and report.md as one rollback-safe pair."""
+        self.write_run_artifacts(meta, report)
 
     def write_run_json(self, meta: dict[str, Any]) -> Path:
         json_node_count(meta)

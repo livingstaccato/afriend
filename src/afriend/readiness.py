@@ -19,9 +19,14 @@ from .procio import _pump_output
 from .providerconfig import ProviderPolicy
 from .workspaceassets import validate_workspace_assets
 
+# Ordered by specificity: real Claude Code sets CLAUDE_CODE_SESSION; oh-my-pi
+# sets OMPCODE alongside the compatibility CLAUDECODE=1 marker, so OMPCODE must
+# win over bare CLAUDECODE while CLAUDE_CODE_SESSION still identifies Claude
+# Code launched inside an omp shell.
 HOST_ENV_MARKERS: dict[str, str] = {
-    "CLAUDECODE": "claude",
     "CLAUDE_CODE_SESSION": "claude",
+    "OMPCODE": "omp",
+    "CLAUDECODE": "claude",
     "CODEX_SESSION_ID": "codex",
     "CODEX_THREAD_ID": "codex",
     "CODEX_SANDBOX": "codex",
@@ -89,7 +94,7 @@ def probe_deny_argv(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
-            env=childenv.protect_executable_search(os.environ),
+            env=childenv.build(adapter.env_pass),
         )
     except OSError as exc:
         result = DenyProbeResult(False, f"deny-argv capability probe could not start: {exc}")
@@ -254,6 +259,27 @@ def _row(
     return FriendReadiness(provider, state, reason, where, model)
 
 
+def _batch_launcher_refusal(adapter: Adapter, which: Callable[[str], str | None]) -> str | None:
+    """Why dispatch would refuse this argv-prompt friend's batch launcher.
+
+    `build_argv` raises that refusal mid-round, where it aborts every peer
+    friend already running. Reporting it here keeps doctor honest and lets the
+    run preflight refuse before a run directory exists. Only with the real
+    resolver: an injected `which` names an imaginary executable.
+    """
+    if (
+        sys.platform != "win32"
+        or which is not execresolve.safe_which
+        or adapter.prompt_mode == "stdin"
+    ):
+        return None
+    try:
+        execresolve.friend_launcher(adapter.name, adapter.binary, prompt_in_argv=True)
+    except UsageError as exc:
+        return str(exc)
+    return None
+
+
 def assess_all(
     registry: Mapping[str, Adapter],
     provider_policy: ProviderPolicy,
@@ -397,6 +423,10 @@ def assess_all(
                 )
                 continue
             where = executable
+            refusal = _batch_launcher_refusal(adapter, which)
+            if refusal is not None:
+                rows[name] = _row(name, ReadinessState.UNAVAILABLE, refusal, where, setting.model)
+                continue
 
         if (
             authority_policy is not None

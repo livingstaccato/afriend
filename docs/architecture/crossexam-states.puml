@@ -62,7 +62,7 @@ UP --> C : a judge changed its mind
 UP --> DIS : same verdict set from\nworking judges, two rounds running
 IN --> C : the missing judge reported
 
-SUP --> [*] : successor **c-NNNN@2**\nenters the next round as *contested*
+SUP --> [*] : successor **c-NNNN@2**\nenters the next round as //contested//
 
 note bottom of SU
   Not a pass. The judges agreed

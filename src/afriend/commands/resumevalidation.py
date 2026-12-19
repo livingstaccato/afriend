@@ -11,6 +11,7 @@ from typing import Any
 
 from ..errors import UsageError
 from ..outcomes import json_node_count
+from ..runmeta_contract import JUDGING_MODES
 from ..trust import MODEL_RE
 
 _POSITIVE_SETTINGS = frozenset(
@@ -24,7 +25,6 @@ _POSITIVE_SETTINGS = frozenset(
         "max_loop_iterations",
     }
 )
-_JUDGING_MODES = frozenset({"crossexam", "gate", "loop"})
 
 
 def bounded_metadata_copy(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -88,7 +88,7 @@ def validate_saved_invocation(saved: dict[str, Any]) -> None:
 
     mode = saved.get("mode")
     max_rounds = saved.get("max_rounds")
-    if mode in _JUDGING_MODES and max_rounds is not None and max_rounds < 2:
+    if mode in JUDGING_MODES and max_rounds is not None and max_rounds < 2:
         raise UsageError(
             f"cannot resume: --max-rounds={max_rounds} leaves no judging round for --mode {mode}"
         )

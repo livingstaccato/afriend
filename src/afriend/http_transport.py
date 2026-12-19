@@ -28,6 +28,8 @@ Requests use urllib from the stdlib. The project ships no runtime
 dependencies, and adding one for a single POST would be a poor trade.
 """
 
+import contextlib
+from http.client import HTTPMessage
 import json
 import multiprocessing
 from multiprocessing.connection import Connection
@@ -35,9 +37,9 @@ from multiprocessing.process import BaseProcess
 from pathlib import Path
 import threading
 import time
-from typing import cast
+from typing import IO, cast
 import urllib.error
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 import urllib.request
 
 from .adapters import Adapter, Capability, FriendSpec
@@ -64,8 +66,56 @@ _OLLAMA_RESPONSE_KEY = "response"
 # `gopher://` endpoint slipping through urllib would be a capability the
 # roster was never supposed to grant.
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
-_WireResult = tuple[str, int | None, bytes | str]
+_WireResult = tuple[str, int | None, bytes | str, bool]
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse all HTTP/FTP redirects rather than following untrusted Location headers."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"HTTP redirects are not permitted ({code})",
+            headers,
+            fp,
+        )
+
+
+def _build_opener(url: str) -> urllib.request.OpenerDirector:
+    """Build an opener that blocks redirects and bypasses proxies for loopback hosts."""
+    hostname = (urlparse(url).hostname or "").lower()
+    if hostname in _LOOPBACK_HOSTS:
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _NoRedirectHandler(),
+        )
+    return urllib.request.build_opener(_NoRedirectHandler())
+
+
+def _sanitize_url(url: str) -> str:
+    """Strip userinfo, query parameters, and fragments before logging/recording."""
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return url
+    hostname = parsed.hostname or ""
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    netloc = f"{host_part}:{port}" if port is not None else host_part
+    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
 
 
 def _failure(
@@ -74,6 +124,8 @@ def _failure(
     reason: str,
     status: int | None = None,
     diagnostic: str | None = None,
+    *,
+    orphans_suspected: bool = False,
 ) -> SpawnResult:
     """A SpawnResult for a request that produced no usable answer.
 
@@ -90,7 +142,7 @@ def _failure(
         timed_out=reason == "timeout",
         result=NormalizeResult(None, [reason], False),
         failure_reason=reason,
-        orphans_suspected=False,
+        orphans_suspected=orphans_suspected,
         os_confined=False,
     )
 
@@ -109,10 +161,11 @@ def probe(endpoint: str, timeout_s: float = 2.0) -> bool:
     if parsed.scheme not in _ALLOWED_SCHEMES or not parsed.netloc:
         return False
     root = f"{parsed.scheme}://{parsed.netloc}/"
+    opener = _build_opener(root)
     try:
-        # Scheme is checked against _ALLOWED_SCHEMES above, so this can
-        # never be handed a file:// or similar local-capability URL.
-        with urllib.request.urlopen(root, timeout=timeout_s):
+        # Scheme is checked against _ALLOWED_SCHEMES above, redirects are
+        # disabled, and loopback hosts bypass ambient proxy settings.
+        with opener.open(root, timeout=timeout_s):
             return True
     except urllib.error.HTTPError:
         # Any HTTP status is proof something is listening and speaking HTTP,
@@ -158,8 +211,9 @@ def _request_worker(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    opener = _build_opener(endpoint)
     try:
-        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+        with opener.open(request, timeout=timeout_s) as response:
             send.send(("ok", response.status, response.read(max_response_bytes + 1)))
     except TimeoutError:
         send.send(("timeout", None, "timeout"))
@@ -172,14 +226,16 @@ def _request_worker(
         send.close()
 
 
-def _stop_worker(worker: BaseProcess) -> None:
-    worker.terminate()
+def _stop_worker(worker: BaseProcess) -> bool:
+    """Terminate the HTTP helper process; return True if it survived kill."""
+    with contextlib.suppress(OSError, ValueError):
+        worker.terminate()
     worker.join(0.25)
     if worker.is_alive():
-        worker.kill()
+        with contextlib.suppress(OSError, ValueError):
+            worker.kill()
         worker.join(0.25)
-    if worker.is_alive():
-        raise RuntimeError("HTTP helper survived terminate and kill")
+    return worker.is_alive()
 
 
 def _run_worker(
@@ -199,22 +255,38 @@ def _run_worker(
     )
     worker.start()
     send.close()
+    deadline = time.monotonic() + timeout_s
+    result: _WireResult | None = None
+    orphans = False
     try:
         while True:
             if abort_event is not None and abort_event.is_set():
-                _stop_worker(worker)
-                return ("aborted", None, "aborted")
-            if receive.poll(_ABORT_POLL_S):
+                orphans = _stop_worker(worker)
+                result = ("aborted", None, "aborted", orphans)
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                orphans = _stop_worker(worker)
+                result = ("timeout", None, "timeout", orphans)
+                break
+            if receive.poll(min(_ABORT_POLL_S, remaining)):
                 try:
-                    return cast(_WireResult, receive.recv())
+                    kind, status, data = cast(tuple[str, int | None, bytes | str], receive.recv())
+                    result = (kind, status, data, False)
                 except EOFError:
-                    return ("unreachable", None, "HTTP helper closed without a result")
+                    result = ("unreachable", None, "HTTP helper closed without a result", False)
+                break
             if not worker.is_alive():
-                return ("unreachable", None, "HTTP helper exited without a result")
+                result = ("unreachable", None, "HTTP helper exited without a result", False)
+                break
     finally:
         receive.close()
-        if worker.is_alive():
-            _stop_worker(worker)
+        if worker.is_alive() and _stop_worker(worker):
+            orphans = True
+    assert result is not None
+    if orphans and not result[3]:
+        return (result[0], result[1], result[2], True)
+    return result
 
 
 def run_request(
@@ -240,8 +312,9 @@ def run_request(
     along -- it was the success path, the one that reads an unbounded body,
     that had no ceiling."""
     endpoint = adapter.endpoint
+    safe_endpoint = _sanitize_url(endpoint)
     model = spec.model or ""
-    argv = ["POST", endpoint, model or "<default-model>"]
+    argv = ["POST", safe_endpoint, model or "<default-model>"]
     started = time.monotonic()
 
     parsed = urlparse(endpoint)
@@ -279,13 +352,17 @@ def run_request(
     # ignored it entirely: `urlopen` blocks, so Ctrl-C on a run with an
     # ollama friend sat until the network deadline expired.
     #
-    kind, status, payload_or_reason = _run_worker(
+    kind, status, payload_or_reason, orphans_suspected = _run_worker(
         endpoint, payload, timeout_s, max_response_bytes, abort_event
     )
     if kind == "aborted":
-        return _failure(argv, time.monotonic() - started, "aborted")
+        return _failure(
+            argv, time.monotonic() - started, "aborted", orphans_suspected=orphans_suspected
+        )
     if kind == "timeout":
-        return _failure(argv, time.monotonic() - started, "timeout")
+        return _failure(
+            argv, time.monotonic() - started, "timeout", orphans_suspected=orphans_suspected
+        )
     if kind == "http-error":
         reason = cast(str, payload_or_reason)
         return _failure(
@@ -294,6 +371,7 @@ def run_request(
             f"http {status}",
             status=status,
             diagnostic=f"http {status}: {reason.strip()}",
+            orphans_suspected=orphans_suspected,
         )
     if kind == "unreachable":
         reason = cast(str, payload_or_reason)
@@ -301,7 +379,8 @@ def run_request(
             argv,
             time.monotonic() - started,
             "endpoint unreachable",
-            diagnostic=f"endpoint unreachable: {endpoint} ({reason})",
+            diagnostic=f"endpoint unreachable: {safe_endpoint} ({reason})",
+            orphans_suspected=orphans_suspected,
         )
     raw = cast(bytes, payload_or_reason)
     if len(raw) > max_response_bytes:
@@ -310,6 +389,7 @@ def run_request(
             time.monotonic() - started,
             f"response exceeded {max_response_bytes} bytes",
             status,
+            orphans_suspected=orphans_suspected,
         )
     body = raw.decode("utf-8", errors="replace")
 
@@ -344,6 +424,6 @@ def run_request(
         timed_out=False,
         result=result,
         failure_reason=None if result.succeeded else "unusable output",
-        orphans_suspected=False,
+        orphans_suspected=orphans_suspected,
         os_confined=False,
     )

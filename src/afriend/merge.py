@@ -146,7 +146,10 @@ def canonical_claims(records: Sequence[object]) -> list[Claim]:
 
 
 def next_claim_number(records: Sequence[object]) -> int:
-    """The next claim number that is certainly unused, from the WHOLE ledger.
+    """The highest claim number currently used across the WHOLE ledger (0 if none).
+
+    Callers increment from this high-water mark (`highest + 1`) when minting
+    new claim ids.
 
     Not `len(canonical_claims(...))`. Canonical reconstruction deliberately
     drops claims that were aliased into another, so counting it under-counts

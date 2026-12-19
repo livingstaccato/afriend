@@ -6,13 +6,23 @@ than re-derived (see _dispatch's own docstring below).
 """
 
 import dataclasses
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import threading
-from urllib.parse import urlsplit
-from urllib.request import url2pathname
 
-from . import childenv, execresolve, http_transport, managedruntime, sandbox
+from . import (
+    childenv,
+    cli_homes as cli_homes,
+    execresolve,
+    http_transport,
+    kimihome as kimihome,
+    managedruntime as managedruntime,
+    providerruntime,
+    sandbox,
+)
 from .adapters import Adapter, Capability, FriendSpec, build_argv, place_extra_args
 from .authority import (
     DENY_ALL,
@@ -48,6 +58,9 @@ KILL_GRACE_S = 60
 # figure is verified against. Comfortably under that limit so the downgrade
 # is visible before a real dispatch would fail, not only after.
 PROMPT_ARGV_WARN_BYTES = 100_000
+# Windows caps the whole CreateProcess command line at 32,767 characters, so
+# an argv prompt fails there far sooner than on Linux.
+PROMPT_ARGV_WARN_CHARS_WINDOWS = 30_000
 STDERR_TAIL_CHARS = 200
 
 
@@ -62,6 +75,20 @@ def argv_size_warning(spec_name: str, adapter: "Adapter", prompt_text: str) -> s
     """
     if spec_name.startswith("fake") or adapter.prompt_mode == "stdin":
         return None
+    if sys.platform == "win32":
+        # CreateProcess counts UTF-16 code units of the serialized command
+        # line: a non-BMP character is two, and quoting escapes every `"`.
+        # The threshold leaves the rest of the cap for launcher and flags.
+        units = len(subprocess.list2cmdline([prompt_text]).encode("utf-16-le")) // 2
+        if units <= PROMPT_ARGV_WARN_CHARS_WINDOWS:
+            return None
+        return (
+            f"{spec_name}: prompt is {units} UTF-16 characters and "
+            f"{adapter.name} passes it as a single argv element "
+            f"(prompt_mode={adapter.prompt_mode!r}); Windows caps the whole "
+            "command line at 32,767 characters, so this friend's dispatch may "
+            "fail with 'The filename or extension is too long' (WinError 206)."
+        )
     prompt_bytes = len(prompt_text.encode("utf-8"))
     if prompt_bytes <= PROMPT_ARGV_WARN_BYTES:
         return None
@@ -125,7 +152,7 @@ _AUTOLINK_SCHEME_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*)://")
 _AUTOLINK_WWW_RE = re.compile(r"(?i)\bwww\.")
 _ACTIVE_URI_SCHEME_RE = re.compile(r"(?i)\b(javascript|vbscript|data):")
 _ANSI_ESCAPE_RE = re.compile(
-    r"(?:\x1b\]|\x9d).*?(?:\x07|\x1b\\|\x9c)"
+    r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|\x1b[@-_]",
     re.DOTALL,
@@ -295,6 +322,8 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
+    runtime = providerruntime.runtime_for(spec.cli)
+    confined_setup: providerruntime.ConfinedSetup | None = None
     if spec.cli == "fake":
         # A spec with cli == "fake" only ever comes from
         # cliargs._specs_from_flags, which refuses to build one unless
@@ -391,6 +420,7 @@ def _dispatch(
         # authenticates under this allowlist, because their credentials are
         # files under HOME rather than variables.
         child_env = childenv.build(adapter.env_pass, pass_env)
+        runtime.prepare_unconfined_env(child_env, os.environ)
         # A read-only mode of its own stops a friend WRITING and says
         # nothing about what it may READ, so a self-confining CLI can still
         # open ~/.ssh. `sandbox_confine` is how an adapter opts into OS
@@ -453,50 +483,23 @@ def _dispatch(
                 # "Failed to read output schema file". opencode never hit it
                 # because it declares no schema flag.
                 inputs = tuple(str(f) for f in (prompt_file, schema_file) if f and Path(f).exists())
-                adapter_reads = adapter.sandbox_read
-                if spec.cli == "pi":
-                    inputs += managedruntime.pi_node_reads(child_env, cwd, executable)
-                    # Pi's state redirect changes its credential paths, not
-                    # just its environment. Keep the grants to two files,
-                    # replacing default credentials rather than exposing both
-                    # profiles. Pi expands ~/ and file URLs, but not $VARS.
-                    state_dir = child_env.get("PI_CODING_AGENT_DIR") or "~/.pi/agent"
-                    if state_dir == "~":
-                        state_dir = str(Path.home())
-                    elif state_dir.startswith("~/"):
-                        state_dir = str(Path.home() / state_dir[2:].lstrip("/"))
-                    elif state_dir.startswith("file://"):
-                        state_dir = url2pathname(urlsplit(state_dir).path)
-                    state_path = Path(state_dir)
-                    if not state_path.is_absolute():
-                        state_path = (cwd / state_path).resolve()
-                        child_env["PI_CODING_AGENT_DIR"] = str(state_path)
-                    # Runtime grants preserve literal $ signs. A malformed
-                    # directory endpoint must never become a subtree grant.
-                    inputs += tuple(
-                        str(state_path / name)
-                        for name in ("auth.json", "models.json")
-                        if not (state_path / name).is_dir()
-                    )
-                    adapter_reads = tuple(
-                        p
-                        for p in adapter_reads
-                        if p not in {"~/.pi/agent/auth.json", "~/.pi/agent/models.json"}
-                    )
                 # Created before the policy is built: the write grant below
                 # resolves the path, and on macOS an isolation directory is
                 # reached through a symlink -- resolving a path whose leaf
                 # does not exist yet would grant the unresolved form the
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
+                confined_setup = runtime.prepare_confined(
+                    adapter, child_env, cwd, executable, private_root
+                )
                 private_env = childenv.private_dirs(private_root)
                 policy = sandbox.policy_for(
                     cwd,
                     adapter.binary,
-                    adapter_reads,
+                    confined_setup.adapter_reads,
                     adapter.sandbox_write,
                     workdir_writable=not adapter.sandbox_readonly_workdir,
-                    runtime_read=inputs,
+                    runtime_read=inputs + confined_setup.extra_reads,
                     runtime_write=(str(private_root),),
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
@@ -529,21 +532,7 @@ def _dispatch(
                 # comment said self-confining CLIs were excluded here, which
                 # stopped being true the moment one of them opted in.
                 child_env.update(private_env)
-                # opencode v2.1.4 resolves its config from
-                # $XDG_CONFIG_HOME/opencode/, which private_env just
-                # redirected to an empty scratch dir -- hiding the Verda
-                # provider block and every credential the operator configured.
-                # Setting OPENCODE_CONFIG_DIR to the real path (already
-                # mounted read-only via sandbox_read) makes opencode find its
-                # config regardless of the XDG redirect. Only set when the
-                # operator has not already supplied one: an explicit
-                # OPENCODE_CONFIG_DIR is preserved by childenv.build and must
-                # not be overwritten.
-                if spec.cli == "opencode" and "OPENCODE_CONFIG_DIR" not in child_env:
-                    for read_path in adapter.sandbox_read:
-                        if read_path.endswith(".config/opencode"):
-                            child_env["OPENCODE_CONFIG_DIR"] = str(Path(read_path).expanduser())
-                            break
+                child_env.update(confined_setup.env_overrides)
         # Two things withdraw read-only, and both used to test `spec.cli !=
         # "fake"` and perform the same `dataclasses.replace` separately --
         # while the first also re-looked-up an `adapter` already bound on
@@ -575,17 +564,30 @@ def _dispatch(
             check_denied_values(extra_args)
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
-    outcome = run_process(
-        argv,
-        stdin_text,
-        spec.timeout + KILL_GRACE_S,
-        cwd,
-        abort_event=abort_event,
-        envelope=envelope,
-        structured_output=structured_output,
-        contract=contract,
-        env=child_env,
-    )
+    cleanup_error: str | None = None
+    try:
+        if confined_setup is not None:
+            runtime.seed_before_launch(confined_setup, os.environ)
+        outcome = run_process(
+            argv,
+            stdin_text,
+            spec.timeout + KILL_GRACE_S,
+            cwd,
+            abort_event=abort_event,
+            envelope=envelope,
+            structured_output=structured_output,
+            contract=contract,
+            env=child_env,
+        )
+    finally:
+        # Any seeded home holds copied provider keys and tokens, and anything
+        # in the sandbox could have copied them anywhere it may write -- which
+        # is the whole private root. Removed now, not with the round, so
+        # --keep never retains them; a failure is reported, never swallowed.
+        if confined_setup is not None:
+            cleanup_error = runtime.cleanup_after_launch(confined_setup)
+    if cleanup_error is not None:
+        outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
         if marker is not None:

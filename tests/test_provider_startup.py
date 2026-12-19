@@ -50,6 +50,13 @@ REJECTIONS = [
         1,
         'Error: Invalid mode "afriend-startup-invalid". Valid values: text, json, rpc\n',
     ),
+    (
+        # Captured from kimi 2.5.0 (commander) on 2026-11-04.
+        "kimi",
+        1,
+        "error: option '--output-format <format>' argument 'afriend-startup-invalid' "
+        "is invalid. Allowed choices are text, stream-json.\n",
+    ),
 ]
 
 
@@ -295,3 +302,34 @@ def test_opencode_accepts_only_its_previously_measured_help_prefix(tmp_path):
             diagnostic_regex=MODULE.PROVIDERS["opencode"]["rejection_regex"],
             diagnostic_prefix="different unmeasured help",
         )
+
+
+def test_startup_stages_workspace_assets_before_any_launch(monkeypatch, tmp_path):
+    # kimi 2.5.0 on Windows CI: `--agent-file` is read even with `--help`, so an
+    # unstaged reviewer profile failed the gate with ENOENT before parsing.
+    seen = []
+
+    def fake_launch(command, cwd, env, **kwargs):
+        seen.append((cwd / ".afriend-kimi/afriend-reviewer.md").is_file())
+        raise MODULE.StartupFailure("stop", {"argv": command})
+
+    monkeypatch.setattr(MODULE.execresolve, "safe_which", lambda name: sys.executable)
+    monkeypatch.setattr(MODULE, "check_launch", fake_launch)
+    assert MODULE.main(["--provider", "kimi", "--out", str(tmp_path)]) == 1
+    assert seen == [True]
+
+
+def test_startup_can_be_rerun_into_the_same_out_directory(monkeypatch, tmp_path):
+    # Staging refuses an existing target; reproducing a CI failure locally
+    # reruns with the same --out, which must not fail before any launch.
+    seen = []
+
+    def fake_launch(command, cwd, env, **kwargs):
+        seen.append((cwd / ".afriend-kimi/afriend-reviewer.md").is_file())
+        raise MODULE.StartupFailure("stop", {"argv": command})
+
+    monkeypatch.setattr(MODULE.execresolve, "safe_which", lambda name: sys.executable)
+    monkeypatch.setattr(MODULE, "check_launch", fake_launch)
+    for _ in range(2):
+        assert MODULE.main(["--provider", "kimi", "--out", str(tmp_path)]) == 1
+    assert seen == [True, True]

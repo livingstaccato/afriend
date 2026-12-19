@@ -4,6 +4,7 @@ import argparse
 from collections.abc import Iterator
 import contextlib
 from datetime import UTC, datetime, timedelta
+import errno
 import json
 import os
 from pathlib import Path
@@ -17,20 +18,41 @@ from .. import filelock
 from ..errors import UsageError
 from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
 from ..runstore import default_root
-from ..secureio import secure_open_directory, secure_open_read, secure_open_write, secure_read_bytes
+from ..secureio import (
+    secure_open_append,
+    secure_open_directory,
+    secure_open_read,
+    secure_read_bytes,
+    secure_validate_directory,
+)
 from . import status
 
 _TIMESTAMP_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z")
 _MODES = frozenset({"report", "crossexam", "gate", "loop"})
 _ROOT_LOCK_NAME = ".afriend-runs-prune.lock"
+_STAGING_PREFIX = ".afriend-prune-"
+_MAX_REMOVE_DEPTH = 128
+_DIR_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 
 def _root(out: str | None) -> Path:
-    return (Path(out) if out else default_root()).absolute()
+    return (Path(out) if out else default_root()).resolve()
 
 
 def _directory_names(root: Path) -> tuple[list[str], list[str]]:
-    """List root children from an opened descriptor, never following a child."""
+    """List root children safely without following symlinks or reparse points."""
+    if sys.platform == "win32":
+        try:
+            secure_validate_directory(root, root=root)
+        except FileNotFoundError:
+            return [], []
+        except OSError:
+            return [], [f"cannot inspect run root {root}"]
+        try:
+            with os.scandir(root) as entries:
+                return sorted(entry.name for entry in entries), []
+        except OSError:
+            return [], [f"cannot list run root {root}"]
     try:
         descriptor = secure_open_directory(root, root=root)
     except FileNotFoundError:
@@ -96,8 +118,7 @@ def _has_run_artifact(run_dir: Path, *, root: Path) -> bool:
 def _record(root: Path, name: str) -> dict[str, object] | None:
     """Build one deliberately small inventory row, or reject a non-run."""
     run_dir = root / name
-    descriptor = secure_open_directory(run_dir, root=root)
-    os.close(descriptor)
+    secure_validate_directory(run_dir, root=root)
     if not _has_run_artifact(run_dir, root=root):
         return None
     summary = status.summarize(run_dir, root=root)
@@ -133,7 +154,7 @@ def _inventory(root: Path) -> tuple[list[dict[str, object]], list[str]]:
     names, warnings = _directory_names(root)
     records: list[dict[str, object]] = []
     for name in names:
-        if name == _ROOT_LOCK_NAME:
+        if name == _ROOT_LOCK_NAME or name.startswith(_STAGING_PREFIX):
             continue
         try:
             record = _record(root, name)
@@ -202,29 +223,119 @@ def prune_candidates(root: Path, *, older_than_days: int) -> list[dict[str, obje
     """Return safely selectable runs for callers that need a preview."""
     if older_than_days < 0:
         raise ValueError("older_than_days must be non-negative")
-    return _candidates(root.absolute(), older_than_days=older_than_days)[0]
+    return _candidates(root.resolve(), older_than_days=older_than_days)[0]
+
+
+def _open_child_dir_for_remove(parent_fd: int, name: str) -> int:
+    try:
+        child = os.open(name, _DIR_OPEN_FLAGS, dir_fd=parent_fd)
+    except PermissionError:
+        info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode):
+            raise OSError(errno.ELOOP, "refusing to chmod non-directory", name) from None
+        os.chmod(name, 0o700, dir_fd=parent_fd)
+        child = os.open(name, _DIR_OPEN_FLAGS, dir_fd=parent_fd)
+    try:
+        os.fchmod(child, 0o700)
+    except BaseException:
+        os.close(child)
+        raise
+    return child
 
 
 def _remove_tree(descriptor: int) -> None:
-    """Unlink a run tree by file descriptor without ever traversing symlinks."""
-    for entry in os.scandir(descriptor):
-        try:
-            info = entry.stat(follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            child = os.open(
-                entry.name,
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-                dir_fd=descriptor,
-            )
+    """Iteratively unlink a run tree by file descriptor without traversing symlinks."""
+    os.fchmod(descriptor, 0o700)
+    # Stack entries: (dir_fd, parent_fd_or_None, dir_name_or_None, pending_names)
+    # Only pushed child descriptors (parent_fd is not None) are owned/closed here.
+    stack: list[tuple[int, int | None, str | None, list[str]]] = [
+        (descriptor, None, None, list(os.listdir(descriptor)))
+    ]
+    try:
+        while stack:
+            current_fd, parent_fd, dir_name, names = stack[-1]
+            if not names:
+                stack.pop()
+                if parent_fd is not None and dir_name is not None:
+                    os.close(current_fd)
+                    os.rmdir(dir_name, dir_fd=parent_fd)
+                continue
+            name = names.pop()
             try:
-                _remove_tree(child)
-            finally:
-                os.close(child)
-            os.rmdir(entry.name, dir_fd=descriptor)
-        else:
-            os.unlink(entry.name, dir_fd=descriptor)
+                info = os.stat(name, dir_fd=current_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                if len(stack) >= _MAX_REMOVE_DEPTH:
+                    raise OSError(
+                        errno.ELOOP,
+                        f"run tree exceeds maximum removal depth ({_MAX_REMOVE_DEPTH})",
+                        name,
+                    )
+                child = _open_child_dir_for_remove(current_fd, name)
+                try:
+                    child_names = list(os.listdir(child))  # noqa: PTH208
+                except BaseException:
+                    os.close(child)
+                    raise
+                stack.append((child, current_fd, name, child_names))
+            else:
+                os.unlink(name, dir_fd=current_fd)
+    finally:
+        for fd, parent_fd, _dir_name, _names in reversed(stack):
+            if parent_fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+
+def _remove_tree_windows(path: Path) -> None:
+    """Iteratively remove a staged run directory on Windows without following reparse points."""
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) != 0:
+        raise OSError(errno.ELOOP, "refusing to traverse symlink or reparse point", str(path))
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError(errno.ENOTDIR, "staged run path is not a directory", str(path))
+    # Stack entries: (directory_path, depth, expanded)
+    stack: list[tuple[Path, int, bool]] = [(path, 1, False)]
+    while stack:
+        current, depth, expanded = stack.pop()
+        if expanded:
+            current.rmdir()
+            continue
+        with contextlib.suppress(OSError):
+            current.chmod(stat.S_IRWXU)
+        stack.append((current, depth, True))
+        with os.scandir(current) as entries:
+            for entry in entries:
+                entry_path = Path(entry.path)
+                try:
+                    entry_info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISLNK(entry_info.st_mode):
+                    with contextlib.suppress(OSError):
+                        entry_path.chmod(stat.S_IWRITE | stat.S_IREAD)
+                    try:
+                        entry_path.unlink()
+                    except IsADirectoryError:
+                        entry_path.rmdir()
+                    continue
+                if getattr(entry_info, "st_reparse_tag", 0) != 0:
+                    raise OSError(
+                        errno.ELOOP, "refusing to traverse reparse point", str(entry_path)
+                    )
+                if stat.S_ISDIR(entry_info.st_mode):
+                    if depth >= _MAX_REMOVE_DEPTH:
+                        raise OSError(
+                            errno.ELOOP,
+                            f"run tree exceeds maximum removal depth ({_MAX_REMOVE_DEPTH})",
+                            str(entry_path),
+                        )
+                    stack.append((entry_path, depth + 1, False))
+                else:
+                    with contextlib.suppress(OSError):
+                        entry_path.chmod(stat.S_IWRITE | stat.S_IREAD)
+                    entry_path.unlink()
 
 
 def _same_open_directory(parent: int, name: str, child: int) -> bool:
@@ -240,7 +351,7 @@ def _same_open_directory(parent: int, name: str, child: int) -> bool:
 def _staging_name(parent: int) -> str:
     """Create an empty, root-anchored directory for one atomic rename."""
     for _attempt in range(8):
-        name = f".afriend-prune-{secrets.token_hex(16)}"
+        name = f"{_STAGING_PREFIX}{secrets.token_hex(16)}"
         try:
             os.mkdir(name, 0o700, dir_fd=parent)
         except FileExistsError:
@@ -271,7 +382,7 @@ def _stage_candidate(parent: int, name: str, child: int) -> str | None:
 @contextlib.contextmanager
 def _root_prune_lock(root: Path) -> Iterator[bool]:
     """Serialize prune revalidation and removal for this run root."""
-    descriptor = secure_open_write(root / _ROOT_LOCK_NAME, root=root)
+    descriptor = secure_open_append(root / _ROOT_LOCK_NAME, root=root)
     try:
         try:
             filelock.lock_exclusive(descriptor, blocking=False)
@@ -285,17 +396,55 @@ def _root_prune_lock(root: Path) -> Iterator[bool]:
         os.close(descriptor)
 
 
+def _delete_windows(root: Path, name: str, *, older_than_days: int) -> bool:
+    """Revalidate, stage, and remove one candidate on Windows."""
+    run_dir = root / name
+    with _root_prune_lock(root) as holds_root_lock:
+        if not holds_root_lock:
+            return False
+        try:
+            descriptor = secure_open_append(run_dir / ".lock", root=root)
+        except OSError:
+            return False
+        try:
+            try:
+                filelock.lock_exclusive(descriptor, blocking=False)
+            except BlockingIOError:
+                return False
+            cutoff = datetime.now(UTC) - timedelta(days=older_than_days)
+            current = _record(root, name)
+            if current is None:
+                return False
+            meta = _metadata(run_dir, root=root)
+            if not _eligible(current, meta, cutoff=cutoff):
+                return False
+        finally:
+            with contextlib.suppress(OSError):
+                filelock.unlock(descriptor)
+            os.close(descriptor)
+        # On Windows a directory cannot be renamed while a file inside it is
+        # open. Revalidate under the root prune lock, rename atomically to a
+        # unique staging path, and delete without following reparse points.
+        secure_validate_directory(run_dir, root=root)
+        staging = root / f"{_STAGING_PREFIX}{secrets.token_hex(16)}"
+        run_dir.rename(staging)
+        _remove_tree_windows(staging)
+        return True
+
+
 def _delete(root: Path, record: dict[str, object], *, older_than_days: int) -> bool:
     """Revalidate and remove one candidate while holding its writer lock."""
     name = record["id"]
     assert isinstance(name, str)
     run_dir = root / name
     try:
+        if sys.platform == "win32":
+            return _delete_windows(root, name, older_than_days=older_than_days)
         with _root_prune_lock(root) as holds_root_lock:
             if not holds_root_lock:
                 return False
             try:
-                descriptor = secure_open_write(run_dir / ".lock", root=root)
+                descriptor = secure_open_append(run_dir / ".lock", root=root)
             except OSError:
                 return False
             try:

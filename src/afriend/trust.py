@@ -67,6 +67,7 @@ DENIED_FLAGS = frozenset(
         "--dangerously-bypass-hook-trust",
         "--approve-for-me",
         "--auto",
+        "--full-auto",
         "--yolo",
         "-y",
     }
@@ -77,6 +78,26 @@ DENIED_SANDBOX_VALUES = frozenset({"danger-full-access", "workspace-write"})
 # stay permitted (acceptEdits still requires read confirmation and never
 # touches shell/bash tools without asking).
 DENIED_PERMISSION_MODES = frozenset({"bypassPermissions", "dontAsk"})
+DENIED_APPROVAL_POLICIES = frozenset({"never", "on-failure", "on-request"})
+
+
+def _check_config_override(assignment: str) -> None:
+    """Reject `-c`/`--config` overrides that relax sandbox_mode or approval_policy."""
+    key, sep, raw_value = assignment.partition("=")
+    if not sep:
+        return
+    normalized_key = key.strip().split(".")[-1].strip().strip('"').strip("'")
+    normalized_value = raw_value.strip().strip('"').strip("'")
+    if normalized_key == "sandbox_mode" and normalized_value in DENIED_SANDBOX_VALUES:
+        raise UsageError(
+            f"refusing to run: config override {key.strip()}={normalized_value!r} "
+            "grants write access"
+        )
+    if normalized_key == "approval_policy" and normalized_value in DENIED_APPROVAL_POLICIES:
+        raise UsageError(
+            f"refusing to run: config override {key.strip()}={normalized_value!r} "
+            "weakens approval prompts"
+        )
 
 
 def validate_roster_entry(entry: dict[str, Any]) -> dict[str, Any]:
@@ -131,26 +152,40 @@ def check_denied_values(argv: list[str], *, allow_outer_readonly: bool = False) 
     review workdir read-only. It is never used to inspect operator extra args.
     """
     for index, token in enumerate(argv):
-        # A real CLI (e.g. codex, built on clap) accepts both `--flag value`
-        # and `--flag=value`. Partitioning once up front and checking the
-        # flag name against every denied set means the combined-token
-        # spelling can never slip past a check written for the
-        # space-separated form.
-        flag, _, inline_value = token.partition("=")
+        # A real CLI (e.g. codex, built on clap) accepts `--flag value`,
+        # `--flag=value`, and attached short options (`-svalue`, `-ckey=val`).
+        flag, separator, inline_value = token.partition("=")
         if flag in DENIED_FLAGS:
             raise UsageError(f"refusing to run: {flag} disables the sandbox this tool relies on")
         if flag in ("-s", "--sandbox"):
-            value = inline_value or (argv[index + 1] if index + 1 < len(argv) else "")
+            value = (
+                inline_value if separator else (argv[index + 1] if index + 1 < len(argv) else "")
+            )
             if value in DENIED_SANDBOX_VALUES and not (
                 allow_outer_readonly and value == "danger-full-access"
             ):
                 raise UsageError(f"refusing to run: sandbox mode {value!r} grants write access")
+        elif token.startswith("-s") and len(token) > 2 and not token.startswith("--"):
+            attached = token[2:]
+            if attached in DENIED_SANDBOX_VALUES and not (
+                allow_outer_readonly and attached == "danger-full-access"
+            ):
+                raise UsageError(f"refusing to run: sandbox mode {attached!r} grants write access")
         if flag == "--permission-mode":
-            value = inline_value or (argv[index + 1] if index + 1 < len(argv) else "")
+            value = (
+                inline_value if separator else (argv[index + 1] if index + 1 < len(argv) else "")
+            )
             if value in DENIED_PERMISSION_MODES:
                 raise UsageError(
                     f"refusing to run: permission mode {value!r} disables approval prompts"
                 )
+        if flag in ("-c", "--config"):
+            assignment = (
+                inline_value if separator else (argv[index + 1] if index + 1 < len(argv) else "")
+            )
+            _check_config_override(assignment)
+        elif token.startswith("-c") and len(token) > 2 and not token.startswith("--"):
+            _check_config_override(token[2:])
 
 
 def strip_outer_readonly_argv(argv: list[str]) -> list[str]:
@@ -191,6 +226,13 @@ def strip_outer_readonly_argv(argv: list[str]) -> list[str]:
             if not separator and index + 1 < len(argv) and argv[index + 1] in DENIED_SANDBOX_VALUES:
                 skip_value = True
                 continue
+        elif (
+            token.startswith("-s")
+            and len(token) > 2
+            and not token.startswith("--")
+            and token[2:] in DENIED_SANDBOX_VALUES
+        ):
+            continue
         kept.append(token)
     return kept
 
@@ -234,11 +276,13 @@ def parse_unsafe_extra_args(raw: str | None, accepted: bool) -> list[str]:
         raise UsageError(
             f"--unsafe-extra-args is not parseable as a shell word list: {exc}"
         ) from exc
-    for flag in parsed:
+    for token in parsed:
+        flag, _, _ = token.partition("=")
         if flag in DENIED_FLAGS:
             raise UsageError(
                 f"refusing {flag!r} even under --unsafe-extra-args: it disables "
                 "approval entirely. This flag exists to pass an option the "
                 "allowlist has not learned yet, not to remove every guardrail."
             )
+    check_denied_values(parsed)
     return parsed

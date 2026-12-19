@@ -40,19 +40,29 @@ rectangle "CLI composer\nafriend context compose" as composer #D9E8D5
 rectangle "deterministic, content-bound composite + manifest" as composite #E6E2DA
 rectangle "session preflight\ntarget, scope, judgment goal,\nand qualifying roster" as preflight #F6E7C8
 rectangle "review\nprimary entry" as review
-rectangle "status" as status
-rectangle "configure" as configure
-rectangle "resolve" as resolve
 rectangle "afriend run" as run #D9E8D5
 rectangle "normal run snapshot / resume" as snapshot #E6E2DA
 rectangle "events.jsonl\nsafe lifecycle stream" as events #E6E2DA
 rectangle "completion feedback\ninspect, resolve, resume, retry" as feedback #F6E7C8
-rectangle "afriend doctor" as doctor #D9E8D5
-rectangle "afriend status" as runstatus #D9E8D5
-rectangle "afriend providers" as providers #D9E8D5
-rectangle "afriend init / profiles" as setup #D9E8D5
-rectangle "afriend resolve" as resolution #D9E8D5
 rectangle "afriend run --resume" as resume #D9E8D5
+
+package "Focused skills (read-only / setup / resolve)" as focused {
+  rectangle "status" as status
+  rectangle "afriend doctor" as doctor #D9E8D5
+  rectangle "afriend status" as runstatus #D9E8D5
+  rectangle "configure" as configure
+  rectangle "afriend providers" as providers #D9E8D5
+  rectangle "afriend init / profiles" as setup #D9E8D5
+  rectangle "resolve" as resolve
+  rectangle "afriend resolve" as resolution #D9E8D5
+  status --> doctor
+  status --> runstatus : named run, read-only
+  configure --> providers
+  configure --> setup
+  resolve --> resolution
+  doctor -[hidden]down-> configure
+  setup -[hidden]down-> resolve
+}
 
 review --> resolver : first review
 resolver --> composer : approved unambiguous chain
@@ -66,12 +76,8 @@ review --> run
 run --> snapshot : freeze evidence
 snapshot --> events : progress and terminal state
 events --> feedback : final event + report
-status --> doctor
-status --> runstatus : named run, read-only
-configure --> providers
-configure --> setup
-resolve --> resolution
-note bottom of review
+
+note right of review
   Each skill is selected on its own; there is no router.
   Conversational operation words name skills.
   They are not executable CLI aliases.

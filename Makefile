@@ -33,7 +33,7 @@ test: ## Run the test suite
 test-fast: ## Run the test suite without the tests marked slow
 	uv run pytest -n 4 -m "not slow"
 
-max-loc: ## Enforce 777-line per-file cap
+max-loc: ## Enforce 650-SLOC file cap and ratcheted 150-SLOC function cap
 	python3 scripts/check_max_loc.py
 
 plugin-sync: ## Verify plugins/ matches the packaged assets/ mirror

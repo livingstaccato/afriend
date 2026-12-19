@@ -179,8 +179,10 @@ readonly_workdir = true
 # --ignore-user-config. This narrow, read-only allowance is the measured
 # startup dependency for a confined repository review; it does not grant the
 # rest of ~/.agents. Apps and plugins remain disabled by argv above.
-read = ["~/.codex", "~/.agents/skills"]
+#
+# ~/.codex itself is NOT mounted into the sandbox: dispatch seeds an ephemeral
+# per-run CODEX_HOME inside the friend's private root and deletes it on exit,
+# keeping host-persistent Codex state and config out of sandbox write reach.
+read = ["~/.agents/skills"]
 access_failure_stderr = ["codex_skills_extension::loader::host: failed to scan skill path"]
-# codex writes session state, logs and its own sqlite files under CODEX_HOME
-# on every run, and exits if it cannot.
-write = ["~/.codex"]
+write = []

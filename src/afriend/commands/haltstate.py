@@ -28,11 +28,11 @@ from ..ceilings import Budget
 from ..failures import RepeatTracker
 from ..report import render
 from ..reviewstate import ReviewState
+from ..runmeta_contract import CURRENT_SCHEMA_VERSION
 from ..runstore import RunStore
 from ..snapshots import SnapshotIdentity, history_from_meta, record_snapshot
 from ..themes import bounded_theme_metadata
 from .crossexam import CrossexamOutcome
-from .runmeta import CURRENT_SCHEMA_VERSION
 
 
 def carried_outcome(review: ReviewState, meta: dict[str, Any]) -> "CrossexamOutcome | None":
@@ -190,21 +190,19 @@ def write_halt(
     downgrades = meta.setdefault("downgrades", [])
     review.copy_transition_warnings(downgrades)
     meta = bounded_theme_metadata(meta)
-    store.write_run_json(meta)
-    store.write_report(
-        render(
-            review,
-            meta,
-            # c-0006: `meta["claim_states"]` was set from `carry_over`
-            # above, but never reached `render`, whose verdict sections
-            # only draw from these two kwargs. A halt mid-loop showed raw
-            # findings with none of the states or judges' reasoning earlier
-            # iterations had already produced -- present in `carry_over`
-            # and in the ledger the whole time, just never handed to the
-            # renderer that displays them.
-            states=carry_over.states if carry_over is not None else None,
-        )
+    report = render(
+        review,
+        meta,
+        # c-0006: `meta["claim_states"]` was set from `carry_over`
+        # above, but never reached `render`, whose verdict sections
+        # only draw from these two kwargs. A halt mid-loop showed raw
+        # findings with none of the states or judges' reasoning earlier
+        # iterations had already produced -- present in `carry_over`
+        # and in the ledger the whole time, just never handed to the
+        # renderer that displays them.
+        states=carry_over.states if carry_over is not None else None,
     )
+    store.write_run_artifacts(meta, report)
     print(store.run_dir)
 
 

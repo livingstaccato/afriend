@@ -12,6 +12,7 @@ case today.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import subprocess
 
@@ -35,7 +36,49 @@ class ProviderModels:
     error: str | None = None
 
 
+def _parse_json(text: str) -> tuple[str, ...]:
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return ()
+    if isinstance(payload, dict):
+        items = payload.get("models")
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        return ()
+    if not isinstance(items, list):
+        return ()
+    found: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        selector = item.get("selector")
+        if isinstance(selector, str) and selector.strip():
+            candidate = selector.strip()
+        else:
+            provider = item.get("provider")
+            model_id = item.get("id")
+            if (
+                not isinstance(provider, str)
+                or not provider.strip()
+                or not isinstance(model_id, str)
+                or not model_id.strip()
+            ):
+                continue
+            candidate = f"{provider.strip()}/{model_id.strip()}"
+        if any(char.isspace() for char in candidate):
+            continue
+        if candidate not in found:
+            found.append(candidate)
+        if len(found) >= MAX_MODELS:
+            break
+    return tuple(found)
+
+
 def _parse(text: str, models_format: str) -> tuple[str, ...]:
+    if models_format == "json":
+        return _parse_json(text)
     found: list[str] = []
     columns_started = False
     for line in text.splitlines():

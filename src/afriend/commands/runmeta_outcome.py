@@ -1,11 +1,12 @@
 """Construct terminal run outcomes from completed review state."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ..ceilings import BUDGET_EXHAUSTED, Budget
+from ..ledger import Claim
 from ..outcomes import RunOutcome, terminal_outcome
-from ..verdicts import TERMINAL_STATES
+from ..verdicts import TERMINAL_STATES, judges_for
 
 
 def finalize_meta(
@@ -25,6 +26,34 @@ def finalize_meta(
         meta["amendment_notes"] = cross.notes
         meta["incomplete"] = cross.incomplete
     return meta
+
+
+def _eligible_claim_states(
+    mode: str,
+    cross: Any,
+    *,
+    claims: Sequence[Claim] | None = None,
+    roster: Sequence[str] | None = None,
+) -> list[str]:
+    if cross is None:
+        return []
+    if claims is None:
+        return list(cross.states.values())
+    advisory = {claim.id for claim in claims if claim.advisory}
+    by_id = {claim.id: claim for claim in claims}
+    eligible_roster = list(roster) if roster is not None else None
+    exclude_unjudgeable = mode in {"loop", "gate"} and eligible_roster is not None
+    states: list[str] = []
+    for claim_id, state in cross.states.items():
+        if claim_id in advisory:
+            continue
+        claim = by_id.get(claim_id)
+        if exclude_unjudgeable and claim is not None:
+            assert eligible_roster is not None
+            if not judges_for(claim, eligible_roster):
+                continue
+        states.append(state)
+    return states
 
 
 def build_terminal_outcome(
@@ -48,13 +77,14 @@ def build_terminal_outcome(
     rounds_reached: int,
     streak: int,
     repeat_tracker: Mapping[str, object],
+    claims: Sequence[Claim] | None = None,
+    roster: Sequence[str] | None = None,
 ) -> tuple[RunOutcome, bool]:
     """Return the durable outcome and whether the requested quorum failed."""
+    eligible_states = _eligible_claim_states(mode, cross, claims=claims, roster=roster)
     unresolved = bool(
         cross is not None
-        and (
-            cross.incomplete or any(state not in TERMINAL_STATES for state in cross.states.values())
-        )
+        and (cross.incomplete or any(state not in TERMINAL_STATES for state in eligible_states))
     )
     quorum_failed = bool(
         require_friends is not None

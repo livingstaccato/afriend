@@ -121,6 +121,7 @@ def test_current_first_party_metadata_uses_the_canonical_repository() -> None:
         REPO / "plugins/.claude-plugin/marketplace.json",
         REPO / "plugins/afriend/.claude-plugin/plugin.json",
         REPO / "plugins/afriend/.codex-plugin/plugin.json",
+        REPO / "plugins/afriend/.kimi-plugin/plugin.json",
         REPO / "src/afriend/assets/entrypoints/review/SKILL.md",
     ]
     for path in current_files:
@@ -214,9 +215,11 @@ def test_rendered_diagram_pngs_match_the_committed_source_digest_manifest():
     expected = {}
     for source in sorted(architecture.glob("*.puml")):
         png = source.with_suffix(".png")
+        svg = source.with_suffix(".svg")
         expected[source.stem] = {
             "puml_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
             "png_sha256": hashlib.sha256(png.read_bytes()).hexdigest(),
+            "svg_sha256": hashlib.sha256(svg.read_bytes()).hexdigest(),
         }
     assert manifest == expected
 

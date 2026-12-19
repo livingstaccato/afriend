@@ -111,8 +111,12 @@ def _write_roster(args: argparse.Namespace, *, target: Path | None = None) -> tu
     """Write the normal discovered roster without choosing a user-facing stream."""
     target = _roster_target(args) if target is None else target
     contents, count = _render_roster(args)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(contents, encoding="utf-8")
+    with _staged_roster(target, contents) as staged:
+        try:
+            staged.replace(target)
+            _fsync_directory(target.parent)
+        except OSError as exc:
+            raise UsageError(f"{target}: cannot finalize roster: {exc}") from exc
     return target, count
 
 
@@ -140,7 +144,7 @@ def _render_roster(
     if not selected:
         raise NoFriendsError(
             "no agent CLIs found on PATH, so there is nothing to write a roster "
-            "from. Install at least two (claude, codex, agy, opencode) or run a "
+            "from. Install at least two (claude, codex, agy, opencode, pi, kimi) or run a "
             "local ollama, then try again."
         )
 
@@ -429,10 +433,12 @@ def _cmd_guided_init(args: argparse.Namespace) -> int:
                 raise UsageError(f"{target}: cannot finalize roster: {exc}") from exc
 
     policy = providerconfig.load(known)
-    profiles = [
-        {"name": name, "mode": reviewprofiles.builtins()[name].mode}
-        for name in reviewprofiles.names()
-    ]
+    current_session = sessionconfig.load()
+    profiles = []
+    for name in sorted({*reviewprofiles.names(), *current_session.profiles}):
+        resolved_profile = reviewprofiles.resolve(name, current_session.profiles)
+        assert resolved_profile is not None
+        profiles.append({"name": name, "mode": resolved_profile.mode})
     host = _guided_host_role()
     providers = _guided_provider_rows(registry, policy)
     payload = {

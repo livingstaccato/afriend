@@ -68,7 +68,7 @@ title The gate loop
 
 start
 
-:afriend run spec.md "--mode gate"; <<command>>
+:afriend run spec.md ""--mode gate""; <<command>>
 :critique, then cross-examine;
 
 if (any non-advisory claim\nnot cleared by its state?) then (no)

@@ -1,16 +1,14 @@
 """Safe user-level default review-profile preference."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field as dataclass_field
-import json
-import os
 from pathlib import Path
-import tempfile
 from types import MappingProxyType
 
-from . import filelock
+from . import configstore
 from .errors import UsageError
+from .ids import FRIEND_NAME_RE
 from .jsonio import load_json_object
 from .reviewprofiles import (
     SAFE_FIELDS,
@@ -54,12 +52,7 @@ class SessionConfig:
 
 def config_path(env: Mapping[str, str] | None = None) -> Path:
     """Return the dedicated session preference file outside provider config."""
-    source = os.environ if env is None else env
-    configured = source.get("XDG_CONFIG_HOME")
-    fallback = Path.home() / ".config"
-    candidate = Path(configured).expanduser() if configured else fallback
-    root = candidate if candidate.is_absolute() else fallback
-    return root / "afriend" / "session.json"
+    return configstore.user_config_dir(env) / "session.json"
 
 
 def _invalid(path: Path, field: str, detail: str, *, got: object = _NO_VALUE) -> UsageError:
@@ -91,12 +84,7 @@ def _validate_profile_name(path: Path, name: object) -> str:
     # makes it impossible for a local configuration to silently replace them.
     if builtin_profile(name) is not None:
         raise _invalid(path, "profiles", f"cannot redefine built-in profile {name!r}")
-    if (
-        len(name) > 32
-        or not name.replace("_", "").replace("-", "").isalnum()
-        or not name[0].isalnum()
-        or not name.islower()
-    ):
+    if FRIEND_NAME_RE.fullmatch(name) is None:
         raise _invalid(path, "profiles", f"invalid profile name {name!r}")
     return name
 
@@ -247,70 +235,14 @@ def _payload(config: SessionConfig) -> dict[str, object]:
     }
 
 
-def _fsync_directory(directory: Path) -> None:
-    descriptor: int | None = None
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-
-
 def _write_locked(config: SessionConfig, env: Mapping[str, str] | None = None) -> None:
-    path = config_path(env)
-    temporary: Path | None = None
-    descriptor: int | None = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-        )
-        temporary = Path(temporary_name)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            descriptor = None
-            json.dump(_payload(config), handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-        temporary = None
-        _fsync_directory(path.parent)
-    except OSError as exc:
-        raise UsageError(f"{path}: cannot write session configuration: {exc}") from exc
-    finally:
-        if descriptor is not None:
-            with suppress(OSError):
-                os.close(descriptor)
-        if temporary is not None:
-            with suppress(OSError):
-                temporary.unlink(missing_ok=True)
+    configstore.atomic_write_json(config_path(env), _payload(config), label="session configuration")
 
 
 @contextmanager
 def _update_lock(env: Mapping[str, str] | None = None) -> Iterator[None]:
-    path = config_path(env)
-    lock_path = path.with_suffix(".lock")
-    try:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = lock_path.open("a+b")
-        try:
-            filelock.lock_exclusive(handle.fileno())
-        except OSError:
-            handle.close()
-            raise
-    except OSError as exc:
-        raise UsageError(f"{lock_path}: cannot lock session configuration: {exc}") from exc
-    try:
+    with configstore.config_lock(config_path(env), label="session configuration"):
         yield
-    finally:
-        try:
-            filelock.unlock(handle.fileno())
-        finally:
-            handle.close()
 
 
 def set_default(

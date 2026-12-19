@@ -54,10 +54,20 @@ def test_an_answer_rule_is_never_read_as_an_error():
 
 
 def test_an_adapter_that_declares_no_error_rules_extracts_nothing():
-    envelope = load_adapters(ADAPTER_DIR)["opencode"].envelope
+    envelope = load_adapters(ADAPTER_DIR)["kimi"].envelope
     assert envelope is not None
     assert envelope.error_rules == ()
     assert envelope_error(USAGE_LIMIT, envelope) is None
+
+
+def test_opencode_error_event_is_reported_as_provider_error_not_answer():
+    envelope = load_adapters(ADAPTER_DIR)["opencode"].envelope
+    assert envelope is not None
+    raw = (FIXTURES / "opencode_error.ndjson").read_text(encoding="utf-8")
+    assert unwrap_envelope(raw, envelope) is None
+    assert envelope_error(raw, envelope) == (
+        "CLOUDFLARE_GATEWAY_ID missing. Set with: export CLOUDFLARE_GATEWAY_ID=<value>"
+    )
 
 
 def test_the_last_error_event_wins():

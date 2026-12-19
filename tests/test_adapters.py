@@ -63,7 +63,7 @@ def files(tmp_path):
 
 
 def test_all_shipped_adapters_load(registry):
-    assert set(registry) >= {"claude", "codex", "agy", "opencode", "ollama"}
+    assert set(registry) >= {"claude", "codex", "agy", "opencode", "ollama", "pi", "kimi", "omp"}
 
 
 def test_opencode_passes_both_google_api_key_names_without_broadening_env(registry):

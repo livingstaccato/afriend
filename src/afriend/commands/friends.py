@@ -277,19 +277,6 @@ def resolve_friends(
             )
         provider_policy = providerconfig.ProviderPolicy(settings)
     invocation_model = getattr(args, "model", None)
-    if invocation_model is not None:
-        # Invocation flags are §10.1's strongest layer. Apply the global
-        # model before readiness so a reachable HTTP provider is not rejected
-        # as unconfigured before that stronger layer gets a chance to fill it.
-        provider_policy = providerconfig.ProviderPolicy(
-            {
-                name: providerconfig.ProviderSetting(
-                    enabled=provider_policy.setting(name).enabled,
-                    model=invocation_model,
-                )
-                for name in registry
-            }
-        )
 
     # §8.1: --lens restricts which lenses discovery assigns. Unknown names
     # are refused rather than silently ignored -- a typo would otherwise
@@ -353,33 +340,80 @@ def resolve_friends(
                     "--lens was given with a roster file; the roster names each "
                     "friend's lens, so --lens selected nothing and was not applied."
                 )
+            roster_entries = rosterfile.load(roster_path)
+            roster_policy = provider_policy
+            if invocation_model is not None:
+                selected_clis = {
+                    entry["cli"]
+                    for entry in roster_entries
+                    if isinstance(entry.get("cli"), str) and entry["cli"] in registry
+                }
+                if selected_clis:
+                    settings = dict(provider_policy.providers)
+                    for cli_name in selected_clis:
+                        current = provider_policy.setting(cli_name)
+                        settings[cli_name] = providerconfig.ProviderSetting(
+                            enabled=current.enabled,
+                            model=invocation_model,
+                        )
+                    roster_policy = providerconfig.ProviderPolicy(settings)
             specs = resolve(
                 registry,
                 available_lenses(),
                 os.environ,
                 execresolve.safe_which,
                 include_self=args.include_self,
-                overrides=rosterfile.load(roster_path),
+                overrides=roster_entries,
                 timeout=args.timeout,
-                provider_policy=provider_policy,
+                provider_policy=roster_policy,
                 host_provider=host_provider,
                 authority_policy=authority_policy,
                 notes=downgrades,
             )
             roster_source = str(roster_path)
         else:
-            specs = resolve(
-                registry,
-                lenses,
-                os.environ,
-                execresolve.safe_which,
-                include_self=args.include_self,
-                timeout=args.timeout,
-                provider_policy=provider_policy,
-                host_provider=host_provider,
-                authority_policy=authority_policy,
-                min_workers=_sessions_needed(args),
-            )
+            try:
+                specs = resolve(
+                    registry,
+                    lenses,
+                    os.environ,
+                    execresolve.safe_which,
+                    include_self=args.include_self,
+                    timeout=args.timeout,
+                    provider_policy=provider_policy,
+                    host_provider=host_provider,
+                    authority_policy=authority_policy,
+                    min_workers=_sessions_needed(args),
+                    notes=downgrades,
+                )
+            except NoFriendsError:
+                if invocation_model is None:
+                    raise
+                http_settings = {
+                    name: (
+                        providerconfig.ProviderSetting(
+                            enabled=provider_policy.setting(name).enabled,
+                            model=invocation_model,
+                        )
+                        if adapter.transport == "http"
+                        and provider_policy.setting(name).model is None
+                        else provider_policy.setting(name)
+                    )
+                    for name, adapter in registry.items()
+                }
+                specs = resolve(
+                    registry,
+                    lenses,
+                    os.environ,
+                    execresolve.safe_which,
+                    include_self=args.include_self,
+                    timeout=args.timeout,
+                    provider_policy=providerconfig.ProviderPolicy(http_settings),
+                    host_provider=host_provider,
+                    authority_policy=authority_policy,
+                    min_workers=_sessions_needed(args),
+                    notes=downgrades,
+                )
     if not specs:
         raise NoFriendsError(f"no usable friends for mode {args.mode!r}")
     if explicit:

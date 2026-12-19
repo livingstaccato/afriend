@@ -84,18 +84,14 @@ def _pump_stdin_posix(
             os.set_blocking(fd, False)
             sel = selectors.DefaultSelector()
             sel.register(fd, selectors.EVENT_WRITE)
-            stop_deadline: float | None = None
             offset = 0
             try:
                 while offset < len(payload):
                     # Checked every iteration, not only when the pipe is
-                    # full: a friend reading slowly must not keep this thread
-                    # past the point the run has given up on it.
+                    # full: once stop_event is set the child is already gone,
+                    # so waiting a drain window on stdin only delays cleanup.
                     if stop_event.is_set():
-                        if stop_deadline is None:
-                            stop_deadline = time.monotonic() + _DRAIN_JOIN_S
-                        elif time.monotonic() >= stop_deadline:
-                            break
+                        break
                     if not sel.select(timeout=_POLL_INTERVAL_S):
                         continue
                     try:

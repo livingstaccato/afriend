@@ -24,7 +24,13 @@ repo = Path(sys.argv[1])
 wheel = Path(sys.argv[2])
 assets = repo / "src" / "afriend" / "assets"
 expected: set[str] = set()
-for directory, pattern in (("adapters", "*.toml"), ("harnesses", "*.md"), ("lenses", "*.md"), ("entrypoints", "*.md")):
+for directory, pattern in (
+    ("adapters", "*.toml"),
+    ("harnesses", "*.md"),
+    ("lenses", "*.md"),
+    ("entrypoints", "*.md"),
+    ("entrypoints", "*.yaml"),
+):
     for path in (assets / directory).rglob(pattern):
         expected.add(str(Path("afriend/assets") / path.relative_to(assets)))
 
@@ -37,7 +43,7 @@ with zipfile.ZipFile(wheel) as archive:
     actual = {
         name
         for name in names
-        if name.startswith("afriend/assets/") and name.endswith((".md", ".toml"))
+        if name.startswith("afriend/assets/") and name.endswith((".md", ".toml", ".yaml"))
     }
 
 missing = sorted(expected - actual)

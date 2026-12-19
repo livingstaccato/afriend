@@ -1,6 +1,6 @@
 ---
 name: configure
-description: Use for an explicit afriend setup or configuration request - direct selection ($afriend:configure), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, or review-context policy. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.
+description: 'Use for an explicit afriend setup or configuration request - direct selection ($afriend:configure), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, or review-context policy. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
 ---
 
 # afriend configure
@@ -132,8 +132,7 @@ confinement. Adapters must neutralize provider-managed tools, plugins, apps,
 MCP servers, and built-in browser, computer, and web-search tools or become
 `policy-blocked`. The required-value flag is
 repeatable: use `--allow-external-tools=PROVIDER` for a provider or the
-explicit global grant `--allow-external-tools=*`. Unknown, duplicate, or
-mixed `*` plus provider grants are invalid, as is the old valueless form.
+explicit global grant `--allow-external-tools=*`. Unknown, duplicate, mixed `*` plus provider, or valueless grants are invalid.
 `--unsafe-extra-args` additionally requires the global `*` grant and its own
 acknowledgement.
 

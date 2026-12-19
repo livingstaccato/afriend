@@ -66,7 +66,7 @@ def test_dangling_alias_is_recorded_as_a_compatibility_warning():
     alias = Alias("c-0001@1", "c-0002@1", 1, "exact", "same")
     state.apply(alias)
     assert state.aliases == [alias]
-    assert state.claims == []
+    assert state.claims == [duplicate]
     assert state.transition_warnings == ["alias 'c-0002@1' -> 'c-0001@1' has a missing endpoint"]
 
     downgrades: list[str] = []
@@ -75,6 +75,24 @@ def test_dangling_alias_is_recorded_as_a_compatibility_warning():
     assert downgrades == [
         "ledger compatibility warning: alias 'c-0002@1' -> 'c-0001@1' has a missing endpoint"
     ]
+
+
+def test_self_referential_and_non_topological_aliases_preserve_claims():
+    first = claim("c-0001@1")
+    second = claim("c-0002@1")
+    third = claim("c-0003@1")
+    state = ReviewState()
+    for item in (first, second, third):
+        state.apply(item)
+    state.apply(Alias(first.id, first.id, 1, "exact", "self"))
+    state.apply(Alias(first.id, second.id, 1, "exact", "valid"))
+    state.apply(Alias(second.id, third.id, 1, "exact", "non-topological"))
+
+    assert [c.id for c in state.claims] == [first.id, third.id]
+    assert first.id not in state.aliased_ids
+    assert second.id in state.aliased_ids
+    assert third.id not in state.aliased_ids
+    assert len(state.transition_warnings) == 2
 
 
 def test_successor_cycle_is_rejected_even_for_a_preloaded_invalid_graph():

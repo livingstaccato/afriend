@@ -82,12 +82,17 @@ def test_contributor_docs_name_the_eval_targets(doc):
 
 
 def test_the_stated_line_cap_is_the_enforced_one():
-    cap = re.search(
-        r"^MAX_LINES = (\d+)$", (REPO / "scripts/check_max_loc.py").read_text(), re.MULTILINE
-    ).group(1)
+    checker = (REPO / "scripts/check_max_loc.py").read_text(encoding="utf-8")
+    file_cap = re.search(r"^MAX_FILE_SLOC = (\d+)$", checker, re.MULTILINE).group(1)
+    func_cap = re.search(r"^MAX_FUNC_LINES = (\d+)$", checker, re.MULTILINE).group(1)
 
     for path in (".github/workflows/ci.yml", "Makefile"):
-        stated = set(re.findall(r"(\d+)-line per-file cap", (REPO / path).read_text()))
-        assert stated == {cap}, (
-            f"{path} states a {sorted(stated)}-line cap; the check enforces {cap}"
+        text = (REPO / path).read_text(encoding="utf-8")
+        stated_file = set(re.findall(r"(\d+)-SLOC file cap", text))
+        stated_func = set(re.findall(r"(\d+)-SLOC function cap", text))
+        assert stated_file == {file_cap}, (
+            f"{path} states a {sorted(stated_file)}-SLOC file cap; the check enforces {file_cap}"
+        )
+        assert stated_func == {func_cap}, (
+            f"{path} states a {sorted(stated_func)}-SLOC function cap; the check enforces {func_cap}"
         )

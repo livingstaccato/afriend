@@ -60,6 +60,7 @@ afriend = [
     "assets/harnesses/**/*",
     "assets/lenses/*.md",
     "assets/entrypoints/**/*.md",
+    "assets/entrypoints/**/*.yaml",
 ]
 
 # ── Ruff ─────────────────────────────────────────────────────────────────────
