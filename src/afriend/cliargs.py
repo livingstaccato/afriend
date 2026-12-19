@@ -451,7 +451,12 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
 def _configure_doctor_parser(doctor_p: argparse.ArgumentParser) -> None:
     doctor_p.add_argument("--json", action="store_true", help="machine-readable output")
     doctor_p.add_argument(
-        "--gc", action="store_true", help="remove run directories left by abandoned runs"
+        "--gc",
+        action="store_true",
+        help=(
+            "remove run directories left by abandoned runs and release the git "
+            "worktrees runs left registered (including --keep ones of finished runs)"
+        ),
     )
     doctor_p.add_argument("--out", default=None, help="run root, if not the default")
 

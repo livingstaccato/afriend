@@ -564,10 +564,10 @@ def test_dispatch_round_worktree_cleanup_continues_after_oserror(monkeypatch, tm
     monkeypatch.setattr(
         rounds_mod.isolation,
         "add_worktree",
-        lambda _r, _s, dest: dest.mkdir(parents=True, exist_ok=True) or dest,
+        lambda _r, _s, dest, **_kw: dest.mkdir(parents=True, exist_ok=True) or dest,
     )
 
-    def flaky_remove(_repo, dest):
+    def flaky_remove(_repo, dest, **_kw):
         removed.append(dest.name)
         if dest.name == "a-ops-0":
             raise OSError("busy worktree")

@@ -14,7 +14,7 @@ import sys
 import tempfile
 from typing import Any
 
-from .. import execresolve, filelock, http_transport, providerconfig
+from .. import execresolve, filelock, http_transport, providerconfig, worktreeledger
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
 from ..claimschema import schema_path
@@ -62,7 +62,14 @@ def _is_run_locked(entry: Path) -> bool:
         handle.close()
 
 
-def _gc(root: Path) -> tuple[int, list[str]]:
+def _release_worktrees(entry: Path, root: Path, residue: list[str]) -> bool:
+    """Unregister every worktree `entry` recorded; True if none remains."""
+    left = worktreeledger.release(worktreeledger.read(entry, root))
+    residue.extend(f"{entry.name}: {item}" for item in left)
+    return not left
+
+
+def _gc(root: Path, residue: list[str] | None = None) -> tuple[int, list[str]]:
     """§17: remove worktrees and run directories left by abandoned runs.
 
     A run directory is abandoned when it holds no report.md -- every path
@@ -71,19 +78,31 @@ def _gc(root: Path) -> tuple[int, list[str]]:
     A halted run therefore survives GC, which is the point: it is waiting
     for a RESPONSE.json, not abandoned.
 
-    Kept isolation directories (--keep) go with their run: they only exist
-    inside one, and keeping the run while deleting what it kept would be
-    the wrong half.
+    Worktrees are unregistered in their *source* repository first (see
+    worktreeledger), so `git worktree list` stops naming them; deleting
+    the directory alone left that registration behind. A run whose
+    worktrees git would not release is kept, and named in `residue`, so a
+    later GC can retry instead of losing the only record of where they are.
+
+    A finished run keeps its report and record, but the worktrees it kept
+    with --keep are released and its isolation directory removed: that is
+    the cleanup rounds.py defers to this command.
     """
     removed: list[str] = []
+    residue = [] if residue is None else residue
     if not root.is_dir():
         return 0, removed
     for entry in sorted(root.iterdir()):
         if entry.is_symlink() or not entry.is_dir() or not entry.name.startswith("run-"):
             continue
-        if (entry / "report.md").is_file():
-            continue
         if _is_run_locked(entry):
+            continue
+        released = _release_worktrees(entry, root, residue)
+        if (entry / "report.md").is_file():
+            if released:
+                _drop_kept_isolation(entry)
+            continue
+        if not released:
             continue
         try:
             shutil.rmtree(entry)
@@ -91,6 +110,15 @@ def _gc(root: Path) -> tuple[int, list[str]]:
             continue
         removed.append(entry.name)
     return len(removed), removed
+
+
+def _drop_kept_isolation(entry: Path) -> None:
+    """Remove a finished run's kept isolation directory and its ledger."""
+    isolation_dir = entry / "isolation"
+    with contextlib.suppress(OSError):
+        if isolation_dir.is_dir() and not isolation_dir.is_symlink():
+            shutil.rmtree(isolation_dir)
+        (entry / worktreeledger.LEDGER_NAME).unlink(missing_ok=True)
 
 
 def _rows(
@@ -222,8 +250,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         authority_policy=authority_policy,
     )
     collected: list[str] = []
+    residue: list[str] = []
     if getattr(args, "gc", False):
-        _count, collected = _gc(Path(args.out) if getattr(args, "out", None) else default_root())
+        root = Path(args.out) if getattr(args, "out", None) else default_root()
+        _count, collected = _gc(root, residue)
     with tempfile.TemporaryDirectory(prefix="af-doctor-") as tmp_str:
         rows = _rows(registry, readiness, Path(tmp_str), authority_policy)
     usable = sum(row.ready for row in readiness.values())
@@ -231,7 +261,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
         print(
             json.dumps(
-                {"friends": rows, "collected": collected, "usable": usable},
+                {
+                    "friends": rows,
+                    "collected": collected,
+                    "gc_residue": residue,
+                    "usable": usable,
+                },
                 indent=2,
                 sort_keys=True,
             )
@@ -247,5 +282,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
+        for item in residue:
+            print(f"worktree not released (kept for a later --gc): {item}", file=sys.stderr)
 
     return 0 if usable else 3

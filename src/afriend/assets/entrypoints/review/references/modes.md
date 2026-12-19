@@ -474,6 +474,10 @@ resolution still needs `--claim`, a user-supplied disposition, and evidence.
 `afriend doctor` takes `--json` and `--gc`. GC removes run directories with
 no `report.md` — every path out of a run writes one, so its absence means the
 process died. A run halted for the orchestrator keeps its report and survives.
+GC also unregisters, in their source repository, the git worktrees each run
+recorded in its `worktrees.jsonl` — including the ones a finished `--keep`
+run kept, whose isolation directory it then removes (the report stays). A
+run whose worktrees git will not release is kept and listed as residue.
 
 **`--unsafe-extra-args` is the only way arbitrary flags reach a friend**, and
 it is deliberately awkward. It is command-line only (never from a roster),

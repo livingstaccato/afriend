@@ -19,11 +19,12 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import threading
 from typing import Any
 
-from . import isolation
+from . import gitproc, isolation, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -211,8 +212,16 @@ def _prepare_isolation_dirs(
     repo_root: Path | None,
     snapshot_sha: str | None,
     abort_event: threading.Event,
+    store: RunStore,
+    git_timeout_s: float,
 ) -> None:
-    """Populate `cwd_for` with one private working directory per friend."""
+    """Populate `cwd_for` with one private working directory per friend.
+
+    Each worktree is recorded in the run's ledger *before* `git worktree
+    add`, so a process killed mid-add still tells `doctor --gc` which
+    repository to unregister it from. The add itself is bounded by
+    `git_timeout_s` and stops early on `abort_event`.
+    """
     for spec in specs:
         if abort_event.is_set():
             break
@@ -224,7 +233,14 @@ def _prepare_isolation_dirs(
             # take a snapshot -- both are non-None by construction.
             assert repo_root is not None
             assert snapshot_sha is not None
-            isolation.add_worktree(repo_root, snapshot_sha, dest)
+            worktreeledger.record(store.run_dir, store.root, repo_root, dest)
+            isolation.add_worktree(
+                repo_root,
+                snapshot_sha,
+                dest,
+                timeout_s=git_timeout_s,
+                abort_event=abort_event,
+            )
         else:
             isolation.doc_scope_dir(dest, artifact)
         cwd_for[spec.name] = dest
@@ -235,15 +251,27 @@ def _cleanup_worktrees(
     cwd_for: dict[str, Path],
     repo_root: Path | None,
     keep: bool,
+    git_timeout_s: float,
 ) -> None:
-    """Remove any git worktrees created for this round unless `--keep` was set."""
+    """Remove any git worktrees created for this round unless `--keep` was set.
+
+    A worktree git refuses to remove (or that outlasts the deadline) is
+    named on stderr rather than discarded: it stays registered in the
+    source repository, and the run's ledger lets `doctor --gc` retry.
+    """
     if keep:
         return
     for spec in specs:
         if spec.scope == "repo" and spec.name in cwd_for:
             assert repo_root is not None
-            with contextlib.suppress(OSError):
-                isolation.remove_worktree(repo_root, cwd_for[spec.name])
+            try:
+                isolation.remove_worktree(repo_root, cwd_for[spec.name], timeout_s=git_timeout_s)
+            except (AfError, OSError) as exc:
+                print(
+                    f"afriend: warning: worktree {cwd_for[spec.name]} was not removed "
+                    f"({exc}); run `afriend doctor --gc` to release it",
+                    file=sys.stderr,
+                )
 
 
 def _execute_friend(
@@ -564,7 +592,15 @@ def dispatch_round(
     # worktree registered at a path that no longer exists -- worse than not
     # keeping it. So --keep puts isolation inside the run directory, which
     # persists, and leaves the git worktrees registered for `git worktree
-    # list` to find and `afriend doctor --gc` to clean up later.
+    # list` to find. `afriend doctor --gc` releases them later -- for a
+    # finished run too, keeping its report -- from the run's worktree
+    # ledger (see worktreeledger), which also covers worktrees an abruptly
+    # killed run left under a temporary directory.
+    #
+    # Git setup and teardown run here on the main thread, outside the pool,
+    # so they are bounded too: by the round's largest friend timeout (itself
+    # capped at the run's remaining wall clock), at most gitproc's default.
+    git_timeout_s = gitproc.bounded_timeout(max((s.timeout for s in specs), default=None))
     with _isolation_root(store, round_no, keep) as iso_root:
         cwd_for: dict[str, Path] = {}
         try:
@@ -576,6 +612,8 @@ def dispatch_round(
                 repo_root=repo_root,
                 snapshot_sha=snapshot_sha,
                 abort_event=abort_event,
+                store=store,
+                git_timeout_s=git_timeout_s,
             )
             # Only specs that actually got an isolation directory are
             # dispatched -- _execute_friend would otherwise KeyError looking up
@@ -610,7 +648,7 @@ def dispatch_round(
                 report=report,
             )
         finally:
-            _cleanup_worktrees(specs, cwd_for, repo_root, keep)
+            _cleanup_worktrees(specs, cwd_for, repo_root, keep, git_timeout_s)
             # doc_scope_dir entries need no explicit cleanup: they all live
             # under iso_root, which the TemporaryDirectory context manager
             # removes on exit independent of whether dispatch raised.

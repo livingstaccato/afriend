@@ -22,6 +22,7 @@ from afriend import (
     adapters,
     childenv,
     execresolve,
+    gitproc,
     http_transport,
     isolation,
     kimihome,
@@ -313,9 +314,20 @@ def test_isolation_and_snapshots_pass_hardened_git_flags(tmp_path, monkeypatch):
         recorded.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0, stdout=str(tmp_path.resolve()) + "\n", stderr="")
 
-    monkeypatch.setattr(isolation.subprocess, "run", fake_run)
+    class FakePopen:
+        """isolation's git calls go through gitproc's bounded runner."""
+
+        returncode = 0
+
+        def __init__(self, cmd, **_kwargs):
+            recorded.append(list(cmd))
+
+        def communicate(self, timeout=None):
+            return (str(tmp_path.resolve()) + "\n").encode(), b""
+
+    monkeypatch.setattr(gitproc.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(snapshots.subprocess, "run", fake_run)
-    monkeypatch.setattr(isolation, "git_executable", lambda: "/usr/bin/git")
+    monkeypatch.setattr(gitproc.execresolve, "git_executable", lambda: "/usr/bin/git")
     monkeypatch.setattr(snapshots, "git_executable", lambda: "/usr/bin/git")
 
     isolation._git(tmp_path, "status")

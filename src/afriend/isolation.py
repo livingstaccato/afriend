@@ -12,38 +12,17 @@ operator's real index or working tree.
 
 import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
+import threading
 
-from . import childenv
+from . import gitproc
 from .errors import AfError
-from .execresolve import git_executable
 from .secureio import secure_copy, secure_mkdir
 
-# Suppress post-checkout hooks on worktree add. Hooks are not transferred by
-# git clone, so this is defense in depth rather than a live hole -- but a
-# committed .husky/ plus a previously configured core.hooksPath would
-# otherwise execute repository-controlled code on every run.
-_DEVNULL_HOOKS = "NUL" if sys.platform == "win32" else "/dev/null"
-NO_HOOKS = ["-c", f"core.hooksPath={_DEVNULL_HOOKS}"]
-
-# Hardened config flags prepended to every git invocation on untrusted repos:
-# disable hooks, fsmonitor daemons, ext:: transport helpers, and clean/smudge
-# filters so inspecting or snapshotting a checkout cannot execute repo code.
-SAFE_GIT_CONFIG = [
-    *NO_HOOKS,
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "protocol.ext.allow=never",
-    "-c",
-    "filter.lfs.smudge=",
-    "-c",
-    "filter.lfs.clean=",
-    "-c",
-    "filter.lfs.process=",
-]
+# The hardened flags, and the bounded runner that prepends them, live in
+# gitproc so that every git call shares one deadline-and-abort path.
+NO_HOOKS = gitproc.NO_HOOKS
+SAFE_GIT_CONFIG = gitproc.SAFE_GIT_CONFIG
 
 # Snapshot identity depends on the frozen artifact's raw bytes on disk
 # exactly matching the git blob's bytes for that same path (see
@@ -72,39 +51,78 @@ SNAPSHOT_IDENTITY_NAME = "afriend"
 SNAPSHOT_IDENTITY_EMAIL = "af-snapshot@localhost"
 
 
-def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    effective_env = childenv.protect_executable_search(os.environ if env is None else env)
-    result = subprocess.run(
-        [git_executable(), *SAFE_GIT_CONFIG, *args],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        env=effective_env,
-    )
+def _git(
+    repo: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    timeout_s: float | None = None,
+    abort_event: threading.Event | None = None,
+) -> str:
+    result = gitproc.run_git(repo, *args, env=env, timeout_s=timeout_s, abort_event=abort_event)
     if result.returncode != 0:
         raise AfError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout.strip()
 
 
-def _resolve_head(repo: Path) -> str | None:
+_FILTER_KEY_SUFFIXES = (".clean", ".smudge", ".process", ".required")
+
+
+def filter_overrides(
+    repo: Path,
+    timeout_s: float | None = None,
+    abort_event: threading.Event | None = None,
+) -> list[str]:
+    """`-c` flags that disable every filter driver `repo` has configured.
+
+    SAFE_GIT_CONFIG blanks only the lfs driver. Any other configured driver
+    -- `filter.review.clean = sh ./filter.sh` with `* filter=review` in a
+    committed .gitattributes -- would run as the operator, outside any
+    sandbox, on `git add -A` (clean) and on worktree checkout (smudge).
+    Attributes cannot be switched off from the command line (the in-tree
+    .gitattributes and $GIT_DIR/info/attributes are always read), but a
+    driver git cannot find a command for is a no-op, so each configured
+    driver's commands are overridden with empty values and `required` is
+    forced off -- the same mechanism SAFE_GIT_CONFIG already uses for lfs.
+    Enumerated per call, from the same config (includes and all) git itself
+    is about to read.
+    """
+    result = gitproc.run_git(
+        repo,
+        "config",
+        "--includes",
+        "--get-regexp",
+        r"^filter\..+\.(clean|smudge|process|required)$",
+        timeout_s=timeout_s,
+        abort_event=abort_event,
+    )
+    if result.returncode not in (0, 1):  # 1: nothing matched
+        raise AfError(f"git config failed: {result.stderr.strip()}")
+    names: set[str] = set()
+    for line in result.stdout.splitlines():
+        key = line.split(maxsplit=1)[0] if line.strip() else ""
+        for suffix in _FILTER_KEY_SUFFIXES:
+            if key.startswith("filter.") and key.endswith(suffix):
+                names.add(key[len("filter.") : -len(suffix)])
+    flags: list[str] = []
+    for name in sorted(names):
+        for setting in ("clean=", "smudge=", "process=", "required=false"):
+            flags += ["-c", f"filter.{name}.{setting}"]
+    return flags
+
+
+def _resolve_head(repo: Path, timeout_s: float | None = None) -> str | None:
     """Return HEAD's sha, or None if the branch is unborn (repo has no
     commits yet). Distinct from "not a git repository at all", which is
     checked separately so that case gets its own clear error instead of
     silently being treated as an empty repo.
     """
-    result = subprocess.run(
-        [git_executable(), *SAFE_GIT_CONFIG, "rev-parse", "--verify", "-q", "HEAD"],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        env=childenv.protect_executable_search(os.environ),
-    )
+    result = gitproc.run_git(repo, "rev-parse", "--verify", "-q", "HEAD", timeout_s=timeout_s)
     if result.returncode == 0:
         return result.stdout.strip()
     return None
 
 
-def _require_repo_root(repo: Path) -> None:
+def _require_repo_root(repo: Path, timeout_s: float | None = None) -> None:
     """Raise AfError unless `repo` is itself the root of a git repository.
 
     Checked by identity against `git rev-parse --show-toplevel`, not by
@@ -121,13 +139,7 @@ def _require_repo_root(repo: Path) -> None:
     worktrees and submodules before writing this.
     """
     resolved = repo.resolve()
-    result = subprocess.run(
-        [git_executable(), *SAFE_GIT_CONFIG, "rev-parse", "--show-toplevel"],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        env=childenv.protect_executable_search(os.environ),
-    )
+    result = gitproc.run_git(repo, "rev-parse", "--show-toplevel", timeout_s=timeout_s)
     if result.returncode != 0:
         raise AfError(f"not a git repository: {repo}")
     toplevel = Path(result.stdout.strip()).resolve()
@@ -135,7 +147,7 @@ def _require_repo_root(repo: Path) -> None:
         raise AfError(f"not the root of its git repository: {repo} (repository root is {toplevel})")
 
 
-def snapshot_commit(repo: Path) -> str:
+def snapshot_commit(repo: Path, timeout_s: float | None = None) -> str:
     """Create a commit object capturing tracked, staged, and untracked state.
 
     The working tree is never modified: a temporary index -- a fresh file in
@@ -148,12 +160,14 @@ def snapshot_commit(repo: Path) -> str:
     .gitignore, so ignored files (.env and similar) are deliberately absent
     from the snapshot -- friends never see them.
 
+    Each git call is bounded by `timeout_s` (gitproc's default when None).
+
     Works even when `repo` has no commits yet (an unborn HEAD): the snapshot
     becomes a parentless root commit built from whatever untracked,
     non-ignored files are present.
     """
     repo = Path(repo)
-    _require_repo_root(repo)
+    _require_repo_root(repo, timeout_s)
     with tempfile.TemporaryDirectory(prefix="af-snapshot-index-") as tmpdir:
         index = Path(tmpdir) / "index"
         # The snapshot is a throwaway commit object that never enters the
@@ -172,31 +186,79 @@ def snapshot_commit(repo: Path) -> str:
             GIT_COMMITTER_NAME=SNAPSHOT_IDENTITY_NAME,
             GIT_COMMITTER_EMAIL=SNAPSHOT_IDENTITY_EMAIL,
         )
-        head = _resolve_head(repo)
+        # Every index-touching step, not only `add`: write-tree re-hashes
+        # racily-clean entries through the clean filter too (observed).
+        no_filters = filter_overrides(repo, timeout_s)
+        head = _resolve_head(repo, timeout_s)
         if head is not None:
-            _git(repo, "read-tree", head, env=env)
-        _git(repo, *NO_CRLF_CONVERSION, "add", "-A", env=env)  # honors .gitignore
-        tree = _git(repo, "write-tree", env=env)
-        if head is not None:
-            return _git(repo, "commit-tree", tree, "-p", head, "-m", "af-snapshot", env=env)
-        return _git(repo, "commit-tree", tree, "-m", "af-snapshot", env=env)
+            _git(repo, *no_filters, "read-tree", head, env=env, timeout_s=timeout_s)
+        # honors .gitignore
+        _git(repo, *no_filters, *NO_CRLF_CONVERSION, "add", "-A", env=env, timeout_s=timeout_s)
+        tree = _git(repo, *no_filters, "write-tree", env=env, timeout_s=timeout_s)
+        parent = ["-p", head] if head is not None else []
+        return _git(
+            repo,
+            *no_filters,
+            "commit-tree",
+            tree,
+            *parent,
+            "-m",
+            "af-snapshot",
+            env=env,
+            timeout_s=timeout_s,
+        )
 
 
-def add_worktree(repo: Path, sha: str, dest: Path) -> Path:
+def add_worktree(
+    repo: Path,
+    sha: str,
+    dest: Path,
+    *,
+    timeout_s: float | None = None,
+    abort_event: threading.Event | None = None,
+) -> Path:
     dest = Path(dest)
     secure_mkdir(dest, exist_ok=True, root=dest.parent)
-    _git(Path(repo), *NO_CRLF_CONVERSION, "worktree", "add", "--detach", str(dest), sha)
+    _git(
+        Path(repo),
+        *filter_overrides(Path(repo), timeout_s, abort_event),
+        *NO_CRLF_CONVERSION,
+        "worktree",
+        "add",
+        "--detach",
+        str(dest),
+        sha,
+        timeout_s=timeout_s,
+        abort_event=abort_event,
+    )
     return dest
 
 
-def remove_worktree(repo: Path, dest: Path) -> None:
-    subprocess.run(
-        [git_executable(), *SAFE_GIT_CONFIG, "worktree", "remove", "--force", str(dest)],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        env=childenv.protect_executable_search(os.environ),
-    )
+def remove_worktree(repo: Path, dest: Path, *, timeout_s: float | None = None) -> None:
+    """Unregister and delete one worktree; raise AfError if git refuses.
+
+    Deliberately not abortable: it runs during teardown, usually *because*
+    the run was aborted, and abandoning it would leave the registration
+    behind. The deadline still bounds it. A failure used to be discarded,
+    so a worktree git would not remove stayed registered with nobody told.
+    """
+    _git(Path(repo), "worktree", "remove", "--force", str(dest), timeout_s=timeout_s)
+
+
+def registered_worktrees(repo: Path, *, timeout_s: float | None = None) -> list[Path]:
+    """Every linked worktree `repo` has registered (its main one excluded)."""
+    listing = _git(Path(repo), "worktree", "list", "--porcelain", timeout_s=timeout_s)
+    paths = [
+        Path(line[len("worktree ") :])
+        for line in listing.splitlines()
+        if line.startswith("worktree ")
+    ]
+    return paths[1:]
+
+
+def prune_worktrees(repo: Path, *, timeout_s: float | None = None) -> None:
+    """Drop registrations whose directories no longer exist."""
+    _git(Path(repo), "worktree", "prune", timeout_s=timeout_s)
 
 
 def doc_scope_dir(dest: Path, artifact: Path) -> Path:
