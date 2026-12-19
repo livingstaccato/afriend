@@ -62,7 +62,7 @@ rectangle ENTRY [
 | cli.py · cliargs.py | CLI arguments, subcommands |
 | run.py · run_loop.py | run orchestration |
 | resume.py · runmeta*.py · checkpoint.py | halt state, resume |
-| doctor · status · plan · runs | readiness, status, plans, pruning |
+| doctor · status · plan · export · runs | readiness, status, plans, export, pruning |
 | init · providers · profiles · context | setup and user policy |
 ]
 
@@ -71,9 +71,9 @@ rectangle ROSTER [
 ----
 <#F1F8F8,#C5D8DD>|= module |= role |
 | friends.py · roster.py | selection, model provenance, host roles |
-| readiness.py | provider admission |
+| readiness.py · hostprocess.py | provider admission, host detection |
 | providerconfig.py · configstore.py | provider setting: enable, model, ports |
-| authority.py · trust.py | tool grants, denied flags |
+| authority.py · grants.py · trust.py | tool grants, denied flags |
 | adapters.py · paths.py | TOML adapters, bundled assets |
 | reviewcontext.py · qualification.py | context, independence rules |
 ]

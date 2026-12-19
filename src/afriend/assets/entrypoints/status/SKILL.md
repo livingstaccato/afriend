@@ -11,9 +11,9 @@ Check provider readiness with the stable command:
 afriend doctor
 ```
 
-Explain effective provider states such as `ready`, `reachable-unconfigured`,
-`unavailable`, `disabled`, and `policy-blocked`. Disabled providers are not
-probed. `afriend doctor` is readiness only, not run inspection; doctor is
+Explain effective provider states: `ready`, `reachable-unconfigured`,
+`unavailable`, `disabled`, `host-excluded`, and `policy-blocked`. Disabled
+providers are not probed. `afriend doctor` is not run inspection: doctor is
 readiness only. When the user supplies a named run ID or path, inspect it with:
 
 ```bash
