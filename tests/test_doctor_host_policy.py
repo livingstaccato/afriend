@@ -1,6 +1,7 @@
 """Doctor projections of the normal run's host-inclusion default."""
 
 import argparse
+import dataclasses
 import json
 
 import pytest
@@ -46,7 +47,11 @@ def test_doctor_reports_the_same_host_default_for_every_host(monkeypatch, capsys
 
 def test_doctor_projects_excluded_uncontrolled_host_without_enforcement(monkeypatch, capsys):
     provider = "opencode"
-    adapter = adapters.load_adapters(ADAPTER_DIR)[provider]
+    # opencode itself now denies through a private configuration; an adapter
+    # declared uncontrolled is what this test is about.
+    adapter = dataclasses.replace(
+        adapters.load_adapters(ADAPTER_DIR)[provider], external_tools="uncontrolled"
+    )
     monkeypatch.setattr(doctor_module, "load_adapters", lambda _path: {provider: adapter})
     monkeypatch.setattr(
         doctor_module.providerconfig,
@@ -73,8 +78,8 @@ def test_doctor_projects_excluded_uncontrolled_host_without_enforcement(monkeypa
 
     assert code == 3
     assert payload["usable"] == 0
-    # opencode cannot deny external tools, so under the default deny-all
-    # authority it is not a host-only fallback either.
+    # An uncontrolled provider cannot deny external tools, so under the
+    # default deny-all authority it is not a host-only fallback either.
     assert payload["host_only_fallback"] is None
     assert payload["friends"] == [
         {

@@ -100,6 +100,7 @@ def test_allow_is_explicit_and_records_declared_sources(registry):
     refusal = str(caught.value)
     assert "--allow-external-tools=agy" in refusal
     assert "--allow-external-tools='*'" in refusal
+    assert "afriend providers allow-external-tools agy" in refusal
     assert "pass --allow-external-tools to" not in refusal
     decision = enforce(adapter, ExternalToolPolicy.ALLOW)
     assert decision.status == "explicitly-allowed"
@@ -143,6 +144,14 @@ def test_denial_argv_is_in_an_option_position_or_adapter_is_blocked(registry, fi
         with pytest.raises(PolicyError, match="cannot deny external tools"):
             build_argv(adapter, _spec(name), prompt, schema, ExternalToolPolicy.DENY)
         return
+    if adapter.external_tools == "isolated-config":
+        # Denied through the runtime's private configuration, not argv.
+        _argv, _stdin, cap = build_argv(
+            adapter, _spec(name), prompt, schema, ExternalToolPolicy.DENY
+        )
+        assert cap.external_tools == "denied"
+        assert cap.deny_external_tools_argv == ()
+        return
 
     argv, _stdin, cap = build_argv(adapter, _spec(name), prompt, schema, ExternalToolPolicy.DENY)
     first_deny = argv.index(adapter.deny_external_tools_argv[0])
@@ -158,7 +167,12 @@ def test_denial_argv_is_in_an_option_position_or_adapter_is_blocked(registry, fi
 def test_every_shipped_transport_explicitly_declares_authority(registry):
     assert registry
     for name, adapter in registry.items():
-        assert adapter.external_tools in {"none", "deny-argv", "uncontrolled"}, name
+        assert adapter.external_tools in {
+            "none",
+            "deny-argv",
+            "isolated-config",
+            "uncontrolled",
+        }, name
         assert adapter.external_tool_sources, name
         if adapter.external_tools == "deny-argv":
             assert adapter.deny_external_tools_argv, name
@@ -758,3 +772,22 @@ def test_malicious_saved_crossexam_roster_rejects_duplicate_ledger_identity(tmp_
     )
     with pytest.raises(UsageError, match="same friend"):
         _restore_args(_resume_args(run_dir))
+
+
+def test_isolated_config_is_refused_for_an_adapter_no_runtime_isolates(tmp_path):
+    (tmp_path / "opaque.toml").write_text(
+        'name = "opaque"\nbinary = "opaque"\nexternal_tools = "isolated-config"\n'
+        'external_tool_sources = ["MCP servers"]\n'
+    )
+    with pytest.raises(UsageError, match="isolated-config"):
+        load_adapters(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["opencode", "kimi"])
+def test_isolated_config_adapters_deny_without_a_grant(registry, name):
+    adapter = registry[name]
+    assert adapter.external_tools == "isolated-config"
+    decision = enforce(adapter, ExternalToolPolicy.DENY)
+    assert decision.status == "denied"
+    assert decision.argv == ()
+    assert enforce(adapter, ExternalToolPolicy.ALLOW).status == "explicitly-allowed"

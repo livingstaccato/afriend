@@ -262,6 +262,83 @@ def failure_summary(reason: str) -> str:
     return sanitized[: STDERR_TAIL_CHARS - 1].rstrip() + "…"
 
 
+def _confined_policy(
+    cwd: Path,
+    adapter: Adapter,
+    setup: providerruntime.ConfinedSetup,
+    child_env: dict[str, str],
+    inputs: tuple[str, ...],
+    private_root: Path,
+    mechanism: str,
+    configured_ports: tuple[int, ...],
+) -> sandbox.SandboxPolicy:
+    """The OS sandbox policy for one confined launch."""
+    # The friend's OWN environment decides its proxy port, so this is
+    # computed from what it will receive.
+    friend_env = {**child_env, **setup.env_overrides}
+    return sandbox.policy_for(
+        cwd,
+        adapter.binary,
+        setup.adapter_reads,
+        adapter.sandbox_write,
+        workdir_writable=not adapter.sandbox_readonly_workdir,
+        runtime_read=inputs + setup.extra_reads,
+        runtime_write=(str(private_root),),
+        net_ports=netpolicy.allowed_ports(friend_env, configured_ports),
+        net_loopback_ports=netpolicy.loopback_proxy_ports(friend_env),
+        net_port_ranges=(
+            (netpolicy.ephemeral_range(),)
+            if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP
+            else ()
+        ),
+    )
+
+
+def _ports_of(policy: sandbox.SandboxPolicy) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+    return policy.net_ports, policy.net_port_ranges
+
+
+def _isolates_external_tools(adapter: Adapter, capability: Capability) -> bool:
+    """Whether this launch must run on the runtime's private configuration.
+
+    `isolated-config` is a denial afriend carries out itself, so it has to
+    hold whether or not an OS sandbox wraps the launch.
+    """
+    return adapter.external_tools == "isolated-config" and capability.external_tools == "denied"
+
+
+def _apply_runtime_setup(
+    runtime: providerruntime.ProviderRuntime,
+    adapter: Adapter,
+    child_env: dict[str, str],
+    cwd: Path,
+    executable: str | None,
+    confined_setup: providerruntime.ConfinedSetup | None,
+    *,
+    isolate: bool,
+) -> providerruntime.ConfinedSetup | None:
+    """Apply the runtime's environment, building it first if unconfined.
+
+    Unconfined (--allow-unsandboxed-friend on a host with no sandbox) there
+    is no filesystem policy to build, but an isolating runtime's private
+    configuration is still what makes the external-tool denial true.
+    """
+    if isolate and confined_setup is None:
+        confined_setup = runtime.prepare_confined(
+            adapter,
+            child_env,
+            cwd,
+            executable,
+            childenv.private_root_for(cwd),
+            isolate_external_tools=True,
+        )
+    if confined_setup is not None:
+        child_env.update(confined_setup.env_overrides)
+        for name in confined_setup.env_remove:
+            child_env.pop(name, None)
+    return confined_setup
+
+
 def _dispatch(
     spec: FriendSpec,
     cwd: Path,
@@ -430,6 +507,7 @@ def _dispatch(
         # runs under it -- see the field's comment for why this is per
         # adapter and not blanket.
         self_confines = adapter.is_self_confining
+        isolate = binary_present and _isolates_external_tools(adapter, capability)
         if binary_present and adapter.needs_os_confinement:
             # §12.2. Two ways in, and they carry different consequences.
             #
@@ -492,39 +570,26 @@ def _dispatch(
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
                 confined_setup = runtime.prepare_confined(
-                    adapter, child_env, cwd, executable, private_root
-                )
-                private_env = childenv.private_dirs(private_root)
-                policy = sandbox.policy_for(
+                    adapter,
+                    child_env,
                     cwd,
-                    adapter.binary,
-                    confined_setup.adapter_reads,
-                    adapter.sandbox_write,
-                    workdir_writable=not adapter.sandbox_readonly_workdir,
-                    runtime_read=inputs + confined_setup.extra_reads,
-                    runtime_write=(str(private_root),),
-                    # The friend's OWN environment decides its proxy port,
-                    # so this is computed from what it will receive.
-                    net_ports=netpolicy.allowed_ports(
-                        {**child_env, **confined_setup.env_overrides},
-                        authority_policy.net_ports_for(spec.cli),
-                    ),
-                    net_loopback_ports=netpolicy.loopback_proxy_ports(
-                        {**child_env, **confined_setup.env_overrides}
-                    ),
-                    net_port_ranges=(
-                        (netpolicy.ephemeral_range(),)
-                        if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP
-                        else ()
-                    ),
+                    executable,
+                    private_root,
+                    isolate_external_tools=isolate,
+                )
+                policy = _confined_policy(
+                    cwd,
+                    adapter,
+                    confined_setup,
+                    child_env,
+                    inputs,
+                    private_root,
+                    mechanism,
+                    authority_policy.net_ports_for(spec.cli),
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
                 os_confined = True
-                network = (
-                    netpolicy.egress_for(mechanism),
-                    policy.net_ports,
-                    policy.net_port_ranges,
-                )
+                network = (netpolicy.egress_for(mechanism), *_ports_of(policy))
                 # Confining the filesystem while handing over every exported
                 # secret would leave the boundary open straight through the
                 # middle: a friend could read another service's token
@@ -552,8 +617,10 @@ def _dispatch(
                 # sandbox cannot reach at all. An earlier version of this
                 # comment said self-confining CLIs were excluded here, which
                 # stopped being true the moment one of them opted in.
-                child_env.update(private_env)
-                child_env.update(confined_setup.env_overrides)
+                child_env.update(childenv.private_dirs(private_root))
+        confined_setup = _apply_runtime_setup(
+            runtime, adapter, child_env, cwd, executable, confined_setup, isolate=isolate
+        )
         # Two things withdraw read-only, and both used to test `spec.cli !=
         # "fake"` and perform the same `dataclasses.replace` separately --
         # while the first also re-looked-up an `adapter` already bound on

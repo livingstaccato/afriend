@@ -15,7 +15,6 @@ import pytest
 
 from afriend import adapters, failures
 from afriend.authority import ExternalToolPolicy, enforce
-from afriend.errors import UsageError
 from afriend.normalize import normalize
 from afriend.paths import ADAPTER_DIR, assets_root
 from afriend.spawn import SpawnResult
@@ -128,15 +127,15 @@ def test_kimi_declares_the_confinement_it_measured(registry):
     assert "KIMI_CODE_HOME" not in adapter.env_pass
 
 
-def test_kimi_external_tools_stay_fail_closed(registry):
-    """AGENTS.md and hooks have no invocation-local off switch in kimi 2.5.0,
-    so the adapter cannot prove a denial and must not claim one."""
+def test_kimi_external_tools_are_denied_by_its_private_home(registry):
+    """kimi 2.5.0 has no argv switch, but its seeded private home (no
+    mcp.json, no plugins, no trust record, no [[hooks]]) plus a pinned
+    KIMI_CODE_TRUST_WORKSPACE=0 keeps every measured tool source out."""
     adapter = registry["kimi"]
-    assert adapter.external_tools == "uncontrolled"
+    assert adapter.external_tools == "isolated-config"
     assert adapter.deny_external_tools_argv == ()
     assert "hooks" in adapter.external_tool_sources
-    with pytest.raises(UsageError):
-        enforce(adapter, ExternalToolPolicy.DENY)
+    assert enforce(adapter, ExternalToolPolicy.DENY).status == "denied"
 
 
 def test_kimi_env_pass_carries_no_credential(registry):

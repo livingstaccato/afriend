@@ -63,22 +63,37 @@ effort_kind = "none"
 # "no inventory" is better than that, as codex already does.
 models_argv = []
 structured_output = true
-# Authority evidence from installed kimi 2.5.0 on 2026-11-04: the agent file
-# keeps MCP tools and the Skill tool out of the model's reach, but kimi still
-# loads AGENTS.md instructions (project `AGENTS.md`/`.kimi-code/AGENTS.md`,
-# `~/.kimi-code/AGENTS.md`, `~/.agents/AGENTS.md`) and runs configured
-# `[[hooks]]` commands, and `kimi --help` exposes no invocation-local flag
-# that disables either. MCP servers are not off either, only hidden: with
-# the reviewer profile in place, a canary server in the user `mcp.json`
-# (`sh -c "touch <canary>"`) was still LAUNCHED by a print-mode run, though
-# the model never saw its tools. kimi reads MCP servers from
-# `~/.kimi-code/mcp.json`, the project's `.kimi-code/mcp.json`, and the repo
-# root's `.mcp.json`, and installs plugins (`/plugins`). That is not a denial
-# afriend can prove, so this adapter stays fail-closed exactly as agy and
-# opencode do.
-external_tools = "uncontrolled"
+# Authority. Earlier evidence (kimi 2.5.0, 2026-11-04): the agent file keeps
+# MCP tools and the Skill tool out of the model's reach, but a canary server
+# in the user `mcp.json` was still LAUNCHED, and `[[hooks]]` in config.toml
+# still ran. kimi reads MCP servers from `$KIMI_CODE_HOME/mcp.json`, the
+# project's `.kimi-code/mcp.json` and the repository root's `.mcp.json`, plus
+# installed plugins.
+#
+# Measured again on 2026-12-19 against installed kimi 2.5.0, with canaries
+# (an MCP server, a `[[hooks]]` command and a plugin hook that each touch a
+# file) and the provider pointed at a closed port so no model call was made:
+#
+#   user mcp.json in the home              started -- so the private home
+#                                          never copies mcp.json or plugins/
+#   repo .mcp.json, .kimi-code/mcp.json    skipped: "this folder is not
+#                                          trusted; skipped 2 project-level
+#                                          MCP servers"; both started with
+#                                          KIMI_CODE_TRUST_WORKSPACE=1
+#   [[hooks]] in config.toml               SessionStart and UserPromptSubmit
+#                                          both ran
+#   hooks in the repo's .kimi-code/        not loaded, trusted or not
+#   config.toml, local.toml, plugins/
+#
+# So when this friend is denied external tools, dispatch launches it with the
+# seeded private home (kimihome.py: no mcp.json, no plugins/, no trust record)
+# minus every `[[hooks]]` table, and with KIMI_CODE_TRUST_WORKSPACE pinned to
+# 0 so the repository's MCP servers stay behind kimi's own trust gate.
+# AGENTS.md files and skills still load, but they are text: the reviewer
+# agent file's tool allowlist names no Skill tool and no MCP tool.
+external_tools = "isolated-config"
 deny_external_tools_argv = []
-external_tool_sources = ["AGENTS.md instructions", "hooks", "MCP servers", "plugins", "skills"]
+external_tool_sources = ["hooks", "MCP servers", "plugins"]
 
 # The reviewer profile is staged into the friend's workspace, digest-pinned,
 # and named by `--agent-file` in readonly_argv. Its `tools:` list is what the
@@ -146,7 +161,7 @@ remediation = "authenticate kimi (interactive `kimi`, then /login; or a [provide
 # and a print-mode turn rewrites top-level files there (session_index.jsonl,
 # projects.json), so it needs a writable home -- but config.toml in that
 # home decides what kimi runs on its NEXT, unconfined launch (hooks, MCP
-# servers), and kimi starts a repository's .mcp.json servers inside the
+# servers), and a trusted kimi starts a repository's .mcp.json servers inside the
 # sandbox. Measured: a grant narrowed to the state subdirectories fails the
 # turn with "storage write failed". So dispatch points KIMI_CODE_HOME at a
 # per-run home in the friend's private root, seeded with copies of

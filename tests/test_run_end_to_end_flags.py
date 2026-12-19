@@ -126,7 +126,7 @@ def test_doctor_preserves_http_discovery_opt_out(monkeypatch, capsys, tmp_path):
     assert payload["usable"] == 0
 
 
-@pytest.mark.parametrize("provider", ["agy", "opencode"])
+@pytest.mark.parametrize("provider", ["agy"])
 @pytest.mark.parametrize("json_output", [False, True])
 def test_doctor_reports_disabled_uncontrolled_provider_without_enforcing_or_building(
     monkeypatch, capsys, provider, json_output

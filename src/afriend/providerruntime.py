@@ -16,7 +16,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from . import cli_homes, kimihome, managedruntime
+from . import cli_homes, kimihome, managedruntime, opencodehome
 from .adapters import Adapter
 
 _PI_DEFAULT_CREDENTIAL_READS = frozenset({"~/.pi/agent/auth.json", "~/.pi/agent/models.json"})
@@ -38,6 +38,13 @@ class ConfinedSetup:
     extra_reads: tuple[str, ...] = ()
     env_overrides: Mapping[str, str] = field(default_factory=dict)
     seeded_home: Path | None = None
+    # Variables removed from the child environment after the overrides, for
+    # a CLI where a variable's mere presence adds configuration.
+    env_remove: tuple[str, ...] = ()
+    # Whether this launch must keep the operator's and the repository's
+    # external tools out (adapter `external_tools = "isolated-config"` with a
+    # denied authority decision). Read again when the home is seeded.
+    isolate_external_tools: bool = False
 
 
 class ProviderRuntime:
@@ -61,9 +68,16 @@ class ProviderRuntime:
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        """Compute sandbox read grants, env overrides, and private-home paths."""
-        del child_env, cwd, executable, private_root
+        """Compute sandbox read grants, env overrides, and private-home paths.
+
+        `isolate_external_tools` is True only for an adapter that declares
+        `external_tools = "isolated-config"`, and only when this launch was
+        denied external tools; such a runtime must then honour it.
+        """
+        del child_env, cwd, executable, private_root, isolate_external_tools
         return ConfinedSetup(adapter_reads=adapter.sandbox_read)
 
     def seed_before_launch(
@@ -99,6 +113,8 @@ class KimiRuntime(ProviderRuntime):
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
         # kimi's npm script runs `env node`; keep that interpreter visible when
         # Node lives outside the system allowlist.
@@ -106,11 +122,15 @@ class KimiRuntime(ProviderRuntime):
         # Only the path here; the copy is made inside the cleanup scope below,
         # so no setup failure can strand the keys.
         kimi_home = private_root / "kimi-code"
+        env_overrides = {"KIMI_CODE_HOME": str(kimi_home)}
+        if isolate_external_tools:
+            env_overrides.update(kimihome.ISOLATION_ENV)
         return ConfinedSetup(
             adapter_reads=adapter.sandbox_read,
             extra_reads=extra_reads,
-            env_overrides={"KIMI_CODE_HOME": str(kimi_home)},
+            env_overrides=env_overrides,
             seeded_home=kimi_home,
+            isolate_external_tools=isolate_external_tools,
         )
 
     def seed_before_launch(
@@ -122,6 +142,7 @@ class KimiRuntime(ProviderRuntime):
             kimihome.private_home(
                 setup.seeded_home.parent,
                 kimihome.source_home(_as_environ(host_env)),
+                strip_config_hooks=setup.isolate_external_tools,
             )
 
     def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
@@ -154,8 +175,10 @@ class CodexRuntime(ProviderRuntime):
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        del child_env, cwd, executable
+        del child_env, cwd, executable, isolate_external_tools
         # Same per-run isolation for Codex: avoid mounting ~/.codex read-write
         # into the sandbox.
         codex_home = private_root / "codex"
@@ -214,8 +237,10 @@ class PiRuntime(ProviderRuntime):
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        del private_root
+        del private_root, isolate_external_tools
         node_reads = managedruntime.pi_node_reads(child_env, cwd, executable)
         # Pi's state redirect changes its credential paths, not just its
         # environment. Keep the grants to two files, replacing default
@@ -276,8 +301,10 @@ class OmpRuntime(ProviderRuntime):
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        del cwd, executable
+        del cwd, executable, isolate_external_tools
         omp_home = private_root / "omp-agent"
         env_overrides: dict[str, str] = {"PI_CODING_AGENT_DIR": str(omp_home)}
         extra_reads: list[str] = []
@@ -335,8 +362,10 @@ class AgyRuntime(ProviderRuntime):
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        del child_env, cwd, executable
+        del child_env, cwd, executable, isolate_external_tools
         # Only the path here; the copy is made inside the cleanup scope.
         agy_home = private_root / "agy-home"
         return ConfinedSetup(
@@ -367,7 +396,13 @@ class AgyRuntime(ProviderRuntime):
 
 
 class OpenCodeRuntime(ProviderRuntime):
-    """Runtime quirks for `opencode`: preserve config dir across XDG redirection."""
+    """Runtime quirks for `opencode`: its configuration directory.
+
+    Denied external tools, the friend gets a private configuration directory
+    holding only the operator's provider and model settings (opencodehome),
+    with project configuration and the Claude Code import switched off.
+    Granted them, it reads the operator's own directory as before.
+    """
 
     def prepare_confined(
         self,
@@ -376,11 +411,29 @@ class OpenCodeRuntime(ProviderRuntime):
         cwd: Path,
         executable: str | None,
         private_root: Path,
+        *,
+        isolate_external_tools: bool = False,
     ) -> ConfinedSetup:
-        del cwd, executable, private_root
-        # opencode v2.1.4 resolves its config from $XDG_CONFIG_HOME/opencode/,
-        # which private_env redirects to an empty scratch dir -- hiding the
-        # provider block and credentials the operator configured. Setting
+        del cwd, executable
+        if isolate_external_tools:
+            config_dir = private_root / opencodehome.DIR_NAME
+            # The operator's directory is no longer read at all: its provider
+            # settings are copied, and it also holds MCP bearer tokens a
+            # friend has no business reading.
+            reads = tuple(p for p in adapter.sandbox_read if not p.endswith(".config/opencode"))
+            return ConfinedSetup(
+                adapter_reads=reads,
+                env_overrides={
+                    "OPENCODE_CONFIG_DIR": str(config_dir),
+                    **opencodehome.ISOLATION_ENV,
+                },
+                env_remove=opencodehome.WITHHELD_ENV,
+                seeded_home=config_dir,
+                isolate_external_tools=True,
+            )
+        # opencode resolves its config from $XDG_CONFIG_HOME/opencode/, which
+        # private_env redirects to an empty scratch dir -- hiding the provider
+        # block and credentials the operator configured. Setting
         # OPENCODE_CONFIG_DIR to the real path (already mounted read-only via
         # sandbox_read) makes opencode find its config regardless of the XDG
         # redirect. Only set when the operator has not already supplied one: an
@@ -396,6 +449,23 @@ class OpenCodeRuntime(ProviderRuntime):
             adapter_reads=adapter.sandbox_read,
             env_overrides=env_overrides,
         )
+
+    def seed_before_launch(
+        self,
+        setup: ConfinedSetup,
+        host_env: Mapping[str, str],
+    ) -> None:
+        if setup.seeded_home is not None:
+            opencodehome.private_dir(setup.seeded_home.parent, host_env)
+
+    def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
+        if setup.seeded_home is None:
+            return None
+        try:
+            kimihome.remove(setup.seeded_home)
+        except OSError as exc:
+            return f"credential copy not removed: {setup.seeded_home}: {exc}"
+        return None
 
 
 _DEFAULT_RUNTIME = ProviderRuntime()

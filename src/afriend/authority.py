@@ -141,7 +141,10 @@ def enforce(adapter: AuthorityAdapter, policy: ExternalToolPolicy) -> AuthorityD
     """Decide authority before probing or dispatching an adapter."""
     if policy is ExternalToolPolicy.ALLOW:
         return AuthorityDecision(policy, "explicitly-allowed", (), adapter.external_tool_sources)
-    if adapter.external_tools == "none":
+    if adapter.external_tools in {"none", "isolated-config"}:
+        # "isolated-config": the provider runtime launches the CLI with a
+        # private configuration carrying none of the operator's or the
+        # repository's tool sources (see providerruntime and dispatch).
         return AuthorityDecision(policy, "denied", (), adapter.external_tool_sources)
     if adapter.external_tools == "deny-argv" and adapter.deny_external_tools_argv:
         return AuthorityDecision(
@@ -152,7 +155,8 @@ def enforce(adapter: AuthorityAdapter, policy: ExternalToolPolicy) -> AuthorityD
         )
     reason = (
         f"{adapter.name} cannot deny external tools with this installed adapter; "
-        f"pass --allow-external-tools={adapter.name} to allow this provider, "
-        "or --allow-external-tools='*' to allow every provider"
+        f"pass --allow-external-tools={adapter.name} to allow this provider for one run, "
+        "--allow-external-tools='*' to allow every provider, or record a standing grant "
+        f"with `afriend providers allow-external-tools {adapter.name}`"
     )
     raise PolicyError(reason)

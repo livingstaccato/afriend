@@ -64,9 +64,34 @@ structured_output = true
 # `agy --help` exposes MCP/plugin management subcommands, plan mode, and a
 # slash-command switch, but no invocation-local option that disables inherited
 # MCP servers, plugins, and tools together. It therefore remains fail-closed.
+#
+# Re-measured on 2026-12-19 against installed agy 1.6.1, with a home seeded
+# exactly as AgyRuntime seeds it and canary MCP servers (each touches a file
+# when started) in four places. One print-mode turn ("Reply with OK"):
+#
+#   ~/.gemini/config/mcp_config.json            started (never seeded, so a
+#   ~/.gemini/antigravity-cli/mcp_config.json   started  real run omits both)
+#   <repo>/.agents/mcp_config.json              STARTED
+#   <repo>/.agent/mcp_config.json               STARTED
+#   <repo>/.gemini/{mcp_config,config}.json     not started
+#   <repo>/.mcp.json                            not started
+#
+# The repository under review can therefore launch MCP servers of its own,
+# and the init event lists send_message, search_web, read_url_content,
+# browser_* automation, schedule, generate_image and call_mcp_tool among the
+# model's tools; agy also unpacks a built-in `swarm` plugin into the home on
+# every run. Nothing turns those off: `--settings` validates its keys, and of
+# 267 candidate names taken from the binary only agentMode,
+# agentViewOnStart, allowNonWorkspaceAccess, customModelsConfig,
+# enableTerminalSandbox, permissions, sandboxProxy, sharedServer,
+# toolPermission and trustedWorkspaces are settings -- none disables MCP
+# discovery or plugins. `permissions` can deny a tool CALL, but a repository
+# server is still started. So this stays uncontrolled: a run needs
+# --allow-external-tools=agy or a standing grant
+# (`afriend providers allow-external-tools agy`).
 external_tools = "uncontrolled"
 deny_external_tools_argv = []
-external_tool_sources = ["tools", "slash commands", "MCP servers", "plugins"]
+external_tool_sources = ["tools", "slash commands", "MCP servers", "repository MCP servers", "plugins"]
 
 # The reviewer agent below declares `tools: []`, `subagent: false`,
 # `disable-model-invocation: true` and `inheritCustomizations: false`. agy

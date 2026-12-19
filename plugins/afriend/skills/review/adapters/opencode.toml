@@ -25,14 +25,39 @@ internal_timeout_flag = ""
 # the CLI's configured model/variant alone and report no effort levels.
 effort_kind = "none"
 structured_output = true
-# Authority evidence captured from installed opencode 1.18.18 on 2026-08-30:
-# `opencode --help` exposes `--pure` only for external plugins. The same help
-# exposes MCP management and agent execution but no invocation-local option
-# proving that inherited MCP servers and tools are disabled, so `--pure` alone
-# is insufficient and this adapter remains fail-closed.
-external_tools = "uncontrolled"
+# Authority. opencode 2.5.1 has no argv switch for MCP servers, plugins or
+# custom tools (`--pure` is gone), but its configuration loader can be
+# pointed away from every place those come from. Measured on 2026-12-19
+# against installed opencode 2.5.1 with canaries -- an MCP server that
+# touches a file when started, and a plugin and a custom tool that touch one
+# when loaded -- placed in the user configuration directory, in the reviewed
+# repository's `opencode.json`, `.opencode/opencode.json`, `.opencode/plugins/`
+# and `.opencode/tools/`, plus a repository `.mcp.json`, `~/.claude.json`,
+# `~/.agents/opencode.json` and `~/.agents/plugins/`:
+#
+#   plain `opencode run --standalone`         every user and repo MCP server
+#                                             and plugin started
+#   OPENCODE_CONFIG_DIR=<private dir>         nothing started
+#   + OPENCODE_DISABLE_PROJECT_CONFIG=1
+#   + OPENCODE_DISABLE_CLAUDE_CODE=1
+#
+# `opencode debug config` agreed: with those set it lists the private
+# directory as its only source. OPENCODE_CONFIG_DIR REPLACES the global
+# directory (it does not add one); OPENCODE_CONFIG and OPENCODE_CONFIG_CONTENT
+# ADD a layer, so dispatch removes both. The private directory holds one
+# opencode.json with only the provider/model keys copied from the operator's
+# configuration, `{file:...}` references inlined (opencodehome.py), so the
+# sandbox no longer grants the operator's ~/.config/opencode at all.
+#
+# Not covered: an administrator's managed configuration in /etc/opencode
+# (macOS: /Library/Application Support/opencode), which opencode always
+# loads. It is machine policy rather than the operator's or the
+# repository's, and it was absent on the measuring machine. Granted external
+# tools (--allow-external-tools=opencode or a standing grant), the friend
+# reads the operator's own configuration directory exactly as before.
+external_tools = "isolated-config"
 deny_external_tools_argv = []
-external_tool_sources = ["tools", "MCP servers", "external plugins"]
+external_tool_sources = ["tools", "MCP servers", "external plugins", "agents", "commands"]
 
 # `opencode run --format json` emits NDJSON (one event object per line).
 # Captured from opencode 2.1.4 on 2026-10-27: the model's answer arrives as a
@@ -84,6 +109,9 @@ field = "error.data.message"
 # ~/.local/share/opencode/sessions/ — verified: zero session files after
 # a standalone run. The narrow write grant for the log dir is the only
 # remaining host-path exposure.
+# ~/.config/opencode is read only when the friend was GRANTED external tools;
+# denied, it gets a private copy of the provider settings instead (see the
+# authority note above and providerruntime.OpenCodeRuntime).
 read = [
   "~/.config/opencode",
   "~/.local/share/opencode",

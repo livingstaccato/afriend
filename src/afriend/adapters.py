@@ -249,7 +249,8 @@ class Adapter:
     # Provider-managed integrations are a separate authority boundary from
     # filesystem confinement. A TOML that declares nothing stays unknown,
     # which is the fail-closed value; shipped adapters declare one explicitly.
-    external_tools: str = "unknown"  # none | deny-argv | uncontrolled | unknown
+    # none | deny-argv | isolated-config | uncontrolled | unknown
+    external_tools: str = "unknown"
     deny_external_tools_argv: tuple[str, ...] = ()
     external_tool_sources: tuple[str, ...] = ()
     # A no-model argv that proves this installed executable accepts the deny
@@ -387,6 +388,7 @@ def _validate_external_tool_fields(
         "unknown",
         "none",
         "deny-argv",
+        "isolated-config",
         "uncontrolled",
     }:
         raise UsageError(f"{path}: invalid external_tools declaration")
@@ -579,6 +581,11 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     if not isinstance(loopback_ephemeral, bool):
         raise UsageError(f"{path}: sandbox.loopback_ephemeral_ports must be a boolean")
     _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
+    if external_tools == "isolated-config" and name not in ISOLATED_CONFIG_PROVIDERS:
+        raise UsageError(
+            f"{path}: external_tools='isolated-config' is only valid for "
+            f"{sorted(ISOLATED_CONFIG_PROVIDERS)}, whose runtimes build the private configuration"
+        )
     return Adapter(
         name=name,
         binary=data.get("binary", ""),
@@ -748,6 +755,10 @@ def build_argv(
 
 
 PROMPT_PLACEHOLDER = "{prompt}"
+# Providers whose runtime (providerruntime.py) builds a private configuration
+# that keeps external tools out. Declaring `external_tools = "isolated-config"`
+# for any other adapter would claim a denial nothing carries out.
+ISOLATED_CONFIG_PROVIDERS = frozenset({"opencode", "kimi"})
 
 
 def encode_stdin_prompt(adapter: Adapter, prompt: str) -> str:
