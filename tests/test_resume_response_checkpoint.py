@@ -48,14 +48,14 @@ def test_response_application_checkpoint_is_durable_before_materialization(tmp_p
         "sha256:" + hashlib.sha256(orchestrator.request_path(round_dir).read_bytes()).hexdigest()
     )
 
-    original_create = store.create_owned_bytes
+    original_replace = store.replace_owned
 
-    def fail_applied_create(target, payload):
+    def fail_applied_replace(source, target):
         if Path(target).name == "RESPONSE.json.applied":
             raise RuntimeError("injected materialization failure")
-        return original_create(target, payload)
+        return original_replace(source, target)
 
-    monkeypatch.setattr(store, "create_owned_bytes", fail_applied_create)
+    monkeypatch.setattr(store, "replace_owned", fail_applied_replace)
     with pytest.raises(RuntimeError, match="injected materialization failure"):
         _call_resume_round_one(store, 2)
 
@@ -72,8 +72,9 @@ def test_response_application_checkpoint_is_durable_before_materialization(tmp_p
     assert response_path.exists()
     assert not response_path.with_suffix(".json.applying").exists()
     assert not response_path.with_suffix(".json.applied").exists()
+    assert not (round_dir / ".RESPONSE.json.applied.tmp").exists()
 
-    monkeypatch.setattr(store, "create_owned_bytes", original_create)
+    monkeypatch.setattr(store, "replace_owned", original_replace)
     _call_resume_round_one(store, 2)
     assert response_path.with_suffix(".json.applied").read_bytes() == expected_payload
     assert not response_path.exists()

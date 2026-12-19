@@ -156,6 +156,29 @@ def recover_judging_batch(
     if data.get("version") == 1:
         if verdicts_already_durable:
             return None
+        raw_row = data.get("row")
+        if (
+            type(raw_row) is dict
+            and isinstance(raw_row.get("status"), str)
+            and raw_row["status"].startswith("failed: ")
+        ):
+            if set(data) != {"version", "round", "name", "row", "captures"}:
+                raise UsageError("persisted judging audit has an invalid shape")
+            if data["round"] != round_no or data["name"] != spec.name:
+                raise UsageError("persisted judging audit has the wrong identity")
+            captures = data.get("captures")
+            expected_prompt = "sha256:" + hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
+            if type(captures) is not dict or captures.get("prompt") != expected_prompt:
+                raise UsageError(
+                    "persisted judging audit prompt disagrees with reconstructed bytes"
+                )
+            row = recover_result_audit(store, round_no, spec)
+            if not str(row["status"]).startswith("failed: "):
+                raise UsageError(
+                    "cannot recover judging: the persisted audit has no authenticated "
+                    "complete verdict batch"
+                )
+            return RecoveredJudgeBatch(row, (), tuple(shown_claim_ids))
         raise UsageError(
             "cannot recover judging: the persisted audit has no authenticated "
             "complete verdict batch"

@@ -328,22 +328,42 @@ def run_rounds(
             captured = captured_batches.get(spec.name)
             if captured is None:
                 continue
+            outcome.downgrades.extend(prompt_downgrades_for.get(spec.name, []))
             for verdict in captured.verdicts:
                 identity = _verdict_identity(verdict)
                 durable = durable_verdicts.get(identity)
                 if durable is not None and durable != verdict:
                     raise UsageError("cannot recover judging: captured batch conflicts with ledger")
                 if durable is None:
+                    refusal = store.ledger.rejection_reason(verdict)
+                    if refusal is not None:
+                        if spec.independent:
+                            outcome.incomplete = True
+                        recovered_missing.setdefault(verdict.claim_id, set()).add(friend_key(spec))
+                        outcome.downgrades.append(
+                            f"round {round_no}: {spec.name}'s verdict on {verdict.claim_id} "
+                            f"was dropped and is not in the ledger or the report -- {refusal}"
+                        )
+                        continue
                     store.ledger.append(verdict)
                     review.apply(verdict)
                     durable_verdicts[identity] = verdict
                 recovered_for_round[identity] = verdict
-            for claim_id in captured.omitted_claim_ids:
-                recovered_missing.setdefault(claim_id, set()).add(friend_key(spec))
-                outcome.downgrades.append(
-                    f"round {round_no}: {spec.name} returned no verdict on {claim_id}; "
-                    "the captured batch records that claim as not judged."
-                )
+            if captured.omitted_claim_ids:
+                if spec.independent:
+                    outcome.incomplete = True
+                failed_batch = str(captured.row.get("status", "")).startswith("failed: ")
+                for claim_id in captured.omitted_claim_ids:
+                    if (claim_id, friend_key(spec), round_no) in durable_verdicts:
+                        raise UsageError(
+                            "cannot recover judging: captured batch conflicts with ledger"
+                        )
+                    recovered_missing.setdefault(claim_id, set()).add(friend_key(spec))
+                    if not failed_batch:
+                        outcome.downgrades.append(
+                            f"round {round_no}: {spec.name} returned no verdict on {claim_id}; "
+                            "the captured batch records that claim as not judged."
+                        )
 
         recovered_judges = {
             judge
@@ -572,6 +592,7 @@ def run_rounds(
                     "were not judged by it."
                 )
             accepted: list[Verdict] = []
+            dropped_claims: set[str] = set()
             for verdict in cast:
                 if verdict.claim_id not in shown:
                     outcome.downgrades.append(
@@ -579,14 +600,26 @@ def run_rounds(
                         f"{verdict.claim_id!r}, which was not in its slice; discarded."
                     )
                     continue
+                refusal = store.ledger.rejection_reason(verdict)
+                if refusal is not None:
+                    dropped_claims.add(verdict.claim_id)
+                    outcome.downgrades.append(
+                        f"round {round_no}: {spec.name}'s verdict on {verdict.claim_id} "
+                        f"was dropped and is not in the ledger or the report -- {refusal}"
+                    )
+                    continue
                 accepted.append(verdict)
+            if dropped_claims:
+                any_failed = any_failed or spec.independent
+                _never_reported(missing, spec, [contested_ids[c] for c in dropped_claims])
+            unjudged = omitted | dropped_claims
             persist_judging_batch(
                 store,
                 round_no,
                 spec,
                 row,
                 shown_order,
-                [claim_id for claim_id in shown_order if claim_id in omitted],
+                [claim_id for claim_id in shown_order if claim_id in unjudged],
                 accepted,
             )
             round_verdicts.extend(accepted)
@@ -695,7 +728,7 @@ def _settle_round(
                     f"cannot recover judging: multiple successors of {claim.id} "
                     f"were persisted for round {round_no}"
                 )
-            taken = {c.id for c in outcome.claims}
+            taken = set(review.claims_by_id) | {c.id for c in outcome.claims}
             taken.difference_update(saved.id for saved in existing_successors)
             expected_successor, note = vd.build_successor(claim, amendments, round_no, taken=taken)
             if existing_successors:
@@ -713,6 +746,15 @@ def _settle_round(
             # other, or `supersedes` on it points at a version the ledger
             # records while the successor itself exists nowhere.
             if not existing_successors:
+                refusal = store.ledger.rejection_reason(successor)
+                if refusal is not None:
+                    outcome.downgrades.append(
+                        f"round {round_no}: successor {successor.id} for {claim.id} "
+                        f"was dropped and is not in the ledger or the report -- {refusal}"
+                    )
+                    outcome.incomplete = True
+                    outcome.states[claim.id] = vd.INCOMPLETE
+                    continue
                 store.ledger.append(successor)
                 review.apply(successor)
                 outcome.claims.append(successor)

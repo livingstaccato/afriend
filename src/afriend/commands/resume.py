@@ -15,10 +15,12 @@ folded back in.
 import argparse
 from collections.abc import Callable, Sequence
 import concurrent.futures
+import contextlib
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 import threading
+import time
 from typing import Any
 
 from ..adapters import Adapter, FriendSpec
@@ -41,11 +43,11 @@ from ..orchestrator import (
 )
 from ..progress import Progress
 from ..reviewstate import ReviewState
+from ..runmeta_contract import JUDGING_MODES
 from ..runstore import RunStore
 from ..verdictschema import schema_path as verdict_schema_path
 from .crossexam import CrossexamOutcome, run_rounds
 from .haltstate import resumed_streak
-from .runmeta import JUDGING_MODES
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,7 @@ class ResumedRun:
     friends_meta: list[dict[str, Any]] = field(default_factory=list)
     downgrades: list[str] = field(default_factory=list)
     cross: CrossexamOutcome | None = None
+    extracted_claims: int = 0
 
 
 # The name a consumed adjudication response is renamed to. Kept beside the
@@ -138,8 +141,7 @@ def _mark_response_consumed(store: RunStore, round_dir: Path, prepared: "Prepare
     # that passed semantic validation, never from a pathname that could be
     # replaced between validation and this write.
     if not store.owned_regular_exists(applied):
-        store.create_owned_bytes(applied, prepared.payload)
-        store.fsync_owned_directory(round_dir)
+        _write_applied_atomic(store, round_dir, applied, prepared.payload)
     applied_payload = _read_owned_json_bytes(store, applied, "applied orchestrator response")
     if applied_payload != prepared.payload:
         raise UsageError("cannot resume: retained applied response changed after validation")
@@ -255,6 +257,21 @@ def _prepare_response(
     return PreparedResponse(selected, payload, digest, checkpoint)
 
 
+def _write_applied_atomic(store: RunStore, round_dir: Path, applied: Path, payload: bytes) -> None:
+    """Atomically materialize RESPONSE.json.applied via a sibling temp file."""
+    tmp = round_dir / f".{applied.name}.tmp"
+    store.unlink_owned(tmp, missing_ok=True)
+    try:
+        store.create_owned_bytes(tmp, payload)
+        store.replace_owned(tmp, applied)
+        with contextlib.suppress(OSError):
+            store.fsync_owned_directory(round_dir)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            store.unlink_owned(tmp, missing_ok=True)
+        raise
+
+
 def _materialize_response(store: RunStore, round_dir: Path, prepared: PreparedResponse) -> None:
     """Durably freeze the exact validated bytes before checkpoint mutation."""
     applied = round_dir / f"RESPONSE.json{CONSUMED_SUFFIX}"
@@ -263,8 +280,7 @@ def _materialize_response(store: RunStore, round_dir: Path, prepared: PreparedRe
         if existing != prepared.payload:
             raise UsageError("cannot resume: prepared response disagrees with validated bytes")
         return
-    store.create_owned_bytes(applied, prepared.payload)
-    store.fsync_owned_directory(round_dir)
+    _write_applied_atomic(store, round_dir, applied, prepared.payload)
 
 
 def _checkpoint_response_application(
@@ -427,6 +443,7 @@ def resume_round_one(
     final_block: bool = True,
     authority_policy: AuthorityPolicy = DENY_ALL,
     announced_skips: set[str] | None = None,
+    now: Callable[[], float] = time.monotonic,
 ) -> ResumedRun:
     """Apply the orchestrator's merges, then carry on into judging.
 
@@ -487,9 +504,35 @@ def resume_round_one(
     adjudicated: list[Alias] = []
     if question == QUESTION_EXTRACT:
         extracted = validate_extract_response(response_data, prepared.path)
-        _validate_partial_extraction(previous_extractions, extracted, base_round)
+        admissible_findings: list[dict[str, Any]] = []
+        for idx, finding in enumerate(extracted, start=1):
+            probe = Claim(
+                id=format_claim_id(counter + idx),
+                supersedes=None,
+                origin=[finding.get("friend", "orchestrator")],
+                lens="extracted",
+                round=base_round,
+                advisory=False,
+                severity=finding["severity"],
+                claim=finding["claim"],
+                location=finding.get("location"),
+                evidence=finding["evidence"],
+                failure_scenario=finding["failure_scenario"],
+                suggested_fix=finding["suggested_fix"],
+            )
+            refusal = store.ledger.rejection_reason(probe)
+            if refusal is not None:
+                resumed.downgrades.append(
+                    f"round {base_round}: extracted finding #{idx} was dropped and is "
+                    f"not in the ledger or the report -- {refusal}"
+                )
+                continue
+            admissible_findings.append(finding)
+        _validate_partial_extraction(previous_extractions, admissible_findings, base_round)
         already_extracted = len(previous_extractions)
-        if applied_checkpoint is not None and applied_checkpoint["records"] != len(extracted):
+        if applied_checkpoint is not None and applied_checkpoint["records"] != len(
+            admissible_findings
+        ):
             raise UsageError("cannot resume: applied response result disagrees with durable ledger")
         if applied_checkpoint is None:
             _checkpoint_response_preparation(
@@ -499,37 +542,38 @@ def resume_round_one(
                 question=question,
                 request_digest=outstanding.digest,
                 response_digest=prepared.digest,
-                records=len(extracted),
+                records=len(admissible_findings),
             )
             _materialize_response(store, round_dir, prepared)
-        skipped = extracted[:already_extracted]
-        for finding in extracted[already_extracted:]:
+        skipped = admissible_findings[:already_extracted]
+        for finding in admissible_findings[already_extracted:]:
             counter += 1
-            claims.append(
-                Claim(
-                    id=format_claim_id(counter),
-                    supersedes=None,
-                    # The friend that produced the unparseable output keeps
-                    # authorship: an orchestrator read its words, it did not
-                    # invent them, and judging is decided by origin (§7.1).
-                    origin=[finding.get("friend", "orchestrator")],
-                    lens="extracted",
-                    round=base_round,
-                    advisory=False,
-                    severity=finding["severity"],
-                    claim=finding["claim"],
-                    location=finding.get("location"),
-                    evidence=finding["evidence"],
-                    failure_scenario=finding["failure_scenario"],
-                    suggested_fix=finding["suggested_fix"],
-                )
+            candidate = Claim(
+                id=format_claim_id(counter),
+                supersedes=None,
+                # The friend that produced the unparseable output keeps
+                # authorship: an orchestrator read its words, it did not
+                # invent them, and judging is decided by origin (§7.1).
+                origin=[finding.get("friend", "orchestrator")],
+                lens="extracted",
+                round=base_round,
+                advisory=False,
+                severity=finding["severity"],
+                claim=finding["claim"],
+                location=finding.get("location"),
+                evidence=finding["evidence"],
+                failure_scenario=finding["failure_scenario"],
+                suggested_fix=finding["suggested_fix"],
             )
-            store.ledger.append(claims[-1])
-            review.apply(claims[-1])
-        applied_records = len(extracted)
+            store.ledger.append(candidate)
+            review.apply(candidate)
+            claims.append(candidate)
+        applied_records = len(admissible_findings)
+        resumed.extracted_claims = applied_records
         note = (
             f"resumed from {store.run_id} after claim extraction: "
-            f"{len(extracted) - already_extracted} claim(s) read out of unparseable output by hand."
+            f"{len(admissible_findings) - already_extracted} claim(s) read out of unparseable "
+            "output by hand."
         )
         if skipped:
             note += (
@@ -543,9 +587,26 @@ def resume_round_one(
             prepared.path,
             {c.id for c in claims} | {alias.duplicate for alias in previous_merges},
         )
-        _validate_partial_merges(previous_merges, decisions, base_round)
+        admissible_decisions: list[MergeDecision] = []
+        for decision in decisions:
+            probe_alias = Alias(
+                canonical=decision.canonical,
+                duplicate=decision.duplicate,
+                round=base_round,
+                source="orchestrator",
+                rationale=decision.rationale or "adjudicated by orchestrator",
+            )
+            refusal = store.ledger.rejection_reason(probe_alias)
+            if refusal is not None:
+                resumed.downgrades.append(
+                    f"round {base_round}: merge alias {decision.duplicate} -> {decision.canonical} "
+                    f"was dropped and is not in the ledger or the report -- {refusal}"
+                )
+                continue
+            admissible_decisions.append(decision)
+        _validate_partial_merges(previous_merges, admissible_decisions, base_round)
         already_merged = frozenset(alias.duplicate for alias in previous_merges)
-        expected_records = len(decisions)
+        expected_records = len(admissible_decisions)
         if applied_checkpoint is not None and applied_checkpoint["records"] != expected_records:
             raise UsageError("cannot resume: applied response result disagrees with durable ledger")
         if applied_checkpoint is None:
@@ -559,7 +620,7 @@ def resume_round_one(
                 records=expected_records,
             )
             _materialize_response(store, round_dir, prepared)
-        remaining_decisions = decisions[len(previous_merges) :]
+        remaining_decisions = admissible_decisions[len(previous_merges) :]
         claims, adjudicated = apply_merges(claims, remaining_decisions, base_round)
         for alias in adjudicated:
             store.ledger.append(alias)
@@ -631,6 +692,7 @@ def resume_round_one(
         base_round + args.max_rounds - 1,
         attributed=args.attributed,
         on_pool=on_pool,
+        now=now,
         first_round=base_round + 1,
         allow_unsandboxed=args.allow_unsandboxed_friend,
         tracker=tracker,
@@ -693,6 +755,7 @@ def resume_iteration(
     final_block: bool = True,
     authority_policy: AuthorityPolicy = DENY_ALL,
     announced_skips: set[str] | None = None,
+    now: Callable[[], float] = time.monotonic,
 ) -> ResumedStep:
     """Apply the adjudication, judge, and decide whether the loop continues."""
     resumed = resume_round_one(
@@ -719,6 +782,7 @@ def resume_iteration(
         final_block=final_block,
         authority_policy=authority_policy,
         announced_skips=announced_skips,
+        now=now,
     )
     if args.mode != "loop":
         return ResumedStep(resumed=resumed, streak=streak, done=True)

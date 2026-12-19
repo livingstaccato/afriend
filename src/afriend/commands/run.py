@@ -32,6 +32,7 @@ from ..orchestrator import (
 )
 from ..reviewstate import ReviewState
 from ..rounds import partition_dispatchable
+from ..runmeta_contract import JUDGING_MODES, any_friend_succeeded
 from ..runstore import RunStore, default_root
 from ..snapshots import (
     history_from_meta,
@@ -42,7 +43,6 @@ from ..snapshots import (
 from ..themes import ThemeProposal
 from ..verdicts import next_streak, round_is_dry
 from ..verdictschema import schema_path as verdict_schema_path
-from .checkpoint import any_friend_succeeded
 from .critique import run_critique
 from .crossexam import run_rounds
 from .environment import (
@@ -61,7 +61,7 @@ from .reviewcontext import (
     read_artifact_text as _read_artifact_text,
     resume_review_context as _resume_review_context,
 )
-from .runmeta import JUDGING_MODES, _base_meta, finish_run, loop_is_done, validate_run_args
+from .runmeta import _base_meta, finish_run, loop_is_done, validate_run_args
 from .runwarnings import warn_doc_scope
 from .scopeanchor import _validate_repository_scope_anchor, resolve_repository_scope
 from .setup import prepare_run
@@ -73,6 +73,7 @@ def _dispatch_error_detail(error: BaseException) -> str:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    raw_args = args
     args, artifact = validate_run_args(args)
     resume_dir = getattr(args, "_resume_dir", None)
     resume_meta = getattr(args, "_resume_meta", None) if resume_dir is not None else None
@@ -105,29 +106,32 @@ def cmd_run(args: argparse.Namespace) -> int:
     authority_policy = setup.authority_policy
     store: RunStore | None = None
     try:
-        (
-            repo_root,
-            explicit_repo,
-            repository_scope_mode,
-            repository_scope_audit,
-        ) = resolve_repository_scope(resume_meta, artifact, args.repo)
-        offset = clock_offset(downgrades)
-
-        def now() -> float:
-            return time.monotonic() + offset
-
         # Raw, deliberately: the offset represents time that has ALREADY
         # passed, so it must not be added to the start as well or it would
         # cancel out and the ceiling would never be reached.
         run_started = time.monotonic()
         invocation_started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        if resume_meta is not None and isinstance(resume_meta.get("started_at"), str):
-            invocation_started_at = str(resume_meta["started_at"])
         if resume_dir is not None:
             run_id = resume_dir.name
             store = RunStore(resume_dir.parent, run_id, resume=True)
+            store.lock()
+            # Re-read and re-validate run.json while holding the exclusive
+            # lock so concurrent resumers cannot execute against stale
+            # pre-lock state (such as a run that already transitioned to
+            # terminal).
+            args, artifact = validate_run_args(raw_args)
+            resume_dir = getattr(args, "_resume_dir", None)
+            resume_meta = getattr(args, "_resume_meta", None)
+            assert resume_dir is not None and resume_meta is not None
+            saved_downgrades = list(getattr(args, "_resume_downgrades", []))
+            downgrades = []
+            extend_unique(downgrades, [*saved_downgrades, *setup.downgrades])
+            specs = list(getattr(args, "_resume_roster", specs))
+            authority_policy = getattr(args, "_resume_authority_policy", authority_policy)
+            if isinstance(resume_meta.get("started_at"), str):
+                invocation_started_at = str(resume_meta["started_at"])
             frozen = resume_frozen_artifact(resume_dir)
-            review_context = _resume_review_context(store, resume_meta or {}, frozen)
+            review_context = _resume_review_context(store, resume_meta, frozen)
             # Resume selection below takes the hash from the validated saved
             # identity. This placeholder is never trusted or persisted.
             digest = ""
@@ -145,17 +149,18 @@ def cmd_run(args: argparse.Namespace) -> int:
                 frozen, digest = store.artifact_copy_bytes(artifact, artifact_payload)
             else:
                 frozen, digest = store.artifact_copy(artifact)
-        # One writer per run directory (see RunStore.lock). Taken as early
-        # as the two branches above allow -- both must construct the
-        # RunStore first, and the fresh-run branch also copies the artifact
-        # in, which `run_dir.mkdir(parents=True)` already makes exclusive
-        # (runstore.py). A losing resumer raises RunLocked before it uses
-        # anything it read. The comment here used to claim the lock was held
-        # before ANYTHING was read or written, which is not true of either
-        # branch -- and a maintainer trusting it would add a ledger read or
-        # a run.json write into that window against a directory another
-        # resumer may be mid-write on.
-        store.lock()
+            store.lock()
+        (
+            repo_root,
+            explicit_repo,
+            repository_scope_mode,
+            repository_scope_audit,
+        ) = resolve_repository_scope(resume_meta, artifact, args.repo)
+        offset = clock_offset(downgrades)
+
+        def now() -> float:
+            return time.monotonic() + offset
+
         if resume_meta is not None:
             _validate_repository_scope_anchor(store, repository_scope_mode)
         reporter.event_writer = store.events_writer()
@@ -364,6 +369,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         # why this is caught here rather than at each raise site.
         try:
             for iteration in range(first_iteration, max_iterations + 1):
+                halted_dry, halted_failed = False, True
                 if abort_event.is_set():
                     break
                 # Each iteration owns a distinct block of round numbers, so a
@@ -470,6 +476,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                         final_block=(args.mode != "loop" or iteration == max_iterations),
                         authority_policy=authority_policy,
                         announced_skips=announced_skips,
+                        now=now,
                     )
                     resumed = step.resumed
                     all_claims = resumed.claims
@@ -481,7 +488,15 @@ def cmd_run(args: argparse.Namespace) -> int:
                     # reconstruction drops claims a merge retired, so
                     # counting the live set re-issues ids already spent.
                     counter = resumed.counter
-                    any_success = any_success or bool(successful_friend_ids)
+                    any_success = (
+                        any_success
+                        or bool(successful_friend_ids)
+                        or bool(resumed.extracted_claims)
+                        or (
+                            resumed.cross is not None
+                            and any_friend_succeeded(resumed.cross.friends_meta)
+                        )
+                    )
                     succeeded_friends = int(getattr(args, "_resume_succeeded_friends", 0))
                     iterations_run = iteration
                     rounds_reached = max(rounds_reached, base_round)
@@ -607,6 +622,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                         base_round + args.max_rounds - 1,
                         attributed=args.attributed,
                         on_pool=_track_pool,
+                        now=now,
                         first_round=base_round + 1,
                         allow_unsandboxed=args.allow_unsandboxed_friend,
                         tracker=tracker,
@@ -764,6 +780,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             store.remove_partial_run()
         raise
     finally:
+        if store is not None:
+            store.release_lock()
         # Stops the heartbeat thread. In the same `finally` as the signal
         # handlers because both are process-level state this command
         # installed, and a Ctrl-C that skipped this would leave a thread

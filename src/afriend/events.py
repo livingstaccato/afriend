@@ -6,6 +6,7 @@ answer, diagnostic, credential, or authority decision into another file.
 """
 
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import json
@@ -256,7 +257,8 @@ class EventWriter:
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
-            secure_sync_directory(self.path.parent, root=self.root)
+            with contextlib.suppress(OSError):
+                secure_sync_directory(self.path.parent, root=self.root)
 
 
 def read_events(path: Path, *, root: Path) -> list[EventRecord]:

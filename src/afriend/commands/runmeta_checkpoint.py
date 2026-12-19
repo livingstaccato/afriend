@@ -5,13 +5,12 @@ from typing import Any
 
 from ..errors import UsageError
 from ..outcomes import MAX_JSON_SAFE_INTEGER
+from ..runmeta_contract import normalize_friend_rows, successful_friend_ids_from_audit
 from ..themes import ThemeProposal
 from . import resumevalidation
 from .checkpoint import (
-    normalize_friend_rows,
     normalize_repeat_tracker,
     normalize_resume_report_state,
-    successful_friend_ids_from_audit,
 )
 
 
@@ -120,6 +119,8 @@ def _normalized_checkpoint(
     max_calls: int | None,
     max_rounds: object,
     require_friends: object,
+    mode: str = "report",
+    max_loop_iterations: object = None,
 ) -> dict[str, Any]:
     normalized = dict(meta)
     spent_calls = _checkpoint_count(meta, "spent_calls", 0)
@@ -140,6 +141,20 @@ def _normalized_checkpoint(
         raise UsageError(
             "cannot resume: saved resume_iteration is inconsistent with iterations_run"
         )
+    if mode != "loop":
+        if resume_iteration != 1:
+            raise UsageError("cannot resume: saved resume_iteration must be 1 for non-loop modes")
+    elif max_loop_iterations is not None:
+        if type(max_loop_iterations) is not int or max_loop_iterations < 1:
+            raise UsageError("cannot resume: saved max_loop_iterations must be a positive integer")
+        if resume_iteration > max_loop_iterations:
+            raise UsageError(
+                "cannot resume: saved resume_iteration exceeds saved max_loop_iterations"
+            )
+        if iterations_run > max_loop_iterations:
+            raise UsageError(
+                "cannot resume: saved iterations_run exceeds saved max_loop_iterations"
+            )
     friends = normalize_friend_rows(meta.get("friends", []), roster_names, roster_roles)
     if type(max_rounds) is not int or max_rounds < 1:
         raise UsageError("cannot resume: saved max_rounds must be a positive integer")

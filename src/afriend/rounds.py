@@ -428,15 +428,30 @@ def dispatch_round(
                 # next submit itself is interrupted, already-started futures
                 # remain reachable for the recovery path below.
                 for spec in dispatch_specs:
+                    if abort_event.is_set():
+                        break
                     futures.append(pool.submit(_run_one, spec))
+                pending: set[concurrent.futures.Future[_DispatchAttempt | None]] = set(futures)
+                shutdown_requested = False
+                while pending:
+                    if abort_event.is_set() and not shutdown_requested:
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        shutdown_requested = True
+                    _done, pending = concurrent.futures.wait(
+                        pending,
+                        timeout=0.05,
+                        return_when=concurrent.futures.FIRST_COMPLETED,
+                    )
                 for future in futures:
+                    if future.cancelled():
+                        continue
                     attempt = future.result()
                     if attempt is None:
                         continue
                     results.append(attempt.result)
                     if round_error is None and attempt.error is not None:
                         round_error = attempt.error
-                pool.shutdown(wait=True)
+                pool.shutdown(wait=True, cancel_futures=abort_event.is_set())
             except BaseException as exc:
                 # A main-thread interruption can arrive between future
                 # results. Stop queued work and let abort-aware in-flight
@@ -468,14 +483,19 @@ def dispatch_round(
                 report.round_finished(
                     round_no,
                     _round_summary(results, contract),
-                    status="interrupted" if round_error is not None else "completed",
+                    status=(
+                        "interrupted"
+                        if (round_error is not None or abort_event.is_set())
+                        else "completed"
+                    ),
                 )
         finally:
             if not keep:
                 for spec in specs:
                     if spec.scope == "repo" and spec.name in cwd_for:
                         assert repo_root is not None
-                        isolation.remove_worktree(repo_root, cwd_for[spec.name])
+                        with contextlib.suppress(OSError):
+                            isolation.remove_worktree(repo_root, cwd_for[spec.name])
             # doc_scope_dir entries need no explicit cleanup: they all live
             # under iso_root, which the TemporaryDirectory context manager
             # removes on exit independent of whether dispatch raised.
@@ -696,8 +716,8 @@ def recover_result_audit(store: RunStore, round_no: int, spec: FriendSpec) -> di
             "diagnostics": _RECOVERED_AUDIT_DIAGNOSTIC,
             "diagnostics_path": f"round-{round_no}/{spec.name}.err",
         }
-    from .commands.checkpoint import normalize_friend_rows
     from .jsonio import MAX_JSON_FILE_BYTES, decode_json_object
+    from .runmeta_contract import normalize_friend_rows
 
     payload = store.read_owned_bytes(path, max_bytes=MAX_JSON_FILE_BYTES)
     data = decode_json_object(payload, path=path, label="persisted friend audit")

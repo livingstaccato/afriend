@@ -222,23 +222,44 @@ def verify_location(
     """
     named = Path(location.path)
     artifact = artifact_path.absolute() if artifact_path is not None else None
+    artifact_resolved = artifact.resolve(strict=False) if artifact is not None else None
 
     if named.is_absolute() and artifact is not None and named.absolute() == artifact:
         current_path = named
-    elif artifact is not None and named == Path(artifact.name):
-        current_path = artifact
     elif repo_root is not None:
         resolved_root = repo_root.resolve()
         candidate = named if named.is_absolute() else resolved_root / named
-        current_path = candidate.resolve(strict=False)
+        resolved_candidate = candidate.resolve(strict=False)
         try:
-            current_path.relative_to(resolved_root)
+            rel_candidate = resolved_candidate.relative_to(resolved_root)
         except ValueError:
             return UNVERIFIABLE
+        if (
+            not named.is_absolute()
+            and artifact is not None
+            and named == Path(artifact.name)
+            and resolved_candidate != artifact_resolved
+            and not resolved_candidate.exists()
+        ):
+            in_snapshot = False
+            if snapshot_sha is not None:
+                try:
+                    in_snapshot = (
+                        _git_show(resolved_root, snapshot_sha, rel_candidate.as_posix()) is not None
+                    )
+                except _GitUnavailable:
+                    in_snapshot = False
+            current_path = resolved_candidate if in_snapshot else artifact
+        else:
+            current_path = resolved_candidate
+    elif artifact is not None and named == Path(artifact.name):
+        current_path = artifact
     else:
         return UNVERIFIABLE
 
-    is_artifact = artifact is not None and current_path.absolute() == artifact
+    is_artifact = (
+        artifact_resolved is not None and current_path.resolve(strict=False) == artifact_resolved
+    )
     if is_artifact and frozen_artifact is not None:
         if not frozen_artifact.is_file() or not current_path.is_file():
             return UNVERIFIABLE
@@ -253,7 +274,7 @@ def verify_location(
 
     try:
         resolved_root = repo_root.resolve()
-        relpath = str(current_path.resolve(strict=False).relative_to(resolved_root))
+        relpath = current_path.resolve(strict=False).relative_to(resolved_root).as_posix()
     except ValueError:
         # Outside the repository: nothing to reconstruct it from.
         return UNVERIFIABLE

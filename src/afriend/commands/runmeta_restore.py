@@ -8,15 +8,7 @@ from ..authority import AuthorityPolicy
 from ..errors import UsageError
 from ..jsonio import load_json_object
 from ..readiness import can_be_host_provider
-from ..runstore import default_root
-from ..themes import ThemeProposal
-from . import resumevalidation
-from .checkpoint import (
-    any_friend_succeeded,
-    normalize_repeat_tracker,
-    validate_lifecycle_and_snapshot,
-)
-from .runmeta import (
+from ..runmeta_contract import (
     _RESUMABLE_ARGS,
     _SECURITY_GRANTS,
     JUDGING_MODES,
@@ -25,6 +17,14 @@ from .runmeta import (
     _validate_saved_grant,
     _validate_saved_setting,
     _validated_roster_entries,
+    any_friend_succeeded,
+)
+from ..runstore import default_root
+from ..themes import ThemeProposal
+from . import resumevalidation
+from .checkpoint import (
+    normalize_repeat_tracker,
+    validate_lifecycle_and_snapshot,
 )
 from .runmeta_checkpoint import _normalized_checkpoint
 from .runmeta_schema import validated_meta
@@ -140,6 +140,8 @@ def restore_args(args: argparse.Namespace) -> argparse.Namespace:
         max_calls=saved.get("max_calls"),
         max_rounds=saved.get("max_rounds", 1),
         require_friends=saved.get("require_friends"),
+        mode=saved.get("mode", "report"),
+        max_loop_iterations=saved.get("max_loop_iterations"),
     )
     # The normalized metadata is the sole input to carried_outcome and the
     # resumed report. Keeping only _resume_roster normalized would let those
