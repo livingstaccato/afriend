@@ -106,7 +106,10 @@ and its source.
 `afriend doctor` exits with the code a plain `afriend run` would: its `run:`
 line names the friends that run would dispatch, or the refusal (exit `2` for a
 roster naming an ungranted uncontrolled provider, `3` when no usable friend
-remains).
+remains). `afriend doctor --profile NAME --mode MODE` answers for
+`afriend run --profile NAME --mode MODE` instead: that profile's grants and
+lenses, and that mode's qualification rules (a host-only machine is fine for
+`report` and refused for `crossexam`).
 
 ## Windows notes
 

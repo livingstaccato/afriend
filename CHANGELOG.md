@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**`afriend doctor --profile NAME --mode MODE`.** Doctor answered only for a
+plain run -- the default profile and its mode -- so its exit could differ from
+the run the user meant: a "trusted" profile granting agy, or a judging mode on
+a machine where only the host is ready. Both flags now feed the same roster
+resolution `run` uses; the exit code, the `run:` line (which names the exact
+command it answers for) and the table's grant column follow that run. An
+unknown profile is the usage error (exit 2) run would give.
+
 **Kimi Code is detected as the host from the process chain.** It exports no
 environment marker, so afriend run from a Kimi Code agent used to treat kimi
 as an independent friend unless `--host-provider kimi` was passed. When no

@@ -263,18 +263,62 @@ def _roster_blocks_host_only(host: str | None) -> str | None:
     )
 
 
-def _run_check(registry: dict[str, Adapter]) -> dict[str, Any]:
-    """What a plain `afriend run ARTIFACT` would do with its roster here.
+def _command_text(profile: str | None, mode: str | None) -> str:
+    if profile is None and mode is None:
+        return "a plain `afriend run`"
+    flags = "".join(
+        f" --{name} {value}" for name, value in (("profile", profile), ("mode", mode)) if value
+    )
+    return f"`afriend run{flags}`"
 
-    The SAME resolution `run` performs -- default profile and mode, the
-    user-level roster file, enable/disable defaults, host exclusion and the
-    host-only fallback, standing external-tool grants, and qualification --
-    stopped before anything is dispatched. Doctor's exit status follows it,
-    so doctor cannot call a machine usable that `run` would refuse (a roster
-    file naming only unavailable providers, beside some other ready one, used
-    to get exit 0 from doctor and exit 3 from run).
+
+def _table_policy(
+    registry: dict[str, Adapter],
+    policy: providerconfig.ProviderPolicy,
+    args: argparse.Namespace,
+) -> AuthorityPolicy:
+    """The standing grants of the run doctor answers for; the default
+    profile's when the named one does not resolve (the run check reports
+    that refusal)."""
+    profile = getattr(args, "profile", None)
+    if profile is None:
+        return grants.default_run_policy(registry, policy)
+    run_args = _run_args(profile, getattr(args, "mode", None))
+    try:
+        _resolve_fresh_profile(run_args)
+        return grants.effective_policy(run_args, registry, policy)
+    except AfError:
+        return grants.default_run_policy(registry, policy)
+
+
+def _run_args(profile: str | None, mode: str | None) -> argparse.Namespace:
+    """The parsed `afriend run` invocation doctor answers for."""
+    argv = ["run", "doctor-roster-check.md"]
+    if profile is not None:
+        argv += ["--profile", profile]
+    if mode is not None:
+        argv += ["--mode", mode]
+    return build_parser().parse_args(argv)
+
+
+def _run_check(
+    registry: dict[str, Adapter],
+    profile: str | None = None,
+    mode: str | None = None,
+) -> dict[str, Any]:
+    """What `afriend run ARTIFACT [--profile NAME] [--mode MODE]` would do
+    with its roster here.
+
+    The SAME resolution `run` performs -- the profile (the default one unless
+    named) and its mode or the one given, the user-level roster file,
+    enable/disable defaults, host exclusion and the host-only fallback,
+    standing external-tool grants, and qualification -- stopped before
+    anything is dispatched. Doctor's exit status follows it, so doctor cannot
+    call a machine usable that `run` would refuse (a roster file naming only
+    unavailable providers, beside some other ready one, used to get exit 0
+    from doctor and exit 3 from run).
     """
-    args = build_parser().parse_args(["run", "doctor-roster-check.md"])
+    args = _run_args(profile, mode)
     downgrades: list[str] = []
     try:
         _resolve_fresh_profile(args)
@@ -306,8 +350,8 @@ def _run_check(registry: dict[str, Adapter]) -> dict[str, Any]:
 def cmd_doctor(args: argparse.Namespace) -> int:
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
-    # Standing grants only: what a plain `afriend run` here would carry.
-    authority_policy = grants.default_run_policy(registry, policy)
+    # Standing grants only: what the run doctor answers for would carry.
+    authority_policy = _table_policy(registry, policy, args)
     host = detect_host(os.environ)
     include_self = effective_host_inclusion(host)
     readiness = assess_all(
@@ -346,7 +390,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if host_only_blocked is not None:
         host_only = None
     network = _network(policy)
-    run_check = _run_check(registry)
+    run_check = _run_check(registry, getattr(args, "profile", None), getattr(args, "mode", None))
 
     if getattr(args, "json", False):
         print(
@@ -392,14 +436,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 "--qualification-policy distinct-sessions"
             )
         where = f"mode {run_check['mode']}, profile {run_check['profile']}"
+        command = _command_text(getattr(args, "profile", None), getattr(args, "mode", None))
         if run_check["ok"]:
             source = run_check["roster_source"] or "discovery"
             print(
-                f"run: a plain `afriend run` here would dispatch "
+                f"run: {command} here would dispatch "
                 f"{', '.join(run_check['friends'])} ({where}, roster from {source})"
             )
         else:
-            print(f"run: a plain `afriend run` here would refuse ({where}): {run_check['refusal']}")
+            print(f"run: {command} here would refuse ({where}): {run_check['refusal']}")
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
         for item in residue:

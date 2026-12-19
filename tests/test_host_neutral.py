@@ -262,7 +262,7 @@ def _user_roster(monkeypatch, tmp_path, text):
     return path
 
 
-def _doctor(monkeypatch, capsys, host, also_ready=()):
+def _doctor(monkeypatch, capsys, host, also_ready=(), *, json_output=True, **flags):
     import argparse
 
     from afriend.commands import doctor as doctor_module
@@ -293,8 +293,12 @@ def _doctor(monkeypatch, capsys, host, also_ready=()):
     )
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
     monkeypatch.setenv(MARKERS[host], "session")
-    code = doctor_module.cmd_doctor(argparse.Namespace(json=True, gc=False, out=None))
-    return code, json.loads(capsys.readouterr().out)
+    namespace = argparse.Namespace(json=json_output, gc=False, out=None, profile=None, mode=None)
+    for name, value in flags.items():
+        setattr(namespace, name, value)
+    code = doctor_module.cmd_doctor(namespace)
+    out = capsys.readouterr().out
+    return code, json.loads(out) if json_output else out
 
 
 @pytest.mark.parametrize("host", ["codex", "claude"])
