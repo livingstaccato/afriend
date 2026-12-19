@@ -317,6 +317,46 @@ def _request_body(
     return body
 
 
+# ollama cuts a prompt longer than the model's context to about half that
+# context and says so only in its server log ("truncating input prompt");
+# the reply carries no flag. What it does carry is `prompt_eval_count`, the
+# tokens the model actually read -- the whole prompt even when ollama reused
+# its cache (ollama.toml). Measured against ollama 0.32.14 with
+# qwen2.5:1.5b on 2026-12-19: untruncated English prompts read at 3.1
+# characters per token, and a 14689-character prompt (4719 tokens) cut to a
+# 4096 context came back with prompt_eval_count 2050 -- 7.2 characters per
+# token (tests/fixtures/ollama_generate_truncated.json). A prompt that reads
+# at more than _MAX_CHARS_PER_TOKEN characters per evaluated token was
+# almost certainly not all read. Below _MIN_TRUNCATED_TOKENS a count is not
+# judged at all: truncation leaves half a context, and no model ollama runs
+# has a context under 512, so a smaller count is a short prompt read whole.
+_MAX_CHARS_PER_TOKEN = 6
+_MIN_TRUNCATED_TOKENS = 256
+
+
+def input_truncation(body: str, prompt: str) -> str | None:
+    """Why an ollama reply suggests the model read only part of its prompt,
+    or None. A heuristic, named as one: the reply has no truncation flag."""
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    read = parsed.get("prompt_eval_count")
+    if type(read) is not int or read < _MIN_TRUNCATED_TOKENS:
+        return None
+    if len(prompt) <= read * _MAX_CHARS_PER_TOKEN:
+        return None
+    return (
+        f"the model read {read} prompt tokens of a {len(prompt)}-character prompt, "
+        f"more than {_MAX_CHARS_PER_TOKEN} characters a token: ollama likely cut the "
+        "prompt to fit the model's context window and the friend reviewed only part "
+        "of it. Raise the model's context (the num_ctx parameter in its Modelfile, or "
+        "OLLAMA_CONTEXT_LENGTH for the server) and re-run"
+    )
+
+
 def parsed_done_reason(body: str) -> object:
     try:
         parsed = json.loads(body)
@@ -461,4 +501,5 @@ def run_request(
         failure_reason=None if result.succeeded else "; ".join(result.errors) or "unusable output",
         orphans_suspected=orphans_suspected,
         os_confined=False,
+        input_truncated=input_truncation(body, prompt),
     )

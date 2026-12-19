@@ -542,6 +542,8 @@ def _apply_round_results(
             effort_report=effort_report_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)
+        if result.input_truncated is not None:
+            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.input_truncated}")
         if result.failure_reason is not None:
             # §7.2's M12: a round in which a required friend fails marks
             # the RUN incomplete, regardless of per-claim states.

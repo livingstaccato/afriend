@@ -326,6 +326,8 @@ def _record_round_results(
                 effort_report=effort_report_for(spec.cli, registry),
             )
         )
+        if result.input_truncated is not None:
+            outcome.downgrades.append(f"{friend_key(spec)}: {result.input_truncated}")
         if result.failure_reason is not None:
             # §14.2: repair is a pure transformation, so when it fails the
             # only thing left that can read the raw text is something with

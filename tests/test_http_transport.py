@@ -332,3 +332,48 @@ def test_abort_terminates_the_http_worker(tmp_path):
     assert result.failure_reason == "aborted"
     assert time.monotonic() - started < 1.0
     assert all(child.name != "afriend-http" for child in multiprocessing.active_children())
+
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+# The 14689-character prompt the truncated fixture was measured with.
+_MEASURED_PROMPT = " ".join(f"line {i}: the quick brown fox jumps." for i in range(400))
+
+
+def test_a_reply_that_read_too_few_tokens_is_named_as_likely_truncated():
+    """ollama 0.32.14 cut this 4719-token prompt to 2050 and said so only in
+    its server log; the reply's prompt_eval_count is the only trace."""
+    body = (_FIXTURES / "ollama_generate_truncated.json").read_text(encoding="utf-8")
+    note = http_transport.input_truncation(body, _MEASURED_PROMPT)
+    assert note is not None
+    assert "read 2050 prompt tokens of a 14689-character prompt" in note
+    assert "num_ctx" in note
+
+
+@pytest.mark.parametrize(
+    ("count", "prompt_chars"),
+    [
+        (2319, 7289),  # measured: an untruncated 7289-character prompt
+        (23, 5000),  # too few tokens to judge: a short prompt read whole
+        (300, 300 * 6),  # exactly at the ratio
+    ],
+)
+def test_a_reply_that_read_the_whole_prompt_is_not_flagged(count, prompt_chars):
+    body = json.dumps({"response": "x", "prompt_eval_count": count})
+    assert http_transport.input_truncation(body, "a" * prompt_chars) is None
+
+
+@pytest.mark.parametrize("body", ["not json", "[]", '{"prompt_eval_count": "2050"}', "{}"])
+def test_a_reply_without_a_usable_count_is_not_flagged(body):
+    assert http_transport.input_truncation(body, _MEASURED_PROMPT) is None
+
+
+def test_run_request_records_a_likely_truncation_beside_a_good_answer(stub, tmp_path):
+    _Stub.status = 200
+    _Stub.body = json.dumps(
+        {"response": json.dumps(GOOD_PAYLOAD), "done": True, "prompt_eval_count": 2050}
+    )
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text(_MEASURED_PROMPT, encoding="utf-8")
+    result = http_transport.run_request(_adapter(_endpoint(stub)), _spec(), prompt, timeout_s=10)
+    assert result.failure_reason is None
+    assert result.input_truncated is not None

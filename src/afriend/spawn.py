@@ -204,6 +204,9 @@ class SpawnResult:
     # Token-usage events the CLI wrote somewhere other than stdout -- kimi's
     # session log (see sessionusage) -- collected before its home is removed.
     usage_log: str = ""
+    # Why the friend likely read only part of its prompt (an ollama context
+    # window that cut it), or None. Recorded as a run downgrade.
+    input_truncated: str | None = None
 
 
 def _early_failure(

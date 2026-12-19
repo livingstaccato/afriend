@@ -543,6 +543,16 @@ access to constrain, so no read-only flag was emitted and nothing was
 enforced. Containment comes from doc scope — it is handed only the artifact
 text.
 
+**A prompt longer than the model's context is cut, silently.** ollama keeps
+about half the context window and says so only in its own server log; the
+reply carries no flag. afriend compares the reply's `prompt_eval_count` with
+the prompt's length, and a prompt that read at more than six characters a
+token (English reads at about three) is recorded as a run downgrade naming
+the friend: it reviewed only part of the artifact. Raise the model's context
+(`PARAMETER num_ctx` in a Modelfile, or `OLLAMA_CONTEXT_LENGTH` for the
+server) and run again. The check is a heuristic: it can miss a cut that kept
+most of the prompt, and very repetitive text could trip it.
+
 ## Using Antigravity
 
 The Antigravity provider is named `agy` in the CLI and provider configuration.

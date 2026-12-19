@@ -71,6 +71,14 @@ remediation = "the endpoint requires authentication; ollama itself holds no cred
 # prompt even when ollama reuses its cache; no cache figure is reported.
 # Thinking is inside eval_count (qwen3, same prompt: 131 with think=true,
 # 9 with think=false) and is not reported separately.
+#
+# prompt_eval_count is also how a cut prompt is noticed. ollama silently
+# truncates a prompt longer than the model's context to about half of it
+# (server log: "truncating input prompt" limit=2050 prompt=4719 with the
+# default 4096 context), and the reply says nothing else
+# (tests/fixtures/ollama_generate_truncated.json). http_transport's
+# input_truncation records a run downgrade when the count is too small for
+# the prompt's length.
 [usage]
 input = ["prompt_eval_count"]
 output = ["eval_count"]

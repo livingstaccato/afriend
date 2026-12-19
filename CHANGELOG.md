@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A cut ollama prompt is a run downgrade.** ollama silently truncates a prompt
+longer than the model's context window to about half of it, and only its
+server log says so; the friend then reviewed part of the artifact and the run
+read like any other. Measured with ollama 0.32.14: a 4719-token prompt came
+back with `prompt_eval_count` 2050. afriend now records a downgrade naming the
+friend when the count is too small for the prompt (more than six characters a
+token), in critique and judging rounds, with the fix (`num_ctx` or
+`OLLAMA_CONTEXT_LENGTH`).
+
 **kimi's token usage counts only per-turn records.** The `[usage]` table can
 now name a `scope_field` and `scope`; kimi's reads `usageScope = "turn"`, so a
 session or cumulative `usage.record` a later kimi writes beside the per-turn
