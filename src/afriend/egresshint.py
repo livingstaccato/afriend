@@ -31,7 +31,13 @@ aiohttp, and curl -v were captured under the real Landlock launcher. The
 EPERM spellings are their macOS form. A client that prints no port -- Python's
 bare `socket` (`PermissionError: [Errno 13] Permission denied`), httpx, quiet
 curl, codex (`Connection failed: error sending request`), opencode (`EACCES:
-Was there a typo in the url or port?`) -- produces no hint.
+Was there a typo in the url or port?`) -- produces no hint from its error.
+
+**The configured endpoint, as a fallback.** When a failed filtered friend's
+output says a connection failed but names no port, the port of the endpoint
+its own configuration points at (endpointport) stands in -- if the allowlist
+does not already hold it. Such a row carries `blocked_ports_source =
+"config"`, and its hint says the port was inferred rather than seen refused.
 """
 
 from collections.abc import Iterable, Mapping
@@ -39,7 +45,7 @@ import re
 from typing import TYPE_CHECKING, TypeGuard
 from urllib.parse import urlsplit
 
-from . import netpolicy
+from . import endpointport, netpolicy
 
 if TYPE_CHECKING:
     from .spawn import SpawnResult
@@ -49,6 +55,8 @@ FILTERED_EGRESS = frozenset({netpolicy.LANDLOCK, netpolicy.LANDLOCK_TCP_ONLY, ne
 # CLI's fatal error is, and a hint naming dozens of ports is not advice.
 SCAN_CHARS = 64 * 1024
 MAX_PORTS = 4
+# `blocked_ports_source` when the port came from the friend's configuration.
+FROM_CONFIG = "config"
 # How many lines after curl's "Immediate connect fail" its port may appear.
 _CURL_WINDOW = 3
 
@@ -173,14 +181,42 @@ def for_outcome(outcome: "SpawnResult") -> tuple[int, ...]:
     )
 
 
-def annotate(outcome: "SpawnResult", provider_ports: Iterable[int]) -> None:
+def from_config(outcome: "SpawnResult", endpoint_port: int | None) -> tuple[int, ...]:
+    """The configured endpoint's port, for a filtered friend that failed to
+    connect without naming a port, when the allowlist does not hold it."""
+    if outcome.failure_reason is None or outcome.network_egress not in FILTERED_EGRESS:
+        return ()
+    if endpoint_port is None or not _int_port(endpoint_port):
+        return ()
+    if not endpointport.connection_failed(outcome.stdout, outcome.stderr, outcome.provider_error):
+        return ()
+    if endpoint_port in outcome.allowed_ports or any(
+        low <= endpoint_port <= high for low, high in outcome.allowed_port_ranges
+    ):
+        return ()
+    return (endpoint_port,)
+
+
+def annotate(
+    outcome: "SpawnResult", provider_ports: Iterable[int], endpoint_port: int | None = None
+) -> None:
     """Record blocked ports, and the provider's own configured ports the
     kept command must preserve, on a dispatched friend's result."""
     outcome.blocked_ports = for_outcome(outcome)
+    if not outcome.blocked_ports:
+        outcome.blocked_ports = from_config(outcome, endpoint_port)
+        if outcome.blocked_ports:
+            outcome.blocked_ports_source = FROM_CONFIG
     outcome.provider_ports = tuple(provider_ports)
 
 
-def hint(ports: Iterable[int], provider: object, configured: Iterable[int] = ()) -> str:
+def hint(
+    ports: Iterable[int],
+    provider: object,
+    configured: Iterable[int] = (),
+    *,
+    source: object = None,
+) -> str:
     """The report line for blocked `ports`; built from digits and a checked name.
 
     `configured` is the provider's own `set-ports` list. That command
@@ -192,7 +228,13 @@ def hint(ports: Iterable[int], provider: object, configured: Iterable[int] = ())
     name = provider if isinstance(provider, str) and _PROVIDER_RE.fullmatch(provider) else None
     keep = f"afriend providers set-ports {name or '<provider>'} {','.join(map(str, kept))}"
     flags = " ".join(f"--allow-port {port}" for port in listed)
-    if len(listed) == 1:
+    if source == FROM_CONFIG and listed:
+        text = (
+            f"network: the friend failed to connect, and the endpoint its configuration "
+            f"names uses port {listed[0]}, which the egress policy does not allow; "
+            f"allow it with {flags} (this run) or {keep} (kept)"
+        )
+    elif len(listed) == 1:
         text = (
             f"network: a connection to port {listed[0]} was blocked by the egress policy; "
             f"allow it with {flags} (this run) or {keep} (kept)"
@@ -215,6 +257,8 @@ def check_recorded(row: Mapping[str, object]) -> str | None:
     port the friend already had.
     """
     if "blocked_ports" not in row:
+        if "blocked_ports_source" in row:
+            return "blocked_ports_source needs blocked_ports"
         return "provider_ports needs blocked_ports" if "provider_ports" in row else None
     raw = row["blocked_ports"]
     ports = [port for port in raw if _int_port(port)] if type(raw) is list else []
@@ -222,6 +266,10 @@ def check_recorded(row: Mapping[str, object]) -> str | None:
         return "blocked_ports must be a nonempty list of ports"
     if len(ports) > MAX_PORTS or ports != sorted(set(ports)):
         return "blocked_ports must be sorted, unique and at most 4 ports"
+    if "blocked_ports_source" in row and (
+        row["blocked_ports_source"] != FROM_CONFIG or len(ports) != 1
+    ):
+        return 'blocked_ports_source must be "config", with one port'
     status = row.get("status")
     if not isinstance(status, str) or not status.startswith("failed: "):
         return "blocked_ports is recorded only for a failed friend"
@@ -272,4 +320,8 @@ def row_hint(row: Mapping[str, object]) -> str | None:
     """The hint for a saved friend row, built only from validated digits."""
     ports = recorded(row)
     provider = row.get("provider", row.get("cli"))
-    return hint(ports, provider, recorded_provider_ports(row)) if ports else None
+    if not ports:
+        return None
+    return hint(
+        ports, provider, recorded_provider_ports(row), source=row.get("blocked_ports_source")
+    )

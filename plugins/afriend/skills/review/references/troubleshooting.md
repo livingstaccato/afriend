@@ -426,15 +426,26 @@ flags. For a host agent recovering the run:
 
 The detector is deliberately conservative: it reports only digits taken from
 an address beside a permission-denied connect in a format a real client
-prints, never a hostname, and never a port that was already allowed. Many
-clients print no port at all, and then there is no hint even though the
-policy was the cause: Python's bare `socket` and httpx
-(`PermissionError: [Errno 13] Permission denied`), curl without `-v`, codex
-(`Connection failed: error sending request`), and opencode
-(`Transport: EACCES: Was there a typo in the url or port?`). An `EACCES` with
-no port next to it, on a confined friend, is still most likely the egress
-policy: compare the friend's configured endpoint with `allowed_ports` in
-run.json.
+prints, never a hostname, and never a port that was already allowed.
+
+Some clients print no port at all: codex (`Connection failed: error sending
+request`), opencode (`EACCES: Was there a typo in the url or port?`) and kimi
+(`APIConnectionError`, "Connection error."). For those three afriend falls
+back to the friend's own configuration -- kimi's `models.<model>.provider`
+and that provider's `base_url`, opencode's `provider.<id>.options.baseURL`
+for the model's provider prefix, codex's `model_provider` and its
+`base_url` -- and, when that endpoint's port is outside the allowlist, records
+it with `blocked_ports_source: "config"`. The hint then says the port was
+inferred, not seen refused:
+
+```text
+network: the friend failed to connect, and the endpoint its configuration names uses port 8000, which the egress policy does not allow; allow it with --allow-port 8000 (this run) or afriend providers set-ports kimi 8000 (kept)
+```
+
+Python's bare `socket`, httpx and curl without `-v` still produce no hint; an
+`EACCES` with no port next to it, on a confined friend, is most likely the
+egress policy all the same: compare the friend's configured endpoint with
+`allowed_ports` in run.json.
 
 ## Which guarantees a friend had
 

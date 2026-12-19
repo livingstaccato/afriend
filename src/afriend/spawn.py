@@ -198,6 +198,9 @@ class SpawnResult:
     # Ports outside that set which a FAILED filtered friend's own error names
     # as refused (egresshint). Advice for the report; it widens nothing.
     blocked_ports: tuple[int, ...] = ()
+    # "config" when blocked_ports is the configured endpoint's port standing
+    # in for an error that named none (egresshint.from_config); else "".
+    blocked_ports_source: str = ""
     # The provider's own configured ports at dispatch, so the hint's
     # `providers set-ports` (which replaces the list) can keep them.
     provider_ports: tuple[int, ...] = ()

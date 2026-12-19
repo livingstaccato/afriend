@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**The egress hint names the configured endpoint's port when the error does
+not.** codex, opencode and kimi report a refused connection without a port
+(measured under the real Landlock launcher: opencode 2.5.1's `EACCES: Was
+there a typo in the url or port?`, kimi 2.5.0's `APIConnectionError`), so a
+confined friend pointed at a self-hosted endpoint failed with no hint. afriend
+now reads the endpoint the friend's own configuration names for its model and,
+when that port is outside the allowlist, records it (`blocked_ports_source:
+"config"`) and says so in the hint. Advice only, as before: nothing is
+widened.
+
 **A cut ollama prompt is a run downgrade.** ollama silently truncates a prompt
 longer than the model's context window to about half of it, and only its
 server log says so; the friend then reviewed part of the artifact and the run

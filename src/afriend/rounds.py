@@ -793,6 +793,11 @@ def persist_result(
             {
                 "blocked_ports": list(outcome.blocked_ports),
                 "provider_ports": list(outcome.provider_ports),
+                **(
+                    {"blocked_ports_source": outcome.blocked_ports_source}
+                    if outcome.blocked_ports_source
+                    else {}
+                ),
             }
             if outcome.blocked_ports and failure_reason is not None
             else {}

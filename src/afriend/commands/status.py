@@ -459,6 +459,8 @@ def _metadata_rows(meta: dict[str, Any], rows: dict[str, dict[str, object]]) -> 
         if blocked:
             rows[name]["blocked_ports"] = list(blocked)
             rows[name]["provider_ports"] = list(egresshint.recorded_provider_ports(entry))
+            if entry.get("blocked_ports_source") == egresshint.FROM_CONFIG:
+                rows[name]["blocked_ports_source"] = egresshint.FROM_CONFIG
 
 
 def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, object]:
@@ -491,6 +493,7 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
         if round_no > prior_round or event_status != "failed":
             row.pop("blocked_ports", None)  # describes an earlier attempt
             row.pop("provider_ports", None)
+            row.pop("blocked_ports_source", None)
         row["round"] = max(prior_round, round_no)
         row["status"] = event_status
     ordered = [rows[name] for name in sorted(rows)]
@@ -753,7 +756,10 @@ def _render(summary: dict[str, object]) -> str:
                 if isinstance(blocked, list) and blocked:
                     configured = row.get("provider_ports")
                     kept = configured if isinstance(configured, list) else []
-                    lines.append(f"  {egresshint.hint(blocked, row.get('provider'), kept)}")
+                    note = egresshint.hint(
+                        blocked, row.get("provider"), kept, source=row.get("blocked_ports_source")
+                    )
+                    lines.append(f"  {note}")
         total = friends.get("total")
         finished = friends.get("finished")
         if isinstance(total, int) and isinstance(finished, int) and finished != total:
