@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 import shlex
 import shutil
@@ -78,7 +78,7 @@ def main(argv: Sequence[str]) -> int:
     if {word.split("=", 1)[0] for word in extra} & {"--output-dir", "--eval-dir"}:
         parser.error("--output-dir and --eval-dir are set by this script")
     plugin = stage()
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ")
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
     command = eval_argv(args.runs, extra, plugin, OUTPUT / stamp)
     print(shlex.join(command), file=sys.stderr)
     if args.dry_run:

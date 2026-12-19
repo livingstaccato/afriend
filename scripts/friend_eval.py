@@ -520,7 +520,9 @@ def _score(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description="Score an afriend run against known findings.")
     commands = parser.add_subparsers(dest="command", required=True)
-    artifact = commands.add_parser("artifact", help="copy the spec under review out of the repository")
+    artifact = commands.add_parser(
+        "artifact", help="copy the spec under review out of the repository"
+    )
     artifact.add_argument("--out", type=Path, required=True)
     template = commands.add_parser("template", help="write a mapping for a person (method 2)")
     template.add_argument("run", type=Path)
