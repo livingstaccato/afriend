@@ -76,8 +76,7 @@ def test_live_markdown_preserves_model_selection_provenance_contract():
     assert "`--ignore-user-config`" in configure
     assert "model selection provenance" in index.lower()
     assert "Provider `set-model`" in configure
-    assert "CLI --> RUN" in component_source
-    assert "RUN --> ROSTER : resolve model provenance" in component_source
+    assert "ENTRY --> ROSTER : CLI arguments,\\nresolve model provenance" in component_source
     assert "model provenance" in component_source
     assert "resolve model provenance" in component_svg
     assert "model provenance" in component_svg
@@ -101,14 +100,15 @@ def test_live_model_provenance_docs_cover_unset_opencode_and_the_startup_flow():
         assert "`--allow-external-tools=codex`" in normalized
         assert "does not supply `--ignore-user-config`" in normalized
 
+    # Where model provenance is resolved, shown at startup, persisted and
+    # reported -- one row per owning module in the layered diagram.
     for flow in (
-        "commands/friends.py + roster.py\\n<size:11>selection, model provenance, host roles, lenses</size>",
-        "progress.py",
-        "RUN --> ROSTER : resolve model provenance",
-        "PCONFIG --> ROSTER : provider setting",
-        "RUN --> PROGRESS : startup provenance",
-        "RUN --> STORE : persist model provenance",
-        "STORE --> REPORT : report model provenance",
+        "| friends.py · roster.py | selection, model provenance, host roles |",
+        "| providerconfig.py · configstore.py | provider setting: enable, model, ports |",
+        "| progress.py | startup roster and provenance |",
+        "| runstore.py · secureio.py | persist model provenance, atomic writes |",
+        "| report.py | report.md, model provenance |",
+        "ENTRY --> ROSTER : CLI arguments,\\nresolve model provenance",
     ):
         assert flow in component_source
     assert "as MODELS" not in component_source
