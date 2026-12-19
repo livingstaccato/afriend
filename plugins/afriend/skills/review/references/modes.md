@@ -514,6 +514,11 @@ captured output of theirs carries token counts. In each friend row of
   is the cached part of it, not an addition to it; `output_tokens` includes
   reasoning; `total_tokens` is input plus output. A CLI that reports per step
   or per turn is summed. A field the CLI did not report is `null`.
+- `reasoning_tokens` (part of `output_tokens`) and `turns` (model calls) are
+  added when the CLI reports them -- codex and opencode reasoning, claude
+  reasoning and `num_turns`, pi reasoning and one turn per `turn_end` -- and
+  are absent otherwise, never zero. They explain where the other numbers went;
+  `token_usage` sums them the same way, as lower bounds.
 - `usage` is `null` when nothing was reported, and `usage_unavailable` then
   says why: the adapter has no known usage source, or the output carried no
   usage event (a timeout before the CLI's final event, for example). A
@@ -524,7 +529,8 @@ over every friend row, `by_friend` per-friend sums across rounds, `reported`
 and `unreported` row counts (skipped friends are neither), and `complete`,
 which is false whenever a row went unreported. report.md's **Token usage**
 section lists every friend run and gives the total as "at least" whenever it
-is incomplete. Runs written before these fields existed still load in
+is incomplete, with columns for reasoning and turns (a dash where the CLI
+reports none). Runs written before these fields existed still load in
 `status`, `runs list`, `runs prune`, `--resume` and `plan`; their rows read as
 "not recorded".
 

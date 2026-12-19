@@ -20,6 +20,8 @@ FAKE_TOTAL = {
     "cache_read_tokens": 500,
     "output_tokens": 250,
     "total_tokens": 1750,
+    "reasoning_tokens": 80,
+    "turns": 2,
 }
 
 
@@ -73,9 +75,17 @@ def test_usage_is_recorded_per_friend_in_meta_run_json_and_report(tmp_path):
 
     report = (run_dir / "report.md").read_text()
     assert "## Token usage" in report
-    assert "| fake-usage-0 | 1 | 1,500 | 500 | 250 | 1,750 |" in report
+    assert "| reasoning (of output) | turns |" in report
+    assert "| fake-usage-0 | 1 | 1,500 | 500 | 250 | 80 | 2 | 1,750 |" in report
     assert "fake-good-1 | 1 | unavailable: no token usage reported in this output" in report
     assert "at least 1,750 tokens" in report
+
+
+def test_a_row_without_reasoning_or_turns_shows_a_dash_not_a_zero(tmp_path):
+    result = run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:usage_zero")
+    assert result.returncode == 0, result.stderr
+    report = (_only_run(tmp_path) / "report.md").read_text()
+    assert "| fake-usage_zero-0 | 1 | 0 | 0 | 0 | - | 1 | 0 |" in report
 
 
 def test_a_reported_zero_stays_zero_and_completes_the_total(tmp_path):
@@ -107,5 +117,29 @@ def test_runs_written_before_usage_existed_still_load(tmp_path):
     listing = _af("runs", "list", "--out", str(tmp_path / "runs"), "--json")
     assert listing.returncode == 0, listing.stderr
     assert run_dir.name in listing.stdout
+    pruned = _af("runs", "prune", "--out", str(tmp_path / "runs"), "--older-than", "1")
+    assert pruned.returncode == 0, pruned.stderr
+
+
+def test_runs_written_by_6_without_reasoning_or_turns_still_load(tmp_path):
+    """The four-field usage record #6 wrote, and a token_usage summary without
+    the new sums, must keep loading everywhere and still render."""
+    result = run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:usage")
+    assert result.returncode == 0, result.stderr
+    run_dir = _only_run(tmp_path)
+    meta_path = run_dir / "run.json"
+    meta = json.loads(meta_path.read_text())
+    for found in [row["usage"] for row in meta["friends"] if row.get("usage")] + [
+        meta["token_usage"],
+        *meta["token_usage"]["by_friend"].values(),
+    ]:
+        found.pop("reasoning_tokens", None)
+        found.pop("turns", None)
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True))
+
+    status = _af("status", str(run_dir), "--out", str(tmp_path / "runs"), "--json")
+    assert status.returncode == 0, status.stderr
+    listing = _af("runs", "list", "--out", str(tmp_path / "runs"), "--json")
+    assert listing.returncode == 0, listing.stderr
     pruned = _af("runs", "prune", "--out", str(tmp_path / "runs"), "--older-than", "1")
     assert pruned.returncode == 0, pruned.stderr

@@ -217,10 +217,14 @@ pass = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "PI_CODING_AGENT_DIR"]
 # not counted. Captured in tests/fixtures/pi_turn_end_usage.ndjson (trimmed
 # from a real 8-turn run): pi's `input` excludes cacheRead -- its own
 # totalTokens is input + output + cacheRead on every turn -- and reasoning
-# is inside `output`.
+# is inside `output`. `message.usage.reasoning` (#8) is on 7,322 of 7,427
+# turn_end events in the author's run store (the rest are failed turns), and
+# every turn_end is one model call.
 [usage]
 match_field = "type"
 match = "turn_end"
 input = ["message.usage.input", "message.usage.cacheRead", "message.usage.cacheWrite"]
 cache_read = ["message.usage.cacheRead"]
 output = ["message.usage.output"]
+reasoning = ["message.usage.reasoning"]
+count_turns = true

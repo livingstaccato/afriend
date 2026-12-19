@@ -25,6 +25,13 @@ and otherwise prints "no estimate yet". The scan reads at most the 50 most
 recent runs, skips anything unreadable or foreign, never blocks and never
 prompts. run.json now records `artifact_bytes` for the estimate to divide by.
 
+**Token usage now records reasoning tokens and turns (#8).** Where the CLI
+reports them: codex `reasoning_output_tokens`, pi `message.usage.reasoning` and
+one turn per `turn_end`, claude `usage.output_tokens_details.thinking_tokens` and
+`num_turns`, opencode `part.tokens.reasoning`. Both are additive keys on the
+usage record, absent rather than zero when not reported, so runs written before
+them still load everywhere. report.md's Token usage table gains the two columns.
+
 **A judge's verdicts in the wrong container are re-read instead of discarded
 (#8).** In a store of 408 runs, the main judging contract failure was "no
 'verdicts' array", mostly pi and kimi on Verda. The judge prompt now ends by

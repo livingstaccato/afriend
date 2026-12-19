@@ -621,6 +621,11 @@ def _tokens(value: object) -> str:
     return f"{value:,}" if type(value) is int else "unknown"
 
 
+def _optional_tokens(value: object) -> str:
+    """A reasoning or turn count, or a dash where the CLI does not report one."""
+    return f"{value:,}" if type(value) is int else "-"
+
+
 def _token_usage_lines(run_meta: dict[str, Any]) -> list[str]:
     """Per-friend, per-round token usage as each CLI reported it (#6).
 
@@ -638,22 +643,32 @@ def _token_usage_lines(run_meta: dict[str, Any]) -> list[str]:
     lines = [
         "## Token usage",
         "",
-        "As reported by each friend's CLI. Cache read is part of input, not added to it.",
+        "As reported by each friend's CLI. Cache read is part of input, and reasoning "
+        "is part of output, not added to them. A dash means the CLI does not report "
+        "that figure. Turns are model calls.",
         "",
-        "| friend | round | input | cache read (of input) | output | total |",
-        "|---|---|---|---|---|---|",
+        "| friend | round | input | cache read (of input) | output | "
+        "reasoning (of output) | turns | total |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:
         name = _escape_cell(_sanitize_display(str(row["name"]), single_line=True))
         found = row.get("usage")
         if isinstance(found, dict):
             cells = " | ".join(
-                _tokens(found.get(field))
-                for field in ("input_tokens", "cache_read_tokens", "output_tokens", "total_tokens")
+                [
+                    *(
+                        _tokens(found.get(field))
+                        for field in ("input_tokens", "cache_read_tokens", "output_tokens")
+                    ),
+                    _optional_tokens(found.get("reasoning_tokens")),
+                    _optional_tokens(found.get("turns")),
+                    _tokens(found.get("total_tokens")),
+                ]
             )
         else:
             reason = _sanitize_display(unavailable_reason(row), single_line=True)
-            cells = f"unavailable: {_escape_cell(reason)} |  |  | "
+            cells = f"unavailable: {_escape_cell(reason)} |  |  |  |  | "
         lines.append(f"| {name} | {_escape_cell(row.get('round', '?'))} | {cells} |")
     totals = summarize_usage(rows)
     total = totals["total_tokens"]

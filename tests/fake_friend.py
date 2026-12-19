@@ -584,8 +584,18 @@ def main() -> int:
         # them, the way it must for opencode's step_finish and pi's turn_end.
         MODES["good"]()
         for step in (
-            {"input_tokens": 1000, "cache_read_tokens": 400, "output_tokens": 150},
-            {"input_tokens": 500, "cache_read_tokens": 100, "output_tokens": 100},
+            {
+                "input_tokens": 1000,
+                "cache_read_tokens": 400,
+                "output_tokens": 150,
+                "reasoning_tokens": 60,
+            },
+            {
+                "input_tokens": 500,
+                "cache_read_tokens": 100,
+                "output_tokens": 100,
+                "reasoning_tokens": 20,
+            },
         ):
             print(json.dumps({"type": "fake.usage", "usage": step}))
         return 0

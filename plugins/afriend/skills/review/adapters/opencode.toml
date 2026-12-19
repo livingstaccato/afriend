@@ -175,3 +175,4 @@ match = "step_finish"
 input = ["part.tokens.input", "part.tokens.cache.read", "part.tokens.cache.write"]
 cache_read = ["part.tokens.cache.read"]
 output = ["part.tokens.output", "part.tokens.reasoning"]
+reasoning = ["part.tokens.reasoning"]

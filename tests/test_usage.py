@@ -10,6 +10,10 @@ for every adapter:
 * ``output_tokens``     -- everything generated, reasoning included;
 * ``total_tokens``      -- ``input_tokens + output_tokens``.
 
+Two more are recorded only where the CLI reports them, and are left out of the
+record (not zero) where it does not (#8): ``reasoning_tokens``, a SUBSET of
+``output_tokens``, and ``turns``, the number of model calls behind the run.
+
 `opencode_step_finish_usage.ndjson` and `pi_turn_end_usage.ndjson` were
 trimmed on 2026-12-19 from real raw captures in a local run store: the
 usage-bearing events only, message text removed, every number untouched.
@@ -33,13 +37,18 @@ def _extract(cli: str, fixture: str) -> tuple[dict | None, str | None]:
     return usage.extract(raw, REGISTRY[cli].usage)
 
 
-def _tokens(input_tokens, cache_read, output):
-    return {
+def _tokens(input_tokens, cache_read, output, reasoning=None, turns=None):
+    found = {
         "input_tokens": input_tokens,
         "cache_read_tokens": cache_read,
         "output_tokens": output,
         "total_tokens": input_tokens + output,
     }
+    if reasoning is not None:
+        found["reasoning_tokens"] = reasoning
+    if turns is not None:
+        found["turns"] = turns
+    return found
 
 
 def test_every_shipped_adapter_declares_a_usage_source_or_says_why_not():
@@ -55,30 +64,45 @@ def test_every_shipped_adapter_declares_a_usage_source_or_says_why_not():
     ("cli", "fixture", "expected"),
     [
         # claude: input_tokens excludes BOTH cache kinds, so input is all three.
-        ("claude", "claude_stdout_captured.json", _tokens(2 + 17381 + 15908, 15908, 11)),
+        (
+            "claude",
+            "claude_stdout_captured.json",
+            _tokens(2 + 17381 + 15908, 15908, 11, reasoning=0, turns=1),
+        ),
         (
             "claude",
             "claude_structured_output_captured.json",
-            _tokens(2 + 7809 + 47943, 47943, 4698),
+            _tokens(2 + 7809 + 47943, 47943, 4698, reasoning=2170, turns=2),
         ),
         # codex: OpenAI semantics, cached_input_tokens is already inside input.
-        ("codex", "codex_stdout_captured.jsonl", _tokens(16834, 11008, 11)),
-        ("codex", "codex_progress_then_findings.ndjson", _tokens(546227, 461568, 7110)),
+        ("codex", "codex_stdout_captured.jsonl", _tokens(16834, 11008, 11, reasoning=0)),
+        (
+            "codex",
+            "codex_progress_then_findings.ndjson",
+            _tokens(546227, 461568, 7110, reasoning=4328),
+        ),
         # agy: cache_read_tokens is larger than input_tokens, so it cannot
         # be a subset of it; its own total_tokens omits the cache.
         ("agy", "agy_success_response_ok.ndjson", _tokens(16464, 0, 91)),
         ("agy", "agy_error_captured.ndjson", _tokens(86639 + 438873, 438873, 16061)),
         # pi: one turn_end per model call, summed. message_start/_update/_end
         # repeat the same numbers and must not be counted again.
-        ("pi", "pi_success_findings.ndjson", _tokens(2000, 0, 60)),
-        ("pi", "pi_thinking_then_text.ndjson", _tokens(4000, 0, 120)),
-        ("pi", "pi_turn_end_usage.ndjson", _tokens(304194, 230400, 11403)),
+        ("pi", "pi_success_findings.ndjson", _tokens(2000, 0, 60, turns=1)),
+        ("pi", "pi_thinking_then_text.ndjson", _tokens(4000, 0, 120, turns=2)),
+        # Eight turns, each with its own `message.usage.reasoning`
+        # (91+3+19+655+19+28+1508+7045).
+        ("pi", "pi_turn_end_usage.ndjson", _tokens(304194, 230400, 11403, 9368, 8)),
         # opencode: part.tokens per step_finish; input excludes cache and
         # output excludes reasoning.
         (
             "opencode",
             "opencode_step_finish_usage.ndjson",
-            _tokens(13772 + 6016 + 3330 + 23552, 6016 + 23552, 63 + 3756 + 97 + 3182),
+            _tokens(
+                13772 + 6016 + 3330 + 23552,
+                6016 + 23552,
+                63 + 3756 + 97 + 3182,
+                reasoning=3756 + 3182,
+            ),
         ),
     ],
 )
@@ -99,7 +123,7 @@ def test_pi_total_matches_the_cli_own_total_over_a_real_multi_turn_capture():
 def test_a_reported_zero_is_zero_not_unknown():
     found, reason = _extract("pi", "pi_failure_auth.ndjson")
     assert reason is None
-    assert found == _tokens(0, 0, 0)
+    assert found == _tokens(0, 0, 0, turns=1)
 
 
 @pytest.mark.parametrize(
@@ -152,7 +176,10 @@ def test_fake_friend_spec_sums_steps():
         '{"type":"fake.usage","usage":{"input_tokens":10,"cache_read_tokens":4,"output_tokens":2}}\n'
         '{"type":"fake.usage","usage":{"input_tokens":5,"cache_read_tokens":1,"output_tokens":1}}\n'
     )
-    assert usage.extract(raw, usage.spec_for("fake", REGISTRY)) == (_tokens(15, 5, 3), None)
+    assert usage.extract(raw, usage.spec_for("fake", REGISTRY)) == (
+        _tokens(15, 5, 3, turns=2),
+        None,
+    )
 
 
 @pytest.mark.parametrize(
@@ -229,3 +256,54 @@ def test_saved_rows_with_and_without_usage_pass_the_resume_contract():
     assert normalize_friend_rows([old, new], {"a"}) == [old, new]
     with pytest.raises(UsageError, match="usage"):
         normalize_friend_rows([_row("a", usage={"input_tokens": "9"}, **base)], {"a"})
+
+
+def test_reasoning_and_turns_are_absent_not_zero_when_a_cli_does_not_report_them():
+    found, _ = _extract("agy", "agy_success_response_ok.ndjson")
+    assert found is not None
+    assert "reasoning_tokens" not in found and "turns" not in found
+
+
+def test_reasoning_larger_than_output_is_dropped_not_believed():
+    raw = '{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":2,"reasoning_output_tokens":50}}'
+    found, _ = usage.extract(raw, REGISTRY["codex"].usage)
+    assert found == _tokens(9, None, 2)
+
+
+def test_new_fields_are_summed_across_rounds_and_stay_lower_bounds():
+    rows = [
+        _row("a", usage=_tokens(100, 40, 10, 6, 4)),
+        _row("a", round_no=2, usage=_tokens(50, 0, 5)),  # reported neither
+        _row("b", usage=_tokens(10, 0, 5, 1, 2)),
+    ]
+    summary = usage.summarize(rows)
+    assert summary["reasoning_tokens"] == 7 and summary["turns"] == 6
+    assert summary["by_friend"]["a"]["reasoning_tokens"] == 6
+    assert usage.summarize([_row("c", usage=_tokens(1, 0, 1))])["turns"] is None
+
+
+def test_row_validation_accepts_old_rows_and_checks_the_new_fields():
+    assert usage.row_usage_error(_row("n", usage=_tokens(1, 0, 4, 2, 3))) is None
+    assert usage.row_usage_error(_row("n", usage=_tokens(1, 0, 4, 5)))  # reasoning > output
+    assert usage.row_usage_error(_row("n", usage={**_tokens(1, 0, 4), "turns": -1}))
+    assert usage.row_usage_error(_row("n", usage={**_tokens(1, 0, 4), "turns": True}))
+    assert usage.row_usage_error(_row("n", usage={**_tokens(1, 0, 4), "mystery": 1}))
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        {"input": ["usage.x"], "output": ["usage.y"], "count_turns": "yes"},
+        {"input": ["usage.x"], "output": ["usage.y"], "reasoning": "usage.z"},
+        {"unavailable": "no", "turns": ["num_turns"]},
+    ],
+)
+def test_malformed_reasoning_and_turn_declarations_are_refused(table):
+    with pytest.raises(UsageError):
+        usage.parse_usage(table, source="x.toml")
+
+
+def test_a_pre_existing_run_row_still_loads_and_reports():
+    """A row written by #6 (four fields, no reasoning or turns) is valid."""
+    assert usage.row_usage_error(_row("old", usage=_tokens(5, 1, 2))) is None
+    assert usage.summarize([_row("old", usage=_tokens(5, 1, 2))])["total_tokens"] == 7
