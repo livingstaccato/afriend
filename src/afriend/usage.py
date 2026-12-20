@@ -311,6 +311,15 @@ def extract(raw: str, spec: UsageSpec | None) -> tuple[dict[str, int | None] | N
     return found, None
 
 
+def source_text(spec: UsageSpec | None, stdout: str, usage_log: str) -> str:
+    """The text `spec`'s counts are read from: the session log alone for a
+    session-log CLI -- stdout as well would count twice any record the CLI
+    also printed there -- and stdout for every other."""
+    if spec is not None and spec.source == SESSION_LOG:
+        return usage_log
+    return stdout
+
+
 def row_fields(raw: str, spec: UsageSpec | None) -> dict[str, Any]:
     """The `usage` (and, when unknown, `usage_unavailable`) row fields."""
     found, reason = extract(raw, spec)

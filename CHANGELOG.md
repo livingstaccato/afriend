@@ -426,6 +426,12 @@ reader into another session tree; each `wire.jsonl` was capped at 64 MiB, but
 nothing capped their sum across agents and workdirs. Every directory is now
 reached without following a symlink, and all the logs share one 64 MiB budget.
 
+**A session-log CLI's tokens are read from its log alone.** Usage was read
+from stdout and the session log together whatever the adapter declared, so a
+kimi that also printed its `usage.record` events would have had every count
+doubled. An adapter with `source = "session-log"` is now read from the log
+only.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over

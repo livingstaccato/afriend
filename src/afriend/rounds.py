@@ -731,8 +731,9 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
-    usage_text = f"{outcome.stdout}\n{outcome.usage_log}" if outcome.usage_log else outcome.stdout
-    token_usage = usage.row_fields(usage_text, usage_spec)
+    token_usage = usage.row_fields(
+        usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
+    )
     meta_text += usage.meta_lines(token_usage)
     held = guarantees.row_fields(
         capability, spec.effort, outcome.stdout, effort_report, token_usage

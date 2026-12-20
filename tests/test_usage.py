@@ -404,3 +404,19 @@ def test_only_out_of_scope_records_leave_usage_unreported():
         None,
         usage.missing_event_reason("usage.record", usage.SESSION_LOG),
     )
+
+
+def test_a_session_log_cli_is_read_from_its_log_alone():
+    """stdout and the session log were concatenated whatever the declared
+    source, so a kimi that also printed its records would count each twice."""
+    spec = load_adapters(ADAPTER_DIR)["kimi"].usage
+    record = (
+        '{"type":"usage.record","usage":{"inputOther":10,"output":5,'
+        '"inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn"}'
+    )
+    found = usage.row_fields(usage.source_text(spec, record, record), spec)["usage"]
+    assert found["total_tokens"] == 15 and found["turns"] == 1
+    assert usage.source_text(spec, record, "") == ""
+    stdout_spec = load_adapters(ADAPTER_DIR)["codex"].usage
+    assert usage.source_text(stdout_spec, "out", "log") == "out"
+    assert usage.source_text(None, "out", "log") == "out"
