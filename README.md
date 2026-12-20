@@ -53,7 +53,8 @@ commands to reach for (`afriend --json` gives the same as JSON):
 Friends on this machine  (host: claude, detected)
   ready      codex      schema enforced   read-only
   ready      pi         schema prompt     read-only   model verda/kimi-k3-1-pro
-  host       claude     left out (you're running inside it) — add with --fresh-host-worker
+  host       claude     left out (you're running inside it) — add a fresh worker: --friend
+                        claude:LENS --fresh-host-worker
   off        agy        disabled — enable: afriend providers enable agy
 
 A plain `afriend run FILE` here would use:

@@ -7,8 +7,18 @@ friend on this machine with a short label (`ready`, `needs model`, `blocked`,
 `host`, `off`, `missing`), its schema, read-only and model for the ready ones
 and the fix for the rest, then what a plain `afriend run FILE` would dispatch
 (or why it would refuse) and the main commands. It reads the same probe as
-`afriend doctor`, calls no model and always exits 0; `afriend --json` prints
-the same as JSON, and `afriend -h` now describes every subcommand.
+`afriend doctor`, calls no model and always exits 0, even when the
+configuration does not load (it shows the problem instead); `afriend --json`
+prints the same as JSON, and `afriend -h` now describes every subcommand. On
+a machine where only the host is usable it names the fresh host worker a run
+would use. `afriend doctor` still prints its readiness table when the default
+review profile does not resolve (for instance, one granting a removed
+provider), and reports that refusal as the run check.
+
+**`afriend status` suggests `resume` only for a run that can resume.** A run
+whose writer died mid-round leaves no checkpoint `afriend run --resume`
+accepts, so its next action is now `retry` (run the review again) rather than
+a resume that would be refused.
 
 **The egress hint names the configured endpoint's port when the error does
 not.** codex, opencode and kimi report a refused connection without a port
