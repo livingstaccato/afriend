@@ -50,6 +50,17 @@ def _user_dir(tmp_path: Path) -> Path:
     return directory
 
 
+def test_strip_jsonc_leaves_a_comma_before_a_bracket_inside_a_string_alone():
+    """The trailing-comma pass ran over the whole text, strings included,
+    so `"abc,}"` was seeded as `"abc}"` -- a silently altered key."""
+    text = '{"apiKey": "abc,}", "list": ["x, ]", "y",], "o": {"k": 1, /* c */ },}'
+    assert json.loads(opencodehome.strip_jsonc(text)) == {
+        "apiKey": "abc,}",
+        "list": ["x, ]", "y"],
+        "o": {"k": 1},
+    }
+
+
 def test_strip_jsonc_keeps_comment_markers_inside_strings():
     text = '{"a": "http://x//y", /* gone */ "b": [1, 2,], // gone\n "c": "/*kept*/",}'
     assert json.loads(opencodehome.strip_jsonc(text)) == {

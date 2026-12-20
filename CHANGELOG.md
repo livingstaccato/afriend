@@ -414,6 +414,11 @@ the operator's config (or the checkout's own `.git/config`) defined ran as the
 operator, unsandboxed. Every review-context diff now blanks every configured
 driver, as the snapshot already did.
 
+**OpenCode configuration keeps its strings intact when seeded.** The
+trailing-comma pass of the JSONC reader ran over the whole text, so a string
+holding `,}` or `, ]` -- an API key, say -- reached the friend's private
+configuration with the comma removed. It now skips strings.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over
