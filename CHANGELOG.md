@@ -11,6 +11,15 @@ said only `failed: exit 1`. A failure at or past that deadline now reads
 says that rerunning unchanged will likely time out again, and omp's row also
 carries `provider: Deadline exceeded` (#21).
 
+**A confined agy signs in again on Linux.** The sandbox has no D-Bus session
+bus, so agy cannot reach the desktop keyring and falls back to its token file,
+`~/.gemini/antigravity-cli/antigravity-oauth-token`. afriend seeded only
+`antigravity-oauth-token-unified`, so a confined agy failed with
+`authentication required` while `agy` worked in the operator's shell. That
+file is now seeded, with `-unified` copied under its name when it is the only
+one present. The session bus is still not passed in: any client on it can read
+every unlocked keyring secret and start processes outside the sandbox (#21).
+
 **The Twine publication test no longer times out on a cold uv cache.** It
 ran `uvx --from twine==7.0.0` inside each 60 s upload, and the suite points
 XDG_CACHE_HOME at a fresh directory per test, so a machine without

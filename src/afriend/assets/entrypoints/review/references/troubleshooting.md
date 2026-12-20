@@ -597,6 +597,34 @@ Use it as `--friend agy:security` or select it for automatic discovery. Its
 controlled reviewer is staged into the isolated run workspace; see the
 external-tools section above for its explicit authority boundary.
 
+### agy signs in from a token file when confined
+
+A confined agy gets a private `$HOME` seeded with copies of its credential
+files, not your `~/.gemini`. On Linux the sandbox also has no D-Bus session
+bus, so agy cannot reach the desktop keyring (GNOME Keyring, KWallet) where it
+normally keeps its token. It notices, logs "Using file-based token storage
+because no D-Bus session bus detected", and reads
+`~/.gemini/antigravity-cli/antigravity-oauth-token` instead. afriend copies
+that file into the friend's home, or `antigravity-oauth-token-unified` under
+that name when only that one exists. Measured on agy 1.6.1: an expired copy
+is refreshed inside the sandbox, the refresh lands in the copy, and the copy
+is deleted when the friend exits.
+
+If neither file exists, your agy credential lives only in the keyring and a
+confined agy fails with `authentication required. Run 'agy' to log in`, even
+though `agy` works in your own shell. agy writes the token file itself when
+it signs in without a reachable keyring, so sign in once from such a session
+and re-run. This path has not been tested from a keyring-only machine.
+
+afriend does not pass the session bus into the sandbox, even for agy alone.
+The session bus is not a keyring socket. Any client on it can ask the
+Secret Service for every unlocked secret you have stored, and can ask
+`systemd --user` to start a process outside the sandbox. A prompt-injected
+friend with that socket would hold every saved password and a way out of
+confinement. Filtering the bus down to the Secret Service would still hand
+over every secret, not only agy's. A file holding agy's own token is the
+narrower grant: the friend can read that one token and nothing else.
+
 ## A run directory already exists
 
 `afriend run` refuses to reuse an existing run directory rather than silently
