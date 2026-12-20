@@ -419,6 +419,13 @@ trailing-comma pass of the JSONC reader ran over the whole text, so a string
 holding `,}` or `, ]` -- an API key, say -- reached the friend's private
 configuration with the comma removed. It now skips strings.
 
+**kimi's session log is read without following a symlink and within one
+budget.** The friend can write its own kimi home, and the `sessions`
+directory itself was listed by path, so a symlink there led the host-side
+reader into another session tree; each `wire.jsonl` was capped at 64 MiB, but
+nothing capped their sum across agents and workdirs. Every directory is now
+reached without following a symlink, and all the logs share one 64 MiB budget.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over

@@ -313,6 +313,32 @@ def test_a_symlinked_or_special_log_is_not_read(tmp_path):
     assert result == [""]
 
 
+@pytest.mark.posix_only(reason="symlinks")
+def test_a_symlinked_sessions_directory_is_not_followed(tmp_path):
+    """The friend can write its home: `sessions` pointing at another session
+    tree used to be listed and read on the host."""
+    elsewhere = _kimi_home(tmp_path / "elsewhere")
+    home = tmp_path / "kimi-code"
+    home.mkdir()
+    (home / "sessions").symlink_to(elsewhere / "sessions")
+    assert sessionusage.kimi_usage_log(home, _fixture("kimi_resume_hint_stdout.ndjson")) == ""
+
+
+def test_every_log_read_shares_one_byte_budget(tmp_path, monkeypatch):
+    """64 agents x many workdirs each read up to the per-file cap used to add
+    up to gigabytes in memory."""
+    monkeypatch.setattr(sessionusage, "_MAX_LOG_BYTES", 200)
+    line = '{"type":"usage.record","usage":{"output":1}}\n'
+    home = _kimi_home(tmp_path, line * 3)
+    session = next(home.rglob("agents"))
+    for index in range(5):
+        extra = session / f"sub{index}"
+        extra.mkdir()
+        (extra / "wire.jsonl").write_text(line * 3, encoding="utf-8")
+    log = sessionusage.kimi_usage_log(home, _fixture("kimi_resume_hint_stdout.ndjson"))
+    assert 0 < len(log.encode()) <= 200
+
+
 # --- declarations ----------------------------------------------------------
 
 
