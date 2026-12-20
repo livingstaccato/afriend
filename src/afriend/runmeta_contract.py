@@ -58,6 +58,8 @@ _RESUMABLE_ARGS = (
     "require_friends",
     "keep",
     "qualification_policy",
+    "judging_effort",
+    "critique_tool_budget",
 )
 
 # Invocation-local authority grants are recorded for audit and continuity,
@@ -80,6 +82,7 @@ _OPTIONAL_STRINGS = {
     "effort",
     "roster",
     "qualification_policy",
+    "judging_effort",
 }
 _STRING_SETTINGS = {"mode", "merge"}
 _BOOL_SETTINGS = {"attributed", "keep"}
@@ -89,6 +92,7 @@ _OPTIONAL_INTS = {
     "max_friends",
     "max_calls",
     "require_friends",
+    "critique_tool_budget",
 }
 _INT_SETTINGS = {
     "timeout",

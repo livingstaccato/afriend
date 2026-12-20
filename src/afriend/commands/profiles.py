@@ -20,6 +20,8 @@ _SETTING_NAMES = (
     "max_wall_clock",
     "max_loop_iterations",
     "qualification_policy",
+    "judging_effort",
+    "critique_tool_budget",
 )
 
 

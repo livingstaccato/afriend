@@ -210,6 +210,10 @@ class SpawnResult:
     # Why the friend likely read only part of its prompt (an ollama context
     # window that cut it), or None. Recorded as a run downgrade.
     input_truncated: str | None = None
+    # The effort this call was dispatched at when a round control changed it
+    # (roundcontrols: a judging round's lower effort), else None. The friend's
+    # spec keeps its own effort, which is its ledger identity.
+    dispatched_effort: str | None = None
 
 
 def _early_failure(

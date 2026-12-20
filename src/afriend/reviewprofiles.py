@@ -5,6 +5,7 @@ from dataclasses import dataclass, field as dataclass_field
 from types import MappingProxyType
 from typing import Final
 
+from . import roundcontrols
 from .cliargs import RUN_MODES
 from .errors import UsageError
 from .presets import PRESETS
@@ -45,6 +46,8 @@ SAFE_FIELDS: Final[frozenset[str]] = frozenset(
         "max_wall_clock",
         "max_loop_iterations",
         "qualification_policy",
+        "judging_effort",
+        "critique_tool_budget",
     }
 )
 
@@ -152,6 +155,10 @@ def validate_safe_setting(field: str, value: object) -> object:
         ):
             raise UsageError("profile lenses must be a non-empty list of names")
         return tuple(validate_lens(item) for item in value)
+    if field == "judging_effort":
+        return roundcontrols.validate_judging_effort(value)
+    if field == "critique_tool_budget":
+        return roundcontrols.validate_tool_budget(value)
     if field == "qualification_policy":
         if value not in QUALIFICATION_POLICIES:
             raise UsageError(

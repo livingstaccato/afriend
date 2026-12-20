@@ -199,6 +199,21 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
     # roster entry's own values.
     run_p.add_argument("--model", default=None, help="override every friend's model")
     run_p.add_argument("--effort", default=None, help="override every friend's effort")
+    run_p.add_argument(
+        "--judging-effort",
+        default=None,
+        metavar="LEVEL",
+        action=_ExplicitProfileSettingAction,
+        help="effort for judging rounds only; 'inherit' drops an adapter default",
+    )
+    run_p.add_argument(
+        "--critique-tool-budget",
+        type=int,
+        default=None,
+        metavar="N",
+        action=_ExplicitProfileSettingAction,
+        help="ask critique-round friends for at most N tool calls; 0 drops an adapter default",
+    )
     # Shape discovery without naming individual friends.
     run_p.add_argument(
         "--lens",
@@ -584,6 +599,8 @@ def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
         profile_p.add_argument("--max-calls", type=int, default=None, metavar="N")
         profile_p.add_argument("--max-wall-clock", type=int, default=None, metavar="SECONDS")
         profile_p.add_argument("--max-loop-iterations", type=int, default=None, metavar="N")
+        profile_p.add_argument("--judging-effort", default=None, metavar="LEVEL")
+        profile_p.add_argument("--critique-tool-budget", type=int, default=None, metavar="N")
         grant_group = profile_p.add_mutually_exclusive_group()
         grant_group.add_argument(
             "--allow-external-tools",
