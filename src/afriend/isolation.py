@@ -274,11 +274,6 @@ def registered_worktrees(repo: Path, *, timeout_s: float | None = None) -> list[
     return paths[1:]
 
 
-def prune_worktrees(repo: Path, *, timeout_s: float | None = None) -> None:
-    """Drop registrations whose directories no longer exist."""
-    _git(Path(repo), "worktree", "prune", timeout_s=timeout_s)
-
-
 def doc_scope_dir(dest: Path, artifact: Path) -> Path:
     """A bare directory holding only the artifact -- no repository at all.
 
