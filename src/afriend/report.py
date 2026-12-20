@@ -631,10 +631,14 @@ def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
         if len(history) == 1:
             text = history[0][1]
         else:
+            # The non-TCP caveat holds for every round alike: say it once.
+            note = netpolicy.NON_TCP_NOTE
+            shared = all(summary.endswith(note) for _, summary in history)
             text = "; ".join(
-                f"{'round' if index == 0 else 'from round'} {round_no}: {summary}"
+                f"{'round' if index == 0 else 'from round'} {round_no}: "
+                f"{summary.removesuffix(note) if shared else summary}"
                 for index, (round_no, summary) in enumerate(history)
-            )
+            ) + (note if shared else "")
         lines.append(
             f"- {_escape_cell(_sanitize_display(name, single_line=True))}: "
             f"{_escape_cell(_sanitize_display(text, single_line=True))}"

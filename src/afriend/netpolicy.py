@@ -272,6 +272,10 @@ def darwin_rules(ports: Iterable[int], loopback_ports: Iterable[int]) -> list[st
     return lines
 
 
+# Appended to every Landlock summary; report.md states it once per friend.
+NON_TCP_NOTE = "; UDP and other non-TCP traffic is not filtered"
+
+
 def egress_summary(egress: str, ports: Iterable[int], ranges: Iterable[Iterable[int]] = ()) -> str:
     """One report line's worth: what the friend could connect to."""
     listed = ", ".join(str(port) for port in sorted(set(ports)))
@@ -289,7 +293,7 @@ def egress_summary(egress: str, ports: Iterable[int], ranges: Iterable[Iterable[
     if egress != SBPL:
         # Landlock rules TCP connect only (ABI 4+); Seatbelt's `remote ip`
         # covers UDP as well.
-        text += "; UDP and other non-TCP traffic is not filtered"
+        text += NON_TCP_NOTE
     if METADATA_PORT in set(ports):
         text += "; port 80 admits cloud metadata (169.254.169.254:80)"
     return text
