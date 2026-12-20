@@ -44,6 +44,8 @@ def test_opencode_config_reaches_child_after_optional_private_env_redirect(
         binary=sys.executable,
         base_argv=("-c", code),
         envelope=None,
+        # The server launch is covered in test_cliserver; this is about env.
+        server=None,
     )
     workdir = tmp_path / "work"
     workdir.mkdir()

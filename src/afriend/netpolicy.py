@@ -115,21 +115,6 @@ def allowed_ports(env: Mapping[str, str], configured: Iterable[int] = ()) -> tup
     return tuple(sorted(ports))
 
 
-_EPHEMERAL_FALLBACK = (32768, 60999)
-
-
-def ephemeral_range(path: Path = Path("/proc/sys/net/ipv4/ip_local_port_range")) -> tuple[int, int]:
-    """The kernel's ephemeral port range -- where a CLI's own random-port
-    server lands. Linux's default when the file is unreadable or odd."""
-    try:
-        low, high = (int(part) for part in path.read_text(encoding="ascii").split())
-    except (OSError, ValueError):
-        return _EPHEMERAL_FALLBACK
-    if not 1 <= low <= high <= 65535:
-        return _EPHEMERAL_FALLBACK
-    return low, high
-
-
 def loopback_proxy_ports(env: Mapping[str, str]) -> tuple[int, ...]:
     """Ports of proxies on loopback, which macOS must re-allow after its
     blanket localhost deny. (Linux cannot tell loopback from any other host.)"""
@@ -233,21 +218,11 @@ def linux_downgrade(friends: list[str]) -> str | None:
     )
 
 
-def ephemeral_downgrade(friends: list[str]) -> str | None:
-    """The run's downgrade note for friends admitted the ephemeral range."""
-    if not friends or not linux_support().filters_tcp:
-        return None
-    low, high = ephemeral_range()
-    return (
-        f"network: {', '.join(friends)} may connect to TCP ports {low}-{high} on any host, "
-        "not only to the CLI's own random-port loopback server they are admitted for: "
-        "Landlock cannot limit a port to loopback, so this machine's loopback and LAN "
-        "services listening in that range are reachable too."
-    )
-
-
-def darwin_rules(ports: Iterable[int], loopback_ports: Iterable[int]) -> list[str]:
-    """SBPL network lines: per-port allows, the localhost deny, loopback proxies."""
+def darwin_rules(
+    ports: Iterable[int], loopback_ports: Iterable[int], listen_ports: Iterable[int] = ()
+) -> list[str]:
+    """SBPL network lines: per-port allows, the localhost deny, loopback
+    proxies, and the loopback port an adapter's own server listens on."""
     allows = " ".join(f'(remote ip "*:{port}")' for port in sorted(set(ports)))
     lines = [
         "; The friend must reach its model -- but only outward, and",
@@ -268,6 +243,12 @@ def darwin_rules(ports: Iterable[int], loopback_ports: Iterable[int]) -> list[st
             "(allow network-outbound "
             + " ".join(f'(remote ip "localhost:{port}")' for port in loopback)
             + ")",
+        ]
+    for port in sorted(set(listen_ports)):
+        lines += [
+            "; The server afriend started for this CLI, on the port it chose.",
+            f'(allow network-bind (local ip "localhost:{port}"))',
+            f'(allow network-inbound (local ip "localhost:{port}"))',
         ]
     return lines
 

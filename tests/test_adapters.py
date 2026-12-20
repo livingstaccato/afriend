@@ -322,12 +322,15 @@ def test_opencode_preserves_model_selection_without_effort(registry, files, mode
         assert argv_contains_sequence(argv, ["--model", model])
 
 
-def test_opencode_uses_standalone_server_to_avoid_port_collision(registry):
-    """--standalone runs a private in-process server instead of the shared
-    background service. Without it, a confined friend that cannot see the
-    host's background service tries to start its own on the same fixed port
-    and collides with any opencode the operator already has running."""
-    assert "--standalone" in registry["opencode"].base_argv
+def test_opencode_attaches_to_a_server_afriend_starts(registry):
+    """Never the operator's shared background service: a confined friend
+    cannot see it, and tries to start its own on the same fixed port. Not
+    `--standalone` either, whose server takes a random port (#16). afriend
+    starts the server and attaches `run` to it with --server."""
+    adapter = registry["opencode"]
+    assert "--standalone" not in adapter.base_argv
+    assert adapter.server is not None
+    assert adapter.server.attach_argv == ("--server", "{url}")
 
 
 def test_opencode_writes_only_to_log_dir_not_whole_share(registry):
