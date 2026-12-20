@@ -268,7 +268,9 @@ def test_dry_run_lists_every_change_and_makes_none(hosts):
         f"codex plugin marketplace add {_payload().current}",
         "codex plugin add afriend@afriend",
     ]
-    assert {s["status"] for s in entries["claude"]["steps"]} == {"planned"}
+    assert {(s["status"], s["kind"]) for s in entries["claude"]["steps"]} == {
+        ("planned", "command")
+    }
     assert result["payload"]["state"] == "would write"
     assert hosts.mutations() == []
     assert not _payload().root.exists()

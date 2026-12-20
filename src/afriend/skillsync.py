@@ -133,10 +133,10 @@ def _run_plan(plan: HostPlan, dry_run: bool) -> tuple[list[dict[str, Any]], str 
     results: list[dict[str, Any]] = []
     failure = None
     for step in plan.steps:
+        kind = "command" if step.argv is not None else "file"
         if dry_run or failure is not None:
-            results.append(
-                {"text": step.text, "status": "planned" if dry_run else "not run", "detail": None}
-            )
+            status = "planned" if dry_run else "not run"
+            results.append({"text": step.text, "kind": kind, "status": status, "detail": None})
             continue
         if step.argv is not None:
             ran = run_cli(step.argv, timeout=UPDATE_TIMEOUT_S)
@@ -150,7 +150,8 @@ def _run_plan(plan: HostPlan, dry_run: bool) -> tuple[list[dict[str, Any]], str 
                 ok, detail = True, None
             except Exception as exc:  # report it as this host's failure
                 ok, detail = False, f"{type(exc).__name__}: {exc}"
-        results.append({"text": step.text, "status": "done" if ok else "failed", "detail": detail})
+        status = "done" if ok else "failed"
+        results.append({"text": step.text, "kind": kind, "status": status, "detail": detail})
         if not ok:
             failure = f"`{step.text}` failed: {detail}"
     return results, failure

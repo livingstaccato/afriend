@@ -3,6 +3,7 @@ host's skills are behind the CLI. Host CLIs are fakes on PATH."""
 
 import json
 import os
+from pathlib import Path
 
 import fake_hosts
 import pytest
@@ -76,6 +77,7 @@ def test_update_dry_run_prints_each_command_and_runs_none(claude_checkout, capsy
     assert f"would run: claude plugin marketplace add {current}" in out
     assert "claude     would update" in out
     assert "kimi       not installed" in out
+    assert "    ran:" not in out and "    changed:" not in out
     mutations = [e for e in fake_hosts.read(state)["log"] if "--json" not in e]
     assert mutations == []
 
@@ -185,3 +187,14 @@ def _survey():
         },
         "run_check": _ok_check(),
     }
+
+
+def test_a_dry_run_names_file_changes_as_changes(claude_checkout, capsys):
+    pi_dir = Path.home() / ".pi" / "agent" / "skills"
+    pi_dir.mkdir(parents=True)
+    plugins, _state = claude_checkout
+    (pi_dir / "review").symlink_to(plugins / "afriend" / "skills" / "review")
+    assert cli.main(["skills", "update", "--dry-run", "--migrate"]) == 0
+    out = capsys.readouterr().out
+    target = pluginpayload.describe(os.environ).skill_dir("review")
+    assert f"    would change: link {pi_dir / 'review'} -> {target}" in out

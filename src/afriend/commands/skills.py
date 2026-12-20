@@ -52,10 +52,16 @@ def _status_lines(rows: list[dict[str, Any]], current: str) -> list[str]:
 
 
 def _step_lines(steps: list[dict[str, Any]]) -> list[str]:
-    labels = {"planned": "would run", "done": "ran", "failed": "failed", "not run": "not run"}
+    labels = {
+        ("planned", "command"): "would run",
+        ("planned", "file"): "would change",
+        ("done", "command"): "ran",
+        ("done", "file"): "changed",
+    }
     lines = []
     for step in steps:
-        line = f"    {labels[step['status']]}: {step['text']}"
+        label = labels.get((step["status"], step["kind"]), step["status"])
+        line = f"    {label}: {step['text']}"
         if step["status"] == "failed" and step["detail"]:
             line += f" ({step['detail']})"
         lines.append(line)
