@@ -347,7 +347,14 @@ def _run_check(
     }
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
+def survey(args: argparse.Namespace) -> dict[str, Any]:
+    """Everything doctor reports, computed once: the detected host, the
+    readiness rows, the host-only fallback, network policy and the run check.
+
+    `afriend doctor` prints it and bare `afriend` summarises it, so both read
+    one answer. `args` carries the optional `profile` and `mode` the run
+    check answers for. No model is called.
+    """
     registry = load_adapters(ADAPTER_DIR)
     policy = providerconfig.load(registry)
     # Standing grants only: what the run doctor answers for would carry.
@@ -361,11 +368,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         include_self=include_self,
         authority_policy=authority_policy,
     )
-    collected: list[str] = []
-    residue: list[str] = []
-    if getattr(args, "gc", False):
-        root = Path(args.out) if getattr(args, "out", None) else default_root()
-        _count, collected = _gc(root, residue)
     with tempfile.TemporaryDirectory(prefix="af-doctor-") as tmp_str:
         rows = _rows(registry, readiness, Path(tmp_str), authority_policy)
     usable = sum(row.ready for row in readiness.values())
@@ -389,8 +391,32 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     host_only_blocked = _roster_blocks_host_only(host_only)
     if host_only_blocked is not None:
         host_only = None
-    network = _network(policy)
-    run_check = _run_check(registry, getattr(args, "profile", None), getattr(args, "mode", None))
+    return {
+        "host": host,
+        "friends": rows,
+        "usable": usable,
+        "host_only_fallback": host_only,
+        "host_only_fallback_blocked": host_only_blocked,
+        "network": _network(policy),
+        "run_check": _run_check(
+            registry, getattr(args, "profile", None), getattr(args, "mode", None)
+        ),
+    }
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    found = survey(args)
+    rows = found["friends"]
+    usable = found["usable"]
+    host_only = found["host_only_fallback"]
+    host_only_blocked = found["host_only_fallback_blocked"]
+    network = found["network"]
+    run_check = found["run_check"]
+    collected: list[str] = []
+    residue: list[str] = []
+    if getattr(args, "gc", False):
+        root = Path(args.out) if getattr(args, "out", None) else default_root()
+        _count, collected = _gc(root, residue)
 
     if getattr(args, "json", False):
         print(

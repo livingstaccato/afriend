@@ -2,6 +2,14 @@
 
 ## 0.14.0
 
+**Bare `afriend` shows a home screen instead of a usage line.** It lists each
+friend on this machine with a short label (`ready`, `needs model`, `blocked`,
+`host`, `off`, `missing`), its schema, read-only and model for the ready ones
+and the fix for the rest, then what a plain `afriend run FILE` would dispatch
+(or why it would refuse) and the main commands. It reads the same probe as
+`afriend doctor`, calls no model and always exits 0; `afriend --json` prints
+the same as JSON, and `afriend -h` now describes every subcommand.
+
 **The egress hint names the configured endpoint's port when the error does
 not.** codex, opencode and kimi report a refused connection without a port
 (measured under the real Landlock launcher: opencode 2.5.1's `EACCES: Was

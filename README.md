@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4008-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4020-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -42,10 +42,26 @@ and Windows.
 
 ```bash
 uv tool install afriend
-afriend doctor
+afriend
 ```
 
-`afriend doctor` reports each provider's effective readiness (`ready`,
+Run bare, `afriend` prints a home screen: each friend on this machine with a
+short readiness label, what a plain `afriend run FILE` would dispatch, and the
+commands to reach for (`afriend --json` gives the same as JSON):
+
+```text
+Friends on this machine  (host: claude, detected)
+  ready      codex      schema enforced   read-only
+  ready      pi         schema prompt     read-only   model verda/kimi-k3-1-pro
+  host       claude     left out (you're running inside it) — add with --fresh-host-worker
+  off        agy        disabled — enable: afriend providers enable agy
+
+A plain `afriend run FILE` here would use:
+  codex-assumptions, pi-kimi-ops
+  mode report · profile quick · roster discovery · egress landlock, ports 53,443
+```
+
+For the full detail, `afriend doctor` reports each provider's effective readiness (`ready`,
 `reachable-unconfigured`, `unavailable`, `disabled`, `host-excluded`,
 `policy-blocked`) and what controls it can genuinely enforce.
 

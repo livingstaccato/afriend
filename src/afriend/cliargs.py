@@ -15,6 +15,7 @@ from .ceilings import (
     DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_WALL_CLOCK_S,
 )
+from .commandhelp import COMMAND_HELP
 from .errors import UsageError
 from .ids import validate_friend_name
 from .presets import PRESETS
@@ -635,22 +636,30 @@ def _configure_context_parser(context_p: argparse.ArgumentParser) -> None:
     context_compose.add_argument("--json", action="store_true", help="machine-readable output")
 
 
+def _command(sub: Any, name: str) -> argparse.ArgumentParser:
+    parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
+    return parser
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _AfArgumentParser(prog="afriend")
     parser.add_argument("--version", action="version", version=f"afriend {__version__}")
-    sub = parser.add_subparsers(dest="command")
+    parser.add_argument(
+        "--json", dest="home_json", action="store_true", help="bare `afriend` overview as JSON"
+    )
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    _configure_run_parser(sub.add_parser("run"))
-    _configure_resolve_parser(sub.add_parser("resolve"))
-    _configure_init_parser(sub.add_parser("init"))
-    _configure_doctor_parser(sub.add_parser("doctor"))
-    _configure_status_parser(sub.add_parser("status"))
-    _configure_plan_parser(sub.add_parser("plan"))
-    _configure_export_parser(sub.add_parser("export"))
-    _configure_runs_parser(sub.add_parser("runs"))
-    _configure_providers_parser(sub.add_parser("providers"))
-    _configure_profiles_parser(sub.add_parser("profiles"))
-    _configure_context_parser(sub.add_parser("context"))
+    _configure_run_parser(_command(sub, "run"))
+    _configure_resolve_parser(_command(sub, "resolve"))
+    _configure_init_parser(_command(sub, "init"))
+    _configure_doctor_parser(_command(sub, "doctor"))
+    _configure_status_parser(_command(sub, "status"))
+    _configure_plan_parser(_command(sub, "plan"))
+    _configure_export_parser(_command(sub, "export"))
+    _configure_runs_parser(_command(sub, "runs"))
+    _configure_providers_parser(_command(sub, "providers"))
+    _configure_profiles_parser(_command(sub, "profiles"))
+    _configure_context_parser(_command(sub, "context"))
     return parser
 
 
