@@ -295,11 +295,32 @@ def _confined_policy(
         ),
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
+        allow_udp=adapter.sandbox_udp_resolver,
     )
 
 
-def _ports_of(policy: sandbox.SandboxPolicy) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
-    return policy.net_ports, policy.net_port_ranges
+# How a friend's network was filtered: egress, TCP ports, port ranges, and
+# what happened to non-TCP sockets. All empty for a friend not OS-confined.
+_Network = tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...], str | None]
+_NO_NETWORK: _Network = (None, (), (), None)
+
+
+def _network_of(mechanism: str, policy: sandbox.SandboxPolicy) -> _Network:
+    return (
+        netpolicy.egress_for(mechanism),
+        policy.net_ports,
+        policy.net_port_ranges,
+        netpolicy.non_tcp_for(mechanism, allow_udp=policy.allow_udp),
+    )
+
+
+def _record_network(outcome: SpawnResult, network: _Network) -> None:
+    (
+        outcome.network_egress,
+        outcome.allowed_ports,
+        outcome.allowed_port_ranges,
+        outcome.non_tcp_egress,
+    ) = network
 
 
 def _isolates_external_tools(adapter: Adapter, capability: Capability) -> bool:
@@ -433,7 +454,7 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
-    network: tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]] = (None, (), ())
+    network = _NO_NETWORK
     runtime = providerruntime.runtime_for(spec.cli)
     confined_setup: providerruntime.ConfinedSetup | None = None
     if spec.cli == "fake":
@@ -612,7 +633,7 @@ def _dispatch(
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
                 os_confined = True
-                network = (netpolicy.egress_for(mechanism), *_ports_of(policy))
+                network = _network_of(mechanism, policy)
                 # Confining the filesystem while handing over every exported
                 # secret would leave the boundary open straight through the
                 # middle: a friend could read another service's token
@@ -709,7 +730,7 @@ def _dispatch(
                 outcome, failure_reason=f"review access failure: {marker}"
             )
     outcome.os_confined = os_confined
-    outcome.network_egress, outcome.allowed_ports, outcome.allowed_port_ranges = network
+    _record_network(outcome, network)
     # Read back, never acted on: only the user can widen a later run's ports.
     endpoint = (
         endpointport.configured_port(spec.cli, spec.model, os.environ)

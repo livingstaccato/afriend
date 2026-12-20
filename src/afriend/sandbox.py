@@ -65,10 +65,14 @@ now closed:
   ephemeral range on Linux, and so reaches any host service listening there.
   On macOS that range cannot be expressed and localhost stays denied, so
   such a CLI's own server is unreachable there (unverified: no macOS host).
-* On Linux only TCP is filtered: Landlock has no rule for UDP or any other
-  non-TCP protocol, so a datagram to a host loopback service, or to any
-  host on any port, is never checked. Seatbelt's `remote ip` covers UDP
-  too.
+* On Linux, Landlock has no rule for UDP or any other non-TCP protocol, so
+  `netconfine` also installs a seccomp filter (x86_64 and aarch64 only)
+  refusing every non-TCP network socket, with DNS sent over TCP
+  (`RES_OPTIONS=use-vc`). A CLI whose resolver can only use UDP (codex, a
+  static musl binary) keeps UDP sockets, and so can still send a datagram
+  to any host on any port; where the kernel or CPU cannot take the filter,
+  every friend can. `non_tcp_egress` in run.json says which applied.
+  Seatbelt's `remote ip` covers UDP too.
 * On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
   seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
   break) the network is unfiltered: metadata, loopback services and host
@@ -313,6 +317,9 @@ class SandboxPolicy:
     # a range, and macOS keeps loopback denied anyway. See
     # adapters.Adapter.sandbox_loopback_ephemeral.
     net_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Linux only: keep UDP sockets through the launcher's seccomp filter, for
+    # a CLI whose resolver cannot use TCP (adapters.Adapter.sandbox_udp_resolver).
+    allow_udp: bool = False
     # Directories covered so the friend cannot read what is in them, even
     # though a broader grant (the system allowlist, the workdir) contains
     # them: a configuration source the CLI always loads and no flag turns off.
@@ -556,7 +563,9 @@ def wrap(
         # domain it creates is inherited across exec, so bwrap and the friend
         # both run inside it. Empty when this kernel cannot filter, which the
         # run records as a downgrade (commands.confinement).
-        prefix = netpolicy.launcher_prefix(policy.net_ports, policy.net_port_ranges)
+        prefix = netpolicy.launcher_prefix(
+            policy.net_ports, policy.net_port_ranges, allow_udp=policy.allow_udp
+        )
         return [*prefix, *linux_argv(policy), *argv]
     raise ValueError(f"unknown sandbox mechanism: {mechanism!r}")
 
@@ -727,6 +736,7 @@ def policy_for(
     net_port_ranges: tuple[tuple[int, int], ...] = (),
     mask_paths: tuple[str, ...] = (),
     mask_keep: tuple[str, ...] = (),
+    allow_udp: bool = False,
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -822,6 +832,7 @@ def policy_for(
         net_ports=tuple(sorted(set(net_ports))),
         net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
         net_port_ranges=tuple(sorted(set(net_port_ranges))),
+        allow_udp=allow_udp,
         # Resolved for SBPL, like every other path; mask_argv skips links.
         mask_paths=tuple(
             Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths

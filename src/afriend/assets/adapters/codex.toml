@@ -186,6 +186,14 @@ readonly_workdir = true
 read = ["~/.agents/skills"]
 access_failure_stderr = ["codex_skills_extension::loader::host: failed to scan skill path"]
 write = []
+# On Linux the launcher's seccomp filter refuses UDP and every other non-TCP
+# socket, and points glibc's resolver at TCP (RES_OPTIONS=use-vc). Codex is a
+# static musl binary: its resolver ignores that option and has no other TCP
+# mode, so with UDP refused it never resolves a host and loops on
+# "Reconnecting... waiting for network" (measured, codex-cli 0.179.0). UDP stays open for
+# it; raw, ICMP, SCTP and every other non-TCP socket are still refused, and
+# the report says UDP is not filtered for this friend.
+udp_resolver = true
 
 # Token usage (#6): one `turn.completed` event per turn, captured in
 # tests/fixtures/codex_stdout_captured.jsonl and

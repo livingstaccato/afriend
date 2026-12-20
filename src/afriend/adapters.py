@@ -234,6 +234,11 @@ class Adapter:
     # Linux, and the run records the range. Ports below it -- metadata on 80,
     # SSH, databases, dev servers -- stay closed. See netpolicy.
     sandbox_loopback_ephemeral: bool = False
+    # The CLI's resolver can only use UDP, so the Linux launcher's seccomp
+    # filter keeps UDP sockets for it (and refuses every other non-TCP
+    # one). Measured on codex: a static musl binary, whose resolver ignores
+    # RES_OPTIONS=use-vc and waits for the network forever without UDP.
+    sandbox_udp_resolver: bool = False
     # Where this CLI's own structured output says "not authenticated".
     # Empty means unclassifiable, which is the honest default until someone
     # captures a real auth failure -- guessing at stderr substrings is what
@@ -599,6 +604,9 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     loopback_ephemeral = sandbox_data.get("loopback_ephemeral_ports", False)
     if not isinstance(loopback_ephemeral, bool):
         raise UsageError(f"{path}: sandbox.loopback_ephemeral_ports must be a boolean")
+    udp_resolver = sandbox_data.get("udp_resolver", False)
+    if not isinstance(udp_resolver, bool):
+        raise UsageError(f"{path}: sandbox.udp_resolver must be a boolean")
     _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
     if external_tools == "isolated-config" and name not in ISOLATED_CONFIG_PROVIDERS:
         raise UsageError(
@@ -631,6 +639,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         self_confines=self_confines,
         sandbox_readonly_workdir=readonly_workdir,
         sandbox_loopback_ephemeral=loopback_ephemeral,
+        sandbox_udp_resolver=udp_resolver,
         auth=parse_auth(data.get("auth"), source=path, section="auth"),
         quota=parse_auth(data.get("quota"), source=path, section="quota"),
         env_pass=tuple(env_pass),

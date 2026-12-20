@@ -195,6 +195,9 @@ class SpawnResult:
     network_egress: str | None = None
     allowed_ports: tuple[int, ...] = ()
     allowed_port_ranges: tuple[tuple[int, int], ...] = ()
+    # What the launcher's seccomp filter did to non-TCP sockets on Linux
+    # (netpolicy's `non_tcp_egress` values); None off bwrap.
+    non_tcp_egress: str | None = None
     # Ports outside that set which a FAILED filtered friend's own error names
     # as refused (egresshint). Advice for the report; it widens nothing.
     blocked_ports: tuple[int, ...] = ()
@@ -210,6 +213,20 @@ class SpawnResult:
     # Why the friend likely read only part of its prompt (an ollama context
     # window that cut it), or None. Recorded as a run downgrade.
     input_truncated: str | None = None
+
+    def network_row(self) -> dict[str, object]:
+        """The run.json fields saying how this friend's network was filtered;
+        empty for a friend that was not OS-confined."""
+        if self.network_egress is None:
+            return {}
+        row: dict[str, object] = {
+            "network_egress": self.network_egress,
+            "allowed_ports": list(self.allowed_ports),
+            "allowed_port_ranges": [list(span) for span in self.allowed_port_ranges],
+        }
+        if self.non_tcp_egress is not None:
+            row["non_tcp_egress"] = self.non_tcp_egress
+        return row
 
 
 def _early_failure(
