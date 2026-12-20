@@ -31,6 +31,7 @@ import functools
 from ipaddress import ip_address
 from pathlib import Path
 import stat
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -54,7 +55,15 @@ UNFILTERED = "unfiltered"
 NON_TCP_BLOCKED = "seccomp"
 NON_TCP_ALLOW_UDP = "seccomp-allows-udp"
 NON_TCP_UNFILTERED = "unfiltered"
-NON_TCP_VALUES = frozenset({NON_TCP_BLOCKED, NON_TCP_ALLOW_UDP, NON_TCP_UNFILTERED})
+# The friend ran in its own network namespace behind the launcher's CONNECT
+# proxy, with the full filter on as well: nothing but proxied TCP left it.
+NON_TCP_NETNS_PROXY = "netns-proxy"
+NON_TCP_VALUES = frozenset(
+    {NON_TCP_BLOCKED, NON_TCP_ALLOW_UDP, NON_TCP_UNFILTERED, NON_TCP_NETNS_PROXY}
+)
+# Where a system interpreter for the in-sandbox helper may live: directories
+# the sandbox binds read-only (sandbox._LINUX_SYSTEM_READ).
+_SYSTEM_PYTHON_ROOTS = ("/usr", "/bin", "/opt")
 
 
 def parse_port(raw: object, *, source: str) -> int:
@@ -205,40 +214,94 @@ def linux_support() -> LinuxSupport:
     return LinuxSupport(abi, LANDLOCK, None, seccomp)
 
 
+_LAUNCHER_MODES = {
+    NON_TCP_BLOCKED: "block",
+    NON_TCP_ALLOW_UDP: "allow-udp",
+    NON_TCP_NETNS_PROXY: "proxy",
+}
+
+
 def launcher_prefix(
-    ports: Iterable[int], ranges: Iterable[tuple[int, int]] = (), *, allow_udp: bool = False
+    ports: Iterable[int],
+    ranges: Iterable[tuple[int, int]] = (),
+    *,
+    allow_udp: bool = False,
+    netns_proxy: bool = False,
 ) -> list[str]:
     """argv that applies the ruleset, then execs what follows; [] if unsupported.
 
     Where the kernel takes a seccomp filter the launcher also refuses
-    non-TCP sockets -- all of them, or all but UDP for a CLI whose resolver
-    cannot use TCP (`allow_udp`).
+    non-TCP sockets -- all of them, all but UDP for a CLI whose resolver
+    cannot use TCP (`allow_udp`), or all of them with the friend in its own
+    network namespace behind the launcher's proxy (`netns_proxy`).
     """
-    support = linux_support()
-    if not support.filters_tcp:
+    if not linux_support().filters_tcp:
         return []
     argv = [sys.executable, "-I", str(Path(netconfine.__file__).resolve())]
     for port in sorted(set(ports)):
         argv += ["--allow-port", str(port)]
     for low, high in sorted(set(ranges)):
         argv += ["--allow-port-range", f"{low}-{high}"]
-    if support.seccomp:
-        argv += [netconfine.NON_TCP_FLAG, "allow-udp" if allow_udp else "block"]
+    mode = _LAUNCHER_MODES.get(
+        non_tcp_for("bwrap", allow_udp=allow_udp, netns_proxy=netns_proxy) or ""
+    )
+    if mode is not None:
+        argv += [netconfine.NON_TCP_FLAG, mode]
     return [*argv, "--"]
 
 
-def non_tcp_for(mechanism: str | None, *, allow_udp: bool = False) -> str | None:
+@functools.lru_cache(maxsize=1)
+def sandbox_python() -> str | None:
+    """A system interpreter the sandbox can see, for the netns helper, or None.
+
+    afriend's own interpreter often lives in a virtualenv under the home
+    directory, which the sandbox does not bind; a system one does. It must
+    have `socket.send_fds` (3.9+), so it is asked, once.
+    """
+    candidates = [str(Path(sys.executable).resolve()), "/usr/bin/python3"]
+    for candidate in dict.fromkeys(candidates):
+        if not any(candidate.startswith(root + "/") for root in _SYSTEM_PYTHON_ROOTS):
+            continue
+        try:
+            probe = subprocess.run(
+                [candidate, "-I", "-S", "-c", "import socket; socket.send_fds"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if probe.returncode == 0:
+            return candidate
+    return None
+
+
+def wants_netns_proxy(honors_https_proxy: bool, env: Mapping[str, str]) -> bool:
+    """Whether a UDP-resolver friend should run behind the launcher's proxy.
+
+    Not when its own environment names a proxy: the launcher's does not
+    chain to another, so that friend keeps the shared network (and UDP).
+    """
+    return honors_https_proxy and not proxy_endpoints(env)
+
+
+def non_tcp_for(
+    mechanism: str | None, *, allow_udp: bool = False, netns_proxy: bool = False
+) -> str | None:
     """The `non_tcp_egress` value for a friend confined by `mechanism`.
 
     None off bwrap: Seatbelt's per-port rules already cover UDP, and an
-    unconfined friend has no record at all.
+    unconfined friend has no record at all. `netns_proxy` falls back to
+    keeping UDP where no system interpreter can run the helper.
     """
     if mechanism != "bwrap":
         return None
     support = linux_support()
     if not support.filters_tcp or not support.seccomp:
         return NON_TCP_UNFILTERED
-    return NON_TCP_ALLOW_UDP if allow_udp else NON_TCP_BLOCKED
+    if netns_proxy and sandbox_python() is not None:
+        return NON_TCP_NETNS_PROXY
+    return NON_TCP_ALLOW_UDP if allow_udp or netns_proxy else NON_TCP_BLOCKED
 
 
 def egress_for(mechanism: str | None) -> str:
@@ -320,6 +383,11 @@ _NON_TCP_NOTES = {
     NON_TCP_ALLOW_UDP: (
         "; UDP is not filtered, because this CLI's resolver cannot use TCP; "
         "other non-TCP network sockets are refused (seccomp)"
+    ),
+    NON_TCP_NETNS_PROXY: (
+        "; it ran in its own network namespace, so nothing it sent left the sandbox "
+        "except TCP through afriend's CONNECT proxy to those ports (names resolved on "
+        "the host); UDP and other non-TCP network sockets are refused (seccomp)"
     ),
 }
 

@@ -296,6 +296,8 @@ def _confined_policy(
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
         allow_udp=adapter.sandbox_udp_resolver,
+        netns_proxy=adapter.sandbox_udp_resolver
+        and netpolicy.wants_netns_proxy(adapter.sandbox_https_proxy, friend_env),
     )
 
 
@@ -310,7 +312,9 @@ def _network_of(mechanism: str, policy: sandbox.SandboxPolicy) -> _Network:
         netpolicy.egress_for(mechanism),
         policy.net_ports,
         policy.net_port_ranges,
-        netpolicy.non_tcp_for(mechanism, allow_udp=policy.allow_udp),
+        netpolicy.non_tcp_for(
+            mechanism, allow_udp=policy.allow_udp, netns_proxy=policy.netns_proxy
+        ),
     )
 
 

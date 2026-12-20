@@ -18,8 +18,10 @@ still has none), so with `--non-tcp` this launcher also installs a
 seccomp-BPF filter that refuses every non-TCP network socket (see the
 section below). DNS survives because glibc's resolver -- and node's c-ares,
 and a cgo Go binary through it -- honours `RES_OPTIONS=use-vc` and asks
-over TCP on the allowed port 53. `--non-tcp allow-udp` keeps UDP for a CLI
-whose resolver cannot do that (codex: static musl).
+over TCP on the allowed port 53. A CLI whose resolver cannot do that
+(codex: static musl) runs with `--non-tcp proxy` in its own network
+namespace behind a CONNECT proxy this launcher serves (see that section);
+`--non-tcp allow-udp`, keeping UDP, is the fallback where that cannot run.
 
 This module runs on the HOST, before bwrap: it builds a ruleset that
 handles `CONNECT_TCP` and allows it only for the given ports, scopes
@@ -48,12 +50,16 @@ binary and codex's musl resolver do not (UDP only).
 """
 
 from collections.abc import MutableMapping
+import contextlib
 import ctypes
 from dataclasses import dataclass
 import os
 from pathlib import Path
 import platform
+import signal
+import socket
 import sys
+import threading
 
 # Generic syscall numbers. Landlock arrived after the syscall tables were
 # unified, so every mainstream architecture uses the same three; the odd ones
@@ -378,6 +384,147 @@ def dns_over_tcp(env: MutableMapping[str, str]) -> None:
         env["RES_OPTIONS"] = " ".join([*current, DNS_OVER_TCP])
 
 
+# --- A friend in its own network namespace ------------------------------------
+#
+# For a CLI whose resolver can only use UDP (codex: static musl), refusing UDP
+# breaks name resolution, and keeping it lets a datagram reach any host. So
+# such a friend runs under `bwrap --unshare-net` instead: its namespace has
+# only a loopback of its own, so NOTHING it sends -- UDP, TCP, abstract UNIX
+# socket -- reaches the host or the world, except through one door. Before
+# the friend starts, NETNS_HELPER (run inside the sandbox, by `python -I -S
+# -c`) listens on 127.0.0.1:PROXY_PORT in that namespace, hands the listening
+# socket out over an inherited UNIX socket, points the proxy variables at it,
+# and execs the friend. The launcher, outside, accepts on that socket and
+# serves HTTP CONNECT to the friend's allowed TCP ports only, resolving names
+# on the host -- so the friend needs no DNS at all. The launcher stays the
+# friend's parent (bwrap's --die-with-parent ties them) and exits with its
+# status. Measured with codex 0.179.0: every request goes through the proxy.
+
+PROXY_PORT = 3128
+PROXY_FD_ENV = "AFRIEND_NETNS_PROXY_FD"
+_HEAD_LIMIT = 8192
+_CONNECT_TIMEOUT = 30.0
+
+NETNS_HELPER = r"""
+import os, socket, sys
+fd = int(os.environ.pop("AFRIEND_NETNS_PROXY_FD"))
+port, command = int(sys.argv[1]), sys.argv[2:]
+with socket.socket(fileno=fd) as channel, socket.socket() as listener:
+    listener.bind(("127.0.0.1", port))
+    listener.listen(128)
+    socket.send_fds(channel, [b"L"], [listener.fileno()])
+url = "http://127.0.0.1:%d" % port
+for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+    os.environ[name] = os.environ[name.lower()] = url
+for name in ("NO_PROXY", "no_proxy"):
+    os.environ.pop(name, None)
+os.execvp(command[0], command)
+"""
+
+
+def connect_target(head: bytes, allowed: set[int]) -> tuple[str, int] | int:
+    """`(host, port)` for an admissible CONNECT request head, else an HTTP status.
+
+    Only CONNECT: a plain `GET http://...` would be port 80, which admits
+    cloud metadata and is not in the default set anyway.
+    """
+    try:
+        method, target, version = head.split(b"\r\n", 1)[0].decode("ascii").split(" ")
+    except (UnicodeDecodeError, ValueError):
+        return 400
+    if method != "CONNECT":
+        return 405
+    host, sep, raw_port = target.rpartition(":")
+    host = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not sep or not host or not raw_port.isdigit() or not version.startswith("HTTP/"):
+        return 400
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        return 400
+    return (host, port) if port in allowed else 403
+
+
+def _pump(source: "socket.socket", sink: "socket.socket") -> None:
+    try:
+        while data := source.recv(65536):
+            sink.sendall(data)
+    except OSError:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            sink.shutdown(socket.SHUT_WR)
+
+
+def _tunnel(client: "socket.socket", allowed: set[int]) -> None:
+    with client:
+        head = b""
+        while b"\r\n\r\n" not in head and len(head) < _HEAD_LIMIT:
+            chunk = client.recv(4096)
+            if not chunk:
+                return
+            head += chunk
+        head, _, rest = head.partition(b"\r\n\r\n")
+        target = connect_target(head, allowed)
+        if isinstance(target, int):
+            client.sendall(b"HTTP/1.1 %d Refused by afriend\r\n\r\n" % target)
+            return
+        try:
+            upstream = socket.create_connection(target, timeout=_CONNECT_TIMEOUT)
+        except OSError:
+            client.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        with upstream:
+            upstream.settimeout(None)
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            if rest:
+                upstream.sendall(rest)
+            back = threading.Thread(target=_pump, args=(upstream, client), daemon=True)
+            back.start()
+            _pump(client, upstream)
+            back.join()
+
+
+def _serve(listener: "socket.socket", allowed: set[int]) -> None:
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=_tunnel, args=(client, allowed), daemon=True).start()
+
+
+def run_behind_proxy(ports: list[int], command: list[str]) -> int:
+    """Fork the friend (filtered, in its namespace) and serve its proxy.
+
+    The seccomp filter goes on the child only: the proxy resolves names
+    with the host's resolver, which may use UDP. Both stay in the Landlock
+    domain, so the proxy's own connections are port-checked twice.
+    """
+    parent_end, child_end = socket.socketpair()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - replaced by exec, measured by the sandbox tests
+        try:
+            parent_end.close()
+            os.set_inheritable(child_end.fileno(), True)
+            os.environ[PROXY_FD_ENV] = str(child_end.fileno())
+            block_non_tcp()
+            dns_over_tcp(os.environ)
+            os.execvp(command[0], command)
+        except OSError as exc:
+            print(f"afriend netconfine: refusing to start the friend: {exc}", file=sys.stderr)
+        os._exit(EXIT_REFUSED)
+    child_end.close()
+    # A Ctrl-C reaches the friend too; this side just waits for it to end.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    with parent_end:
+        _, fds, _, _ = socket.recv_fds(parent_end, 1, 1)
+    if fds:
+        listener = socket.socket(fileno=fds[0])
+        threading.Thread(target=_serve, args=(listener, set(ports)), daemon=True).start()
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
+
+
 def _port(raw: str) -> int:
     if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= 65535:
         raise ValueError(f"a port must be an integer from 1 to 65535, got {raw!r}")
@@ -385,8 +532,10 @@ def _port(raw: str) -> int:
 
 
 NON_TCP_FLAG = "--non-tcp"
-# `--non-tcp block` refuses every non-TCP socket; `allow-udp` keeps UDP.
-NON_TCP_MODES = ("block", "allow-udp")
+# `--non-tcp block` refuses every non-TCP socket; `allow-udp` keeps UDP;
+# `proxy` refuses every non-TCP socket AND serves the CONNECT proxy a friend
+# in its own network namespace reaches the world through (see below).
+NON_TCP_MODES = ("block", "allow-udp", "proxy")
 
 
 def non_tcp_mode(argv: list[str]) -> str | None:
@@ -442,8 +591,12 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     try:
         ports, command = parse_args(args)
-        restrict(ports)
         mode = non_tcp_mode(args)
+        restrict([*ports, PROXY_PORT] if mode == "proxy" else ports)
+        if mode == "proxy":
+            code = run_behind_proxy(ports, command)
+            sys.stdout.flush()
+            os._exit(code if code >= 0 else 128 - code)
         if mode is not None:
             block_non_tcp(allow_udp=mode == "allow-udp")
             if mode == "block":

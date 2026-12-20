@@ -69,10 +69,12 @@ now closed:
   `netconfine` also installs a seccomp filter (x86_64 and aarch64 only)
   refusing every non-TCP network socket, with DNS sent over TCP
   (`RES_OPTIONS=use-vc`). A CLI whose resolver can only use UDP (codex, a
-  static musl binary) keeps UDP sockets, and so can still send a datagram
-  to any host on any port; where the kernel or CPU cannot take the filter,
-  every friend can. `non_tcp_egress` in run.json says which applied.
-  Seatbelt's `remote ip` covers UDP too.
+  static musl binary) runs in its own network namespace instead, behind
+  the launcher's CONNECT proxy, with the full filter on; where that cannot
+  be set up it keeps UDP sockets, and can then send a datagram to any host
+  on any port. Where the kernel or CPU cannot take the filter, every friend
+  can. `non_tcp_egress` in run.json says which applied. Seatbelt's
+  `remote ip` covers UDP too.
 * On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
   seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
   break) the network is unfiltered: metadata, loopback services and host
@@ -92,10 +94,12 @@ now closed:
     reports "Reconnecting... waiting for network" and agy falls back to
     re-authenticating. So a proxy would actually be traversed rather than
     bypassed.
-  - The Linux half has no stdlib answer. `--unshare-net` also severs
-    loopback to the host, so the friend cannot reach a proxy there either;
-    escaping that needs slirp4netns (a dependency this runtime does not
-    take) or root.
+  - The Linux half turned out to have a stdlib answer after all, now used
+    for codex (#19): `--unshare-net` severs loopback to the host, but a
+    socket keeps the namespace it was made in, so a helper inside opens the
+    proxy's listening socket and hands it out over an inherited UNIX
+    socket (see netconfine). The proxy there admits by port, as Landlock
+    does; filtering by hostname would be a further step.
   - It buys less than the name suggests. A friend must reach its own model
     to work at all, so an allowlist admitting `api.openai.com` still admits
     the whole artifact leaving to OpenAI.
@@ -122,7 +126,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import execresolve, netpolicy
+from . import execresolve, netconfine, netpolicy
 from .secureio import secure_init_root, secure_write_text
 
 SANDBOX_EXEC = "sandbox-exec"
@@ -320,6 +324,10 @@ class SandboxPolicy:
     # Linux only: keep UDP sockets through the launcher's seccomp filter, for
     # a CLI whose resolver cannot use TCP (adapters.Adapter.sandbox_udp_resolver).
     allow_udp: bool = False
+    # Linux only: run in its own network namespace behind the launcher's
+    # CONNECT proxy instead (netconfine), for such a CLI that honors
+    # HTTPS_PROXY. Falls back to `allow_udp` where it cannot be done.
+    netns_proxy: bool = False
     # Directories covered so the friend cannot read what is in them, even
     # though a broader grant (the system allowlist, the workdir) contains
     # them: a configuration source the CLI always loads and no flag turns off.
@@ -564,9 +572,23 @@ def wrap(
         # both run inside it. Empty when this kernel cannot filter, which the
         # run records as a downgrade (commands.confinement).
         prefix = netpolicy.launcher_prefix(
-            policy.net_ports, policy.net_port_ranges, allow_udp=policy.allow_udp
+            policy.net_ports,
+            policy.net_port_ranges,
+            allow_udp=policy.allow_udp,
+            netns_proxy=policy.netns_proxy,
         )
-        return [*prefix, *linux_argv(policy), *argv]
+        bwrap = linux_argv(policy)
+        mode = netpolicy.non_tcp_for(
+            BWRAP, allow_udp=policy.allow_udp, netns_proxy=policy.netns_proxy
+        )
+        if prefix and mode == netpolicy.NON_TCP_NETNS_PROXY:
+            # The namespace and the helper that opens its one door: both or
+            # neither, decided by the same call that chose the launcher mode.
+            python = netpolicy.sandbox_python() or "python3"
+            bwrap = [*bwrap[:-1], "--unshare-net", "--"]
+            helper = [python, "-I", "-S", "-c", netconfine.NETNS_HELPER]
+            return [*prefix, *bwrap, *helper, str(netconfine.PROXY_PORT), *argv]
+        return [*prefix, *bwrap, *argv]
     raise ValueError(f"unknown sandbox mechanism: {mechanism!r}")
 
 
@@ -737,6 +759,7 @@ def policy_for(
     mask_paths: tuple[str, ...] = (),
     mask_keep: tuple[str, ...] = (),
     allow_udp: bool = False,
+    netns_proxy: bool = False,
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -833,6 +856,7 @@ def policy_for(
         net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
         net_port_ranges=tuple(sorted(set(net_port_ranges))),
         allow_udp=allow_udp,
+        netns_proxy=netns_proxy,
         # Resolved for SBPL, like every other path; mask_argv skips links.
         mask_paths=tuple(
             Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths
