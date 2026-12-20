@@ -605,26 +605,39 @@ def _status_with_hint(friend: dict[str, Any]) -> str:
 
 
 def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
-    """Each OS-confined friend's network egress, once per friend.
+    """Each OS-confined friend's network egress, and each change to it.
 
     Recorded per friend because the ports depend on that friend's own proxy
     and on provider-specific configuration, and the mechanism on the host.
+    A resume re-reads the configured ports and proxy, so a later round can
+    run under a different allowlist (the egress hint's own remedy does just
+    that); the line names the round each one took effect in.
     """
-    seen: dict[str, str] = {}
+    seen: dict[str, list[tuple[object, str]]] = {}
     for friend in friends:
         egress = friend.get("network_egress")
-        if not isinstance(egress, str) or friend["name"] in seen:
+        if not isinstance(egress, str):
             continue
-        seen[friend["name"]] = netpolicy.egress_summary(
+        summary = netpolicy.egress_summary(
             egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", [])
         )
+        history = seen.setdefault(friend["name"], [])
+        if not history or history[-1][1] != summary:
+            history.append((friend.get("round"), summary))
     if not seen:
         return []
     lines = ["", "**Network egress of OS-confined friends:**", ""]
-    for name, summary in seen.items():
+    for name, history in seen.items():
+        if len(history) == 1:
+            text = history[0][1]
+        else:
+            text = "; ".join(
+                f"{'round' if index == 0 else 'from round'} {round_no}: {summary}"
+                for index, (round_no, summary) in enumerate(history)
+            )
         lines.append(
             f"- {_escape_cell(_sanitize_display(name, single_line=True))}: "
-            f"{_escape_cell(_sanitize_display(summary, single_line=True))}"
+            f"{_escape_cell(_sanitize_display(text, single_line=True))}"
         )
     return lines
 

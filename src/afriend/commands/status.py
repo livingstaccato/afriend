@@ -20,6 +20,7 @@ from ..reviewcompleteness import from_friends
 from ..runstore import default_root, run_lock_is_held
 from ..secureio import secure_read_bytes, secure_regular_exists, secure_validate_directory
 from ..verdicts import CONTESTED, INCOMPLETE, SETTLED_REFUTED, TERMINAL_STATES, UNPROVEN
+from .checkpoint import interrupted_next_step, is_resumable
 
 STATUS_SCHEMA_VERSION = 4
 _POLL_S = 0.25
@@ -553,7 +554,7 @@ def _next_action(
 ) -> str:
     if reported is not None:
         return reported
-    if state in {"halted", "interrupted"}:
+    if state == "halted":
         return "resume"
     by_status = claims["by_status"]
     if (
@@ -592,6 +593,9 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         # any exit, SIGKILL included: unfinished events without a holder mean
         # the run died mid-flight and will never write run_finished.
         state = "interrupted"
+        # Resume refuses anything but a halt or a response being applied, so
+        # a writer that died mid-round is run again, not resumed.
+        reported_action = "resume" if is_resumable(meta) else "retry"
     downgrades = meta.get("downgrades")
     raw_qualification = meta.get("qualification")
     qualification: dict[str, object] | None = None
@@ -787,7 +791,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if getattr(args, "watch", False) and not secure_regular_exists(events_path, root=root):
         print("afriend: live events unavailable; status cannot watch this run.", file=sys.stderr)
     elif getattr(args, "watch", False) and summary["state"] == "interrupted":
-        print(_INTERRUPTED_NOTE.format(run_id=run_dir.name), file=sys.stderr)
+        print(_interrupted_note(run_dir.name, summary), file=sys.stderr)
         return 1
     elif getattr(args, "watch", False) and summary["state"] == "live":
         try:
@@ -801,12 +805,11 @@ def cmd_status(args: argparse.Namespace) -> int:
                 safe_payload = sanitize_display(str(dict(event.payload)))
                 print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
         except WatchInterrupted:
-            print(_INTERRUPTED_NOTE.format(run_id=run_dir.name), file=sys.stderr)
+            print(_interrupted_note(run_dir.name, summarize(run_dir, root=root)), file=sys.stderr)
             return 1
     return 0
 
 
-_INTERRUPTED_NOTE = (
-    "afriend: {run_id} interrupted: its writer exited without run_finished; "
-    "next action: afriend run --resume {run_id}"
-)
+def _interrupted_note(run_id: str, summary: dict[str, object]) -> str:
+    step = interrupted_next_step(run_id, summary["next_action"] == "resume")
+    return f"afriend: {run_id} interrupted: its writer exited without run_finished; {step}"

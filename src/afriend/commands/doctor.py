@@ -278,17 +278,22 @@ def _table_policy(
     args: argparse.Namespace,
 ) -> AuthorityPolicy:
     """The standing grants of the run doctor answers for; the default
-    profile's when the named one does not resolve (the run check reports
-    that refusal)."""
+    profile's when the named one does not resolve, and the user
+    configuration's alone when the default profile does not either (a
+    malformed session file, or a profile granting a removed provider). The
+    run check reports that refusal; the readiness table must still print."""
     profile = getattr(args, "profile", None)
-    if profile is None:
-        return grants.default_run_policy(registry, policy)
-    run_args = _run_args(profile, getattr(args, "mode", None))
+    if profile is not None:
+        run_args = _run_args(profile, getattr(args, "mode", None))
+        try:
+            _resolve_fresh_profile(run_args)
+            return grants.effective_policy(run_args, registry, policy)
+        except AfError:
+            pass
     try:
-        _resolve_fresh_profile(run_args)
-        return grants.effective_policy(run_args, registry, policy)
-    except AfError:
         return grants.default_run_policy(registry, policy)
+    except AfError:
+        return AuthorityPolicy(standing_grants=grants.standing_grants(registry, policy, None, ()))
 
 
 def _run_args(profile: str | None, mode: str | None) -> argparse.Namespace:

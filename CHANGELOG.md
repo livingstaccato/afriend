@@ -7,8 +7,18 @@ friend on this machine with a short label (`ready`, `needs model`, `blocked`,
 `host`, `off`, `missing`), its schema, read-only and model for the ready ones
 and the fix for the rest, then what a plain `afriend run FILE` would dispatch
 (or why it would refuse) and the main commands. It reads the same probe as
-`afriend doctor`, calls no model and always exits 0; `afriend --json` prints
-the same as JSON, and `afriend -h` now describes every subcommand.
+`afriend doctor`, calls no model and always exits 0, even when the
+configuration does not load (it shows the problem instead); `afriend --json`
+prints the same as JSON, and `afriend -h` now describes every subcommand. On
+a machine where only the host is usable it names the fresh host worker a run
+would use. `afriend doctor` still prints its readiness table when the default
+review profile does not resolve (for instance, one granting a removed
+provider), and reports that refusal as the run check.
+
+**`afriend status` suggests `resume` only for a run that can resume.** A run
+whose writer died mid-round leaves no checkpoint `afriend run --resume`
+accepts, so its next action is now `retry` (run the review again) rather than
+a resume that would be refused.
 
 **The egress hint names the configured endpoint's port when the error does
 not.** codex, opencode and kimi report a refused connection without a port
@@ -27,7 +37,10 @@ read like any other. Measured with ollama 0.32.14: a 4719-token prompt came
 back with `prompt_eval_count` 2050. afriend now records a downgrade naming the
 friend when the count is too small for the prompt (more than six characters a
 token), in critique and judging rounds, with the fix (`num_ctx` or
-`OLLAMA_CONTEXT_LENGTH`).
+`OLLAMA_CONTEXT_LENGTH`). It is a heuristic calibrated on English and can miss
+a cut: densely tokenized text (CJK prose, symbol-heavy code) cut in half can
+still read under six characters a token, so the absence of a downgrade is not
+proof the whole prompt was read.
 
 **kimi's token usage counts only per-turn records.** The `[usage]` table can
 now name a `scope_field` and `scope`; kimi's reads `usageScope = "turn"`, so a
@@ -210,13 +223,14 @@ section. The fields are optional, so runs written before them still load.
 
 **The startup roster now predicts each friend's token usage (#7).** Below
 `friends ready:`, `afriend run` prints an informational estimate per friend and
-a total, built from round-1 usage in your own run store: the median
+a total, built from the usage of round-1 runs that answered in your own run
+store (a failed, timed-out or zero-token run is not a sample): the median
 tokens-per-artifact-byte of the most recent matching runs, keyed by cli, model,
 lens, effort and scope, times this artifact's size. It needs three past runs of
 that exact friend, falls back to three of the same cli and model and says so,
 and otherwise prints "no estimate yet". The scan reads at most the 50 most
-recent runs, skips anything unreadable or foreign, never blocks and never
-prompts. run.json now records `artifact_bytes` for the estimate to divide by.
+recent runs, skips anything unreadable, foreign or implausible (a hand-edited
+token count too large to divide), never blocks and never prompts. run.json now records `artifact_bytes` for the estimate to divide by.
 
 **Token usage now records reasoning tokens and turns (#8).** Where the CLI
 reports them: codex `reasoning_output_tokens`, pi `message.usage.reasoning` and
@@ -314,8 +328,9 @@ loopback, so an OpenCode friend reaches any host's services in it, and the
 run records that as a `network:` downgrade. New: `afriend providers set-ports NAME PORTS` /
 `clear-ports`, `set-default-ports` / `clear-default-ports`, and `afriend run
 --allow-port PORT`; each friend's `network_egress`, `allowed_ports` and
-`allowed_port_ranges` are recorded in run.json and report.md, and `afriend
-doctor` prints the host's egress mechanism. The troubleshooting reference no
+`allowed_port_ranges` are recorded in run.json and report.md (which names
+the round a friend's allowlist changed in, when a resume ran it under other
+ports), and `afriend doctor` prints the host's egress mechanism. The troubleshooting reference no
 longer claims cloud credentials were removed: key *files* were, metadata
 credentials were not until now, and any host on an allowed port -- the model
 provider included -- is still reachable.

@@ -1,4 +1,4 @@
-"""Durable, authenticated judging-result batches for crash replay."""
+"""Durable, digest-bound judging-result batches for crash replay."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -150,8 +150,18 @@ def recover_judging_batch(
 
     The exception is a version-1 audit with a parsed batch beside it: the
     state `persist_judging_batch` leaves when it dies between its two
-    writes. That batch is authenticated exactly as a version-2 one would be
-    and the version-2 commit is then completed.
+    writes. That batch is checked exactly as a version-2 one would be and
+    the version-2 commit is then completed.
+
+    What the checks bind: the audit's prompt/raw/meta/err digests to those
+    files, the parsed batch to the audit (by digest, or, here, by its row),
+    and the verdicts to this judge, round and prompt slice. Nothing
+    re-derives the verdicts from the raw capture, and there is no secret:
+    whoever can write the run directory can write a consistent version-2
+    batch as easily as this one. This detects crashes and stray edits; it is
+    corroboration, not authentication against a hostile writer (see
+    `require_corroborated_verdicts`). A failed judge's row is refused on
+    both paths, since no real run persists a batch for one.
     """
     path = store.friend_audit_path(round_no, spec.name)
     if not store.owned_regular_exists(path):
@@ -270,6 +280,12 @@ def _authenticate_batch(
         raise UsageError("persisted judging audit has an invalid shape")
     if data["round"] != round_no or data["name"] != spec.name:
         raise UsageError("persisted judging audit has the wrong identity")
+    raw_row = data["row"]
+    if type(raw_row) is not dict or str(raw_row.get("status", "")).startswith("failed: "):
+        # crossexam persists a batch only for a judge that answered; a failed
+        # one gets its slice reported unjudged. A batch beside a failed row
+        # (or a downgraded audit rebuilt as one) is no state a run reaches.
+        raise UsageError("persisted judging audit is a failed judge with a verdict batch")
     judging = data["judging"]
     keys = {"complete", "judge", "shown_claim_ids", "omitted_claim_ids", "verdicts"}
     if type(judging) is not dict or set(judging) != keys or judging.get("complete") is not True:

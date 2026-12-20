@@ -210,6 +210,29 @@ def test_report_lists_each_confined_friends_egress():
     assert "claude-ops-0" not in text
 
 
+def test_report_names_an_egress_change_between_rounds():
+    """A resume re-reads the configured ports: round 2 can run with a port
+    round 1 lacked, and the audit must show both, not only round 1's."""
+    friends = [
+        _row(network_egress="landlock", allowed_ports=[53, 443], round=1),
+        _row(network_egress="landlock", allowed_ports=[53, 443, 8443], round=2),
+        _row(network_egress="landlock", allowed_ports=[53, 443, 8443], round=3),
+    ]
+    text = "\n".join(report._network_lines(friends))
+    assert (
+        "pi-ops-0: round 1: TCP ports 53, 443 on any host (landlock); "
+        "from round 2: TCP ports 53, 443, 8443 on any host (landlock)"
+    ) in text
+    assert text.count("pi-ops-0") == 1
+
+
+def test_report_keeps_one_line_when_egress_never_changes():
+    friends = [_row(network_egress="landlock", allowed_ports=[53, 443], round=n) for n in (1, 2)]
+    text = "\n".join(report._network_lines(friends))
+    assert "- pi-ops-0: TCP ports 53, 443 on any host (landlock)" in text
+    assert "round" not in text
+
+
 # --- Commands --------------------------------------------------------------------------
 
 

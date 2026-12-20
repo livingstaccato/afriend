@@ -30,6 +30,7 @@ def _write_run(
     *,
     artifact_bytes: int | None = 1000,
     round_no: int = 1,
+    status: str = "ok",
 ) -> Path:
     """A minimal run.json in the shape finish_run writes."""
     run_dir = root / f"run-20261201T{index:06d}-{index:08x}"
@@ -45,7 +46,7 @@ def _write_run(
                 "effort": spec.effort,
                 "declared_scope": spec.scope,
                 "round": round_no,
-                "status": "ok",
+                "status": status,
                 **(
                     {
                         "usage": {
@@ -150,6 +151,37 @@ def test_only_critique_rows_with_reported_usage_count(tmp_path):
     for index in range(7, 10):
         _write_run(tmp_path, index, [(SPEC, 9000)], artifact_bytes=None)
     assert estimate.estimate(SPEC, 1000, estimate.load_history(tmp_path)).tokens is None
+
+
+def test_failed_and_zero_token_critiques_are_not_samples(tmp_path):
+    """A failed or timed-out round 1 can still carry usage; it is not what a
+    completed critique costs, and would drag the range down (or up)."""
+    for index in range(1, 4):
+        _write_run(tmp_path, index, [(SPEC, 5000)])
+    for index in range(4, 8):
+        _write_run(tmp_path, index, [(SPEC, 40)], status="failed: timed out after 60s")
+    for index in range(8, 12):
+        _write_run(tmp_path, index, [(SPEC, 0)])
+    result = estimate.estimate(SPEC, 1000, estimate.load_history(tmp_path))
+    assert (result.low, result.tokens, result.high, result.samples) == (5000, 5000, 5000, 3)
+
+
+def test_ok_with_diagnostics_still_counts(tmp_path):
+    for index in range(1, 4):
+        _write_run(tmp_path, index, [(SPEC, 5000)], status="ok (diagnostics: x; full text in y)")
+    assert estimate.estimate(SPEC, 1000, estimate.load_history(tmp_path)).tokens == 5000
+
+
+def test_an_absurd_token_count_is_skipped_not_raised(tmp_path):
+    """Estimates are informational and never raise: a 400-digit total used to
+    raise OverflowError while dividing, and a merely huge one overflowed the
+    prediction, aborting the run before it started."""
+    for index in range(1, 4):
+        _write_run(tmp_path, index, [(SPEC, 10**400)], artifact_bytes=1)
+    for index in range(4, 7):
+        _write_run(tmp_path, index, [(SPEC, 10**300)], artifact_bytes=1)
+    results = estimate.roster_estimates([SPEC], 1000, tmp_path)
+    assert results[0].tokens is None
 
 
 def test_scan_is_bounded_to_the_most_recent_runs(tmp_path):

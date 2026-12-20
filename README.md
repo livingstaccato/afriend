@@ -10,7 +10,11 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+<<<<<<< HEAD
 [![Tests](https://img.shields.io/badge/tests-4040-brightgreen)](tests/)
+=======
+[![Tests](https://img.shields.io/badge/tests-4035-brightgreen)](tests/)
+>>>>>>> fix/r014-ux
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -53,7 +57,8 @@ commands to reach for (`afriend --json` gives the same as JSON):
 Friends on this machine  (host: claude, detected)
   ready      codex      schema enforced   read-only
   ready      pi         schema prompt     read-only   model verda/kimi-k3-1-pro
-  host       claude     left out (you're running inside it) — add with --fresh-host-worker
+  host       claude     left out (you're running inside it) — add a fresh worker: --friend
+                        claude:LENS --fresh-host-worker
   off        agy        disabled — enable: afriend providers enable agy
 
 A plain `afriend run FILE` here would use:

@@ -118,7 +118,8 @@ def test_bare_afriend_lists_every_friend_with_a_short_label(fake_survey, capsys)
     assert "  ready      codex      schema enforced   read-only\n" in out
     assert "  ready      opencode   schema prompt     model verda/kimi\n" in out
     assert "  ready      pi         schema prompt     read-only   model verda/kimi\n" in out
-    assert "left out (you're running inside it) — add with --fresh-host-worker" in out
+    assert "claude     left out (you're running inside it) — add a fresh worker: --friend" in out
+    assert "claude:LENS --fresh-host-worker" in out
     assert "disabled — enable: afriend providers enable agy" in out
     assert "zeta       http://127.0.0.1:11434 not reachable" in out
     assert "executable 'kimi' was not found" in out
@@ -170,6 +171,90 @@ def test_no_ready_friend_still_exits_zero_and_points_at_setup(fake_survey, capsy
     assert not [line for line in _friend_lines(out) if line.split()[0] == "ready"]
 
 
+def test_the_host_hint_names_a_command_run_accepts(fake_survey, capsys):
+    """`--fresh-host-worker` alone is refused: it needs a matching --friend."""
+    _, out = _bare(capsys)
+    joined = " ".join(out.split())
+    hint = joined.split("add a fresh worker: ", 1)[1]
+    assert hint.startswith("--friend claude:LENS --fresh-host-worker")
+
+
+def test_a_host_only_machine_names_the_fallback_not_no_friend(fake_survey, capsys):
+    rows = [row for row in ROWS if row["state"] != "ready"]
+    survey = _survey(
+        rows=rows,
+        friends=["claude-assumptions"],
+        downgrades=["host-only fallback: claude is the only ready provider"],
+    )
+    survey["host_only_fallback"] = "claude"
+    fake_survey["survey"] = survey
+    code, out = _bare(capsys)
+
+    assert code == 0
+    assert "No friend is ready here" not in out
+    joined = " ".join(out.split())
+    assert "Only claude, the host, is usable: a plain run uses a fresh claude worker" in joined
+    assert "A plain `afriend run FILE` here would use:\n  claude-assumptions\n" in out
+    assert out.endswith("Next: afriend run docs/plan.md\n")
+
+
+def test_an_unloadable_configuration_is_shown_and_still_exits_zero(monkeypatch, capsys, tmp_path):
+    """The real probe, a malformed provider configuration: no traceback, no
+    exit 2, the problem on the screen."""
+    config = tmp_path / "afriend" / "config.json"
+    config.parent.mkdir()
+    config.write_bytes(b"{bad")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    code, out = _bare(capsys)
+    assert code == 0
+    joined = " ".join(out.split())
+    assert "Cannot check them:" in joined
+    assert "is not valid JSON" in joined
+    assert "would refuse (exit 2) for the same reason" in joined
+    assert out.endswith("Next: fix the problem above, then afriend doctor\n")
+
+    code, out = _bare(capsys, "--json")
+    payload = json.loads(out)
+    assert code == 0
+    assert "is not valid JSON" in payload["problem"]
+    assert payload["planned_run"]["ok"] is False
+
+
+def test_a_default_profile_granting_a_removed_provider_still_lists_friends(
+    monkeypatch, capsys, tmp_path
+):
+    """standing_grants refuses the profile; the table must still print and
+    the planned run carry that refusal."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
+    session = {
+        "version": 3,
+        "default_profile": "mine",
+        "profiles": {"mine": {"base": "quick", "allow_external_tools": ["gone"]}},
+        "review_context": {
+            "ambiguity": "ask",
+            "automatic_combine": True,
+            "enabled": True,
+            "sources": "current-task",
+        },
+    }
+    (tmp_path / "afriend").mkdir()
+    (tmp_path / "afriend" / "session.json").write_bytes(json.dumps(session).encode())
+
+    code, out = _bare(capsys)
+    assert code == 0
+    assert "Friends on this machine" in out
+    joined = " ".join(out.split())
+    assert "would refuse (exit 2):" in joined
+    assert "grants external tools to unknown provider(s) ['gone']" in joined
+
+    assert main(["doctor", "--json"]) == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["friends"]
+    assert "unknown provider(s) ['gone']" in payload["run_check"]["refusal"]
+
+
 def test_downgrades_are_noted(fake_survey, capsys):
     fake_survey["survey"] = _survey(downgrades=["host-only: a fresh claude worker"])
     _, out = _bare(capsys)
@@ -210,8 +295,8 @@ def test_json_carries_the_same_information(fake_survey, capsys):
 
     assert code == 0
     payload = json.loads(out)
-    assert set(payload) == {"version", "host", "providers", "ready", "planned_run", "commands",
-                            "next"}  # fmt: skip
+    assert set(payload) == {"version", "host", "providers", "ready", "host_only_fallback",
+                            "problem", "planned_run", "commands", "next"}  # fmt: skip
     assert payload["version"] == __version__
     assert payload["host"] == "claude"
     assert payload["ready"] == 3

@@ -789,8 +789,35 @@ def test_status_reports_a_run_whose_writer_died_as_interrupted_not_live(tmp_path
     summary = status.summarize(run, root=root)
 
     assert summary["state"] == "interrupted"
-    assert summary["next_action"] == "resume"
+    # It died in round 1 and left no run.json: `run --resume` would refuse it.
+    assert summary["next_action"] == "retry"
     assert summary["rounds"] == {"current": 0, "final": None}
+
+
+@pytest.mark.parametrize(
+    ("lifecycle", "expected"),
+    [
+        ("waiting-for-orchestrator", "resume"),
+        ("response-applying", "resume"),
+        ("response-applied", "resume"),
+        ("running", "retry"),
+        (None, "retry"),
+    ],
+)
+def test_an_interrupted_run_suggests_resume_only_when_resume_would_accept_it(
+    tmp_path, lifecycle, expected
+):
+    root = tmp_path / "runs"
+    run = _started_only_run(root)
+    meta = {"mode": "report"}
+    if lifecycle is not None:
+        meta["lifecycle_state"] = lifecycle
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    summary = status.summarize(run, root=root)
+
+    assert summary["state"] == "interrupted"
+    assert summary["next_action"] == expected
 
 
 def test_status_reports_live_while_another_process_holds_the_run_lock(tmp_path):
@@ -815,6 +842,8 @@ def test_watch_on_an_interrupted_run_returns_nonzero_without_waiting(tmp_path, c
     captured = capsys.readouterr()
     assert "interrupted" in captured.out
     assert "without run_finished" in captured.err
+    assert "--resume" not in captured.err.replace("`afriend run --resume` accepts", "")
+    assert "run the review again with `afriend run`" in captured.err
 
 
 def test_watch_returns_nonzero_promptly_when_the_writer_dies_mid_watch(tmp_path, capsys):
