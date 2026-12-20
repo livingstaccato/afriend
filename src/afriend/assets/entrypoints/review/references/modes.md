@@ -246,6 +246,15 @@ grant; omitting it, changing the provider set, or newly adding it is refused.
 Round 1 is not re-run. Its claims are read back from the ledger, so the
 adjudication applies to the ids you were actually shown.
 
+A judging round that was interrupted after some judges answered is not
+re-dispatched for those judges either. Their verdicts are rebuilt from each
+judge's captured raw output (`round-N/<friend>.raw`) through the same parsing,
+salvage and screening a live round applies, so the resumed run records the
+same downgrades a live round would have. The saved parsed batch is only
+checked against that rebuild, never counted on its own word. A judge whose raw
+output no longer parses, or whose saved batch disagrees with the rebuild, is
+counted as a failed judge for that round, with a downgrade naming it.
+
 A response is checked before anything is written: an unknown claim id, a
 claim merged into itself, a chain (`A→B` and `B→C`), or the same duplicate
 named twice are all refused. Each would corrupt the alias graph in a way you

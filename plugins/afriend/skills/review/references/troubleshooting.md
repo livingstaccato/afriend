@@ -147,6 +147,28 @@ error. Restore the recorded repository/commit and frozen artifact; do not
 replace the snapshot with current files, because that would silently change
 what the existing claims reviewed.
 
+## Resume reports a judge as failed after recovering a judging round
+
+When a judging round is interrupted, resume rebuilds each judge's verdicts from
+its captured raw output (`round-N/<friend>.raw`) instead of trusting the saved
+parsed batch (`round-N/<friend>.json`). Two downgrades mean the rebuild did not
+stand behind the saved batch, and that judge counts as failed for the round:
+
+- `captured judging output no longer parses`: the raw output yields no valid
+  verdicts today. Either the raw file was changed together with its audit
+  digest, or the parser changed between the interrupted run and the resume.
+- `saved judging batch disagrees with what its captured raw output parses
+  to`: the raw output is valid but the saved verdicts differ from it. One of
+  the two files was changed after the round; which one cannot be told, so
+  neither is counted.
+
+Either way that judge's claims stay unjudged for the round, and an
+independent judge's failure marks the run incomplete, rather than guess. Treat either as a sign that
+the run directory was modified, or that afriend was upgraded mid-run; start a
+new run if that judge's verdicts matter. A saved batch whose digests do not
+match the audit, or one beside a judge that had already failed, is still
+refused outright with a usage error.
+
 ## Verified invocation traps
 
 These were found by running into them while building the adapters this skill

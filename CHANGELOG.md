@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**Resume rebuilds a recovered judging round from the judges' raw output.**
+When `afriend run --resume` recovers an interrupted judging round, it now
+re-reads each judge's captured `.raw` output through the same parsing, salvage
+and screening a live round uses, instead of counting the saved parsed batch.
+The digest checks still run first. A saved batch that disagrees with the
+rebuild is refused, and raw output that no longer parses is treated the same
+way: that judge counts as failed for the round, with a downgrade naming it.
+A recovered judge whose answer needed salvage now records the same salvage
+downgrade the live round did. A batch beside a failed judge is still refused
+outright (#17).
+
 ## 0.14.0
 
 **Bare `afriend` shows a home screen instead of a usage line.** It lists each
