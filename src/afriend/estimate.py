@@ -7,7 +7,12 @@ A sample is one past friend run whose CLI reported usage (#6): its
 identity -- cli, model, lens, effort and scope. Only round-1 rows count:
 round 1 is always the critique, and later rounds are judging prompts of a
 different size and shape, which would skew what the startup roster is
-predicting.
+predicting. Only rows whose friend answered (status `ok`) with a nonzero
+total count too: a failed or timed-out run can still report usage, from a
+few tokens before an early error to a runaway loop cut off at its limit,
+and neither is what a completed critique costs. A total above
+MAX_TOTAL_TOKENS is not a reading any CLI reports; it is skipped rather than
+allowed to overflow the arithmetic.
 
 The estimate is a range: the first and third quartiles (p25 to p75) of the
 tokens-per-artifact-byte of the most recent matching samples, times this
@@ -47,6 +52,9 @@ MIN_SAMPLES = 3
 MAX_SAMPLES = 20
 MAX_HISTORY_RUNS = 50
 MAX_RUN_JSON_BYTES = 4 * 1024 * 1024
+# Far above any single run's real usage, far below what overflows a float
+# once scaled by an artifact's size.
+MAX_TOTAL_TOKENS = 10**12
 NO_ESTIMATE = "no estimate yet"
 _RUN_NAME = re.compile(r"\Arun-\d{8}T\d{6}-[0-9a-f]{8}\Z")
 
@@ -136,7 +144,10 @@ def _samples(meta: Mapping[str, Any]) -> list[Sample]:
         cli = row.get("cli")
         scope = row.get("declared_scope", row.get("scope"))
         lens = lenses.get(str(row.get("name")))
-        if type(total) is not int or total < 0 or not isinstance(cli, str):
+        if type(total) is not int or not 0 < total <= MAX_TOTAL_TOKENS:
+            continue
+        status = str(row.get("status", ""))
+        if not (status == "ok" or status.startswith("ok (")) or not isinstance(cli, str):
             continue
         if not isinstance(scope, str) or lens is None:
             continue

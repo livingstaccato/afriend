@@ -559,7 +559,9 @@ afriend:   kimi-security-2: no estimate yet
 afriend:   total: ~11,000–32,000 tokens for 2 of 3 friends (kimi-security-2: no estimate yet)
 ```
 
-A sample is one past round-1 (critique) friend run with reported usage: its
+A sample is one past round-1 (critique) friend run that answered (status `ok`)
+with a nonzero reported usage; a failed or timed-out run is not one, even when
+it reported usage. Its
 `total_tokens` divided by that run's `artifact_bytes` (recorded in run.json),
 keyed by cli, model, lens, effort and scope. The estimate is a range, the first
 to third quartile (p25 to p75) of the 20 most recent matching samples times

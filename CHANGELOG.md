@@ -220,13 +220,14 @@ section. The fields are optional, so runs written before them still load.
 
 **The startup roster now predicts each friend's token usage (#7).** Below
 `friends ready:`, `afriend run` prints an informational estimate per friend and
-a total, built from round-1 usage in your own run store: the median
+a total, built from the usage of round-1 runs that answered in your own run
+store (a failed, timed-out or zero-token run is not a sample): the median
 tokens-per-artifact-byte of the most recent matching runs, keyed by cli, model,
 lens, effort and scope, times this artifact's size. It needs three past runs of
 that exact friend, falls back to three of the same cli and model and says so,
 and otherwise prints "no estimate yet". The scan reads at most the 50 most
-recent runs, skips anything unreadable or foreign, never blocks and never
-prompts. run.json now records `artifact_bytes` for the estimate to divide by.
+recent runs, skips anything unreadable, foreign or implausible (a hand-edited
+token count too large to divide), never blocks and never prompts. run.json now records `artifact_bytes` for the estimate to divide by.
 
 **Token usage now records reasoning tokens and turns (#8).** Where the CLI
 reports them: codex `reasoning_output_tokens`, pi `message.usage.reasoning` and
