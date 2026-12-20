@@ -104,7 +104,7 @@ def test_gc_leaves_a_worktree_afriend_did_not_record_registered(tmp_path):
     theirs.parent.mkdir()
     isolation.add_worktree(repo, _head(repo), theirs)
     shutil.rmtree(theirs)
-    runs, run_dir, dest = _run_with_worktree(tmp_path, repo, "run-a", finished=False, outside=True)
+    runs, _run_dir, dest = _run_with_worktree(tmp_path, repo, "run-a", finished=False, outside=True)
     shutil.rmtree(dest)
 
     doctor._gc(runs)

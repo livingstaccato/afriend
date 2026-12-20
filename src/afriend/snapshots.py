@@ -9,8 +9,8 @@ import errno
 import hashlib
 import os
 from pathlib import Path
-import threading
 import sys
+import threading
 
 from . import gitproc, isolation
 from .errors import AfError, UsageError
