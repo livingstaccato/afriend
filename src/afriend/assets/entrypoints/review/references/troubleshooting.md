@@ -365,8 +365,20 @@ loopback services on any other port.
   server with `--port 0` and offers no flag or variable to fix the port.
   Exfiltration gains nothing (any host on 443 is reachable already); what it
   adds is reach to services listening in that range.
-  Landlock also filters TCP only: UDP and other non-TCP traffic is not
-  checked on Linux, and each friend's egress line in report.md says so.
+  Landlock filters TCP only, so the same launcher also installs a seccomp
+  filter (x86_64 and aarch64): a friend cannot open a UDP, raw, ICMP, SCTP or
+  any other non-TCP network socket (it gets `EACCES`), and glibc's resolver
+  is pointed at TCP with `RES_OPTIONS=use-vc` so DNS still works over the
+  allowed port 53. Codex is the exception: it is a static musl binary whose
+  resolver can only use UDP, so its filter keeps UDP and refuses the rest.
+  Each friend's egress line in report.md, and `non_tcp_egress` in run.json,
+  say which applied: `seccomp`, `seccomp-allows-udp`, or `unfiltered` where
+  the kernel or CPU cannot take the filter (`afriend doctor` prints
+  `non_tcp=...`). A friend whose own resolver ignores `RES_OPTIONS` and has
+  no TCP mode (a static musl or pure-Go binary) cannot resolve names under
+  the full filter; it fails with a network error rather than running
+  unfiltered. `udp_resolver = true` under `[sandbox]` in its adapter keeps
+  UDP for it, and the report then says UDP is not filtered for that friend.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
   a setuid-root bwrap: the friend still runs — its network was never filtered
   before — and the run records a `network:` downgrade naming what stays
