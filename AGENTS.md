@@ -55,7 +55,8 @@ claim resolution; it requires neither disposition nor evidence.
   `secureio.py`: `dir_fd`-chained unlinks on POSIX, and on Windows a
   name-based walk that never follows a symlink or NTFS junction.
 - `src/afriend/assets/` — canonical package data: runtime
-  `adapters/`, `harnesses/`, `lenses/`, plus four `entrypoints/` skills.
+  `adapters/`, `harnesses/`, `lenses/`, four `entrypoints/` skills, and the
+  host `manifests/` the plugin projection and `afriend skills update` share.
 - `plugins/afriend/skills/` — the composite projection: focused
   skills map directly; shared references and runtime data live below
   `skills/review/`. Never edit it directly; edit `assets/` and re-sync.
@@ -91,10 +92,13 @@ Two gates are especially easy to trip:
 
 - **`plugin-sync`** fails if the canonical entrypoint/runtime projection and
   the plugin differ. After editing `assets/`, run `make plugin-sync-copy`.
-  It governs `plugins/afriend/skills/` only; the manifests are edited by hand.
+  It governs `plugins/afriend/skills/` and the host manifests: edit those in
+  `src/afriend/assets/manifests/` (the wheel ships them for
+  `afriend skills update`), never under `plugins/`.
 - **`version-sync`** fails if `VERSION` disagrees with plugin metadata or an
   exact dependency/version in either compatibility distribution. Bump the
-  canonical package, plugins, and both compatibility projects together.
+  canonical package, the manifests in `assets/manifests/` (then
+  `make plugin-sync-copy`), and both compatibility projects together.
 
 Live evals are manual, because each makes real model calls on your own
 logins: `make eval-claude` and `make eval-codex` check which skill a host

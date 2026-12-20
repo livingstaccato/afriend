@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**`afriend skills` keeps host harnesses on the CLI's version of its skills
+(#23).** Upgrading the CLI used to leave each host loading whatever skills it
+was pointed at, often a git checkout, so the two drifted. `afriend skills`
+lists Claude Code, Codex, Kimi Code, OpenCode, pi and omp: whether afriend is
+installed, its version, where it loads from and whether that matches the CLI.
+`afriend skills update` refreshes only hosts that already have afriend, from
+the installed CLI's own copy: the wheel now ships the host manifests, and the
+payload is written to `$XDG_DATA_HOME/afriend/plugins/versions/...` with a
+`current` pointer switched only once a version is whole. Each host is
+refreshed with its own mechanism (`claude plugin` and `codex plugin`
+commands; Kimi Code's managed copy; the skill folders of the others). A host
+loading from a checkout or another source is left alone, with the reason,
+until `--migrate`; `--dry-run` prints every command and file change and runs
+none; every host's outcome, failures included, is reported, also as
+`--json`. `afriend doctor` and bare `afriend` add one line when an installed
+host is behind (`AFRIEND_SKILLS_CHECK=0` skips that check). Host manifests are
+now edited in `src/afriend/assets/manifests/` and projected to `plugins/` by
+`make plugin-sync-copy`.
+
 ## 0.14.0
 
 **Bare `afriend` shows a home screen instead of a usage line.** It lists each
