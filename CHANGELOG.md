@@ -11,6 +11,13 @@ said only `failed: exit 1`. A failure at or past that deadline now reads
 says that rerunning unchanged will likely time out again, and omp's row also
 carries `provider: Deadline exceeded` (#21).
 
+**The Twine publication test no longer times out on a cold uv cache.** It
+ran `uvx --from twine==7.0.0` inside each 60 s upload, and the suite points
+XDG_CACHE_HOME at a fresh directory per test, so a machine without
+UV_CACHE_DIR set downloaded Twine again inside every upload. Twine is now
+installed once per session from the real cache and each timed upload talks
+only to the loopback index (#21).
+
 ## 0.14.0
 
 **Bare `afriend` shows a home screen instead of a usage line.** It lists each
