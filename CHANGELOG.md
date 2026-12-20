@@ -306,6 +306,14 @@ empty response with its `done_reason`. These used to be reported as whatever
 the CLI's own wrapper lacked, such as "payload has no 'verdicts' array"; in
 the author's store 15 of 22 such failures were pi judges with no answer.
 
+**A judging batch saved beside a failed judge is refused on resume.** A
+crossexam saves a verdict batch only for a judge that answered, but recovery
+accepted one sitting beside a failed judge's row, so a file placed there
+became verdicts. Recovery now refuses it, on both the normal and the
+interrupted-commit path. The batch digests corroborate a batch against crashes
+and stray edits; they do not authenticate it. Rebuilding verdicts from the
+judge's raw output is tracked in #17.
+
 **Confined friends can no longer reach cloud metadata, host loopback services
 or the X server.** Network egress of an OS-confined friend is now a TCP port
 allowlist: 443 and 53, plus the port of any proxy in the friend's own
