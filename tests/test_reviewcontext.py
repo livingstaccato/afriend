@@ -457,3 +457,33 @@ def test_compose_never_runs_a_repository_configured_fsmonitor_hook(repository, t
     )
 
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("driver_key", ["clean", "process"])
+def test_compose_never_runs_a_configured_filter_driver(repository, tmp_path, driver_key):
+    """`git diff HEAD` and `git diff --no-index` clean working-tree files
+    through whatever filter the checkout's .gitattributes names; a driver the
+    operator (or the checkout's own .git/config) defines ran unsandboxed."""
+    repo, base, head = repository
+    marker = tmp_path / "filter-ran"
+    script = tmp_path / "filter.sh"
+    script.write_text(f"#!/bin/sh\necho ran >> '{marker}'\ncat\n", encoding="utf-8")
+    script.chmod(0o755)
+    (repo / ".gitattributes").write_text("* filter=review\n", encoding="utf-8")
+    _git(repo, "add", ".gitattributes")
+    _git(repo, "commit", "-m", "attributes")
+    _git(repo, "config", f"filter.review.{driver_key}", f"sh '{script.as_posix()}'")
+    (repo / "code.txt").write_text("dirtier\n", encoding="utf-8")
+    (repo / "untracked.txt").write_text("new\n", encoding="utf-8")
+    plan = tmp_path / "plan.md"
+    plan.write_text("# Plan\n", encoding="utf-8")
+
+    compose(
+        repo=repo,
+        out=tmp_path / "composite.md",
+        plan=plan,
+        worktree_diff=True,
+        ranges=(f"{base}..{head}",),
+    )
+
+    assert not marker.exists(), marker.read_text()

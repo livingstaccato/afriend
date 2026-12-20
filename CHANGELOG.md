@@ -400,6 +400,14 @@ run.json recorded `["*", "kimi"]`, which resume refuses ("global '*' grant
 must be used alone"). `*` is now recorded alone, and a run recorded the old
 way resumes as `*`.
 
+**Review context never runs a configured filter driver.** `--worktree-diff`
+ran `git diff HEAD` and `git diff --no-index` over the working tree, and git
+cleans working-tree files through whatever filter the checkout's
+`.gitattributes` names; only the lfs driver was blanked, so any other driver
+the operator's config (or the checkout's own `.git/config`) defined ran as the
+operator, unsandboxed. Every review-context diff now blanks every configured
+driver, as the snapshot already did.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over
