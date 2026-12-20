@@ -37,7 +37,10 @@ read like any other. Measured with ollama 0.32.14: a 4719-token prompt came
 back with `prompt_eval_count` 2050. afriend now records a downgrade naming the
 friend when the count is too small for the prompt (more than six characters a
 token), in critique and judging rounds, with the fix (`num_ctx` or
-`OLLAMA_CONTEXT_LENGTH`).
+`OLLAMA_CONTEXT_LENGTH`). It is a heuristic calibrated on English and can miss
+a cut: densely tokenized text (CJK prose, symbol-heavy code) cut in half can
+still read under six characters a token, so the absence of a downgrade is not
+proof the whole prompt was read.
 
 **kimi's token usage counts only per-turn records.** The `[usage]` table can
 now name a `scope_field` and `scope`; kimi's reads `usageScope = "turn"`, so a

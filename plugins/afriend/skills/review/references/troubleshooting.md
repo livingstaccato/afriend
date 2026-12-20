@@ -560,8 +560,15 @@ the prompt's length, and a prompt that read at more than six characters a
 token (English reads at about three) is recorded as a run downgrade naming
 the friend: it reviewed only part of the artifact. Raise the model's context
 (`PARAMETER num_ctx` in a Modelfile, or `OLLAMA_CONTEXT_LENGTH` for the
-server) and run again. The check is a heuristic: it can miss a cut that kept
-most of the prompt, and very repetitive text could trip it.
+server) and run again.
+
+The check is a heuristic, calibrated on English only, and **no downgrade does
+not mean the whole prompt was read**. Text that tokenizes densely (Chinese,
+Japanese or Korean prose, symbol-heavy code) reads at well under three
+characters a token, so even half of it can stay under six and the cut goes
+unreported; so can a cut that kept most of the prompt. Very repetitive text can
+trip it the other way. When it matters, set `num_ctx` above the prompt's size,
+or check the ollama server log for `truncating input prompt`.
 
 ## Using Antigravity
 

@@ -78,7 +78,9 @@ remediation = "the endpoint requires authentication; ollama itself holds no cred
 # default 4096 context), and the reply says nothing else
 # (tests/fixtures/ollama_generate_truncated.json). http_transport's
 # input_truncation records a run downgrade when the count is too small for
-# the prompt's length.
+# the prompt's length. A heuristic calibrated on English: densely tokenized
+# text (CJK prose, symbol-heavy code) cut in half can still pass, so no
+# downgrade is not proof the whole prompt was read.
 [usage]
 input = ["prompt_eval_count"]
 output = ["eval_count"]

@@ -327,7 +327,11 @@ def _request_body(
 # 4096 context came back with prompt_eval_count 2050 -- 7.2 characters per
 # token (tests/fixtures/ollama_generate_truncated.json). A prompt that reads
 # at more than _MAX_CHARS_PER_TOKEN characters per evaluated token was
-# almost certainly not all read. Below _MIN_TRUNCATED_TOKENS a count is not
+# almost certainly not all read. The converse does not hold: the calibration
+# is English, and text that tokenizes densely (CJK prose at about two
+# characters a token, symbol-heavy code) can lose half its tokens and still
+# read under the threshold, so a miss is silent. The docs say so rather than
+# letting no downgrade read as proof. Below _MIN_TRUNCATED_TOKENS a count is not
 # judged at all: truncation leaves half a context, and no model ollama runs
 # has a context under 512, so a smaller count is a short prompt read whole.
 _MAX_CHARS_PER_TOKEN = 6
