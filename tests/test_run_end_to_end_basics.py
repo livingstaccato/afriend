@@ -217,7 +217,7 @@ def test_a_two_friend_gate_blocks_rather_than_passing(tmp_path):
     Gate now runs, and the interesting property is that it does not pass:
     an unresolved claim is not a cleared gate.
 
-    Two friends, because §8.3 now refuses a judging mode with one (exit 3,
+    Two friends, because a judging mode with one is now refused (exit 3,
     see test_one_friend_is_refused_for_every_mode_that_judges) -- and a
     single-friend gate was the wrong shape for this assertion anyway: it
     blocked on claims no judge had been able to look at."""
@@ -324,7 +324,7 @@ def test_ollama_friend_carries_the_model_from_the_third_slot(tmp_path, stubbed_o
 
 def test_a_preset_reaches_run_json(tmp_path):
     """This used to assert --preset was refused as unimplemented. It now
-    selects effort per §10.1, so what matters is that the preset actually
+    selects effort by precedence, so what matters is that the preset actually
     used is recorded -- a report claiming `thorough` while running like
     `inherit` would misrepresent what happened, which was the original
     reason for refusing it."""
@@ -338,12 +338,12 @@ def test_a_preset_reaches_run_json(tmp_path):
 
 
 def test_gate_defaults_to_the_thorough_preset(tmp_path):
-    """§7's mode table: gate defaults to --preset thorough. It is the mode
+    """The mode table: gate defaults to --preset thorough. It is the mode
     that fails a build, so spending more per friend is right there and
     nowhere else."""
     artifact = tmp_path / "spec.md"
     artifact.write_text("# spec\n")
-    # Two friends: §8.3 refuses a judging mode with one.
+    # Two friends: a judging mode with one is refused.
     run_af(tmp_path, artifact, "--friend", "fake:good_a", "--friend", "fake:good_b", mode="gate")
     run_dir = sorted((tmp_path / "runs").iterdir())[0]
     meta = json.loads((run_dir / "run.json").read_text())
@@ -613,11 +613,11 @@ def test_report_mode_allows_the_same_friend_twice(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-# --- §8.3 degraded single-friend mode --------------------------------------
+# --- degraded single-friend mode --------------------------------------
 
 
 def test_one_friend_is_refused_for_every_mode_that_judges(tmp_path):
-    """§8.3: "cross-examination with one participant is a different and
+    """Design rule: "cross-examination with one participant is a different and
     weaker thing wearing the same name", so it hard-errors (exit 3).
 
     It used to append a downgrade and run. With one friend no judge is
@@ -634,7 +634,7 @@ def test_one_friend_is_refused_for_every_mode_that_judges(tmp_path):
 
 
 def test_one_friend_still_runs_a_report_and_says_what_it_is(tmp_path):
-    """The one mode §8.3 allows: it runs, exits 0, and the reduced guarantee
+    """The one mode that allows it: it runs, exits 0, and the reduced guarantee
     is in the artifact a human reads."""
     artifact = tmp_path / "spec.md"
     artifact.write_text("# spec\nA design with a missing guard.\n")
@@ -642,3 +642,31 @@ def test_one_friend_still_runs_a_report_and_says_what_it_is(tmp_path):
     assert result.returncode == 0, result.stderr
     meta = json.loads((sorted((tmp_path / "runs").iterdir())[0] / "run.json").read_text())
     assert any("only one friend" in d for d in meta["downgrades"]), meta["downgrades"]
+
+
+@pytest.mark.slow
+def test_invalid_utf8_flood_fails_one_friend_not_the_round(tmp_path):
+    """A friend's stdout is capped at 32 MiB of RAW bytes, but decoded with
+    errors="replace": every invalid byte becomes U+FFFD, three bytes once
+    re-encoded. ~11 MiB of 0xff therefore persists as a ~33 MiB capture.
+    Re-reading that capture under the raw-byte cap raised EFBIG out of
+    persist_result and aborted the whole round -- the good friend's answer
+    went unreported and no run.json was written."""
+    artifact = tmp_path / "spec.md"
+    artifact.write_text("# spec\n")
+    result = run_af(
+        tmp_path,
+        artifact,
+        "--friend",
+        "fake:good",
+        "--friend",
+        "fake:invalid_utf8_flood",
+    )
+    assert "Traceback" not in result.stderr, result.stderr
+    run_dir = sorted((tmp_path / "runs").iterdir())[0]
+    assert (run_dir / "run.json").is_file(), result.stderr
+    friends = json.loads((run_dir / "run.json").read_text())["friends"]
+    by_name = {row["name"]: row["status"] for row in friends}
+    assert set(by_name) == {"fake-good-0", "fake-invalid_utf8_flood-1"}, friends
+    assert by_name["fake-good-0"] == "ok", friends
+    assert by_name["fake-invalid_utf8_flood-1"].startswith("failed"), friends

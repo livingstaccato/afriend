@@ -11,11 +11,14 @@ happens per iteration.
 
 import argparse
 import concurrent.futures
+import dataclasses
 from dataclasses import dataclass, field
 import os
+import sys
 import threading
 from typing import Any
 
+from .. import grants, netpolicy, providerconfig
 from ..adapters import Adapter, FriendSpec, load_adapters, validate_effort
 from ..authority import AuthorityPolicy, enforce_extra_args
 from ..paths import ADAPTER_DIR
@@ -54,11 +57,22 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     not leave either permanently changed.
     """
     registry = load_adapters(ADAPTER_DIR)
-    authority_policy = getattr(args, "_resume_authority_policy", None)
-    if authority_policy is None:
-        authority_policy = AuthorityPolicy.from_grants(
-            getattr(args, "allow_external_tools", []), registry
-        )
+    provider_policy = providerconfig.load(registry)
+    # This run's flags plus the operator's standing grants (grants.py).
+    authority_policy = grants.effective_policy(args, registry, provider_policy)
+    if getattr(args, "_resume_authority_policy", None) is not None:
+        print(grants.resume_notice(authority_policy), file=sys.stderr)
+    # Egress ports come from the operator's user configuration and this
+    # run's own flags, never from the repository (see netpolicy). Applied on
+    # a resume too: `--allow-port` is a security grant the resume must repeat
+    # (runmeta_contract._SECURITY_GRANTS), and user config is re-read.
+    authority_policy = dataclasses.replace(
+        authority_policy,
+        run_net_ports=netpolicy.normalize_ports(
+            getattr(args, "allow_port", None) or (), source="--allow-port"
+        ),
+        user_net_ports=provider_policy.net_ports(),
+    )
     # AF_FAKE_FRIEND keeps the end-to-end tests off real CLIs and, critically,
     # off any metered provider. `--friend fake:<mode>` runs
     # `$AF_FAKE_FRIEND <mode>` directly (see dispatch._dispatch); the mode
@@ -66,7 +80,7 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     fake_env = os.environ.get("AF_FAKE_FRIEND")
     fake_cmd = fake_env.split() if fake_env else None
     downgrades: list[str] = []
-    # §13's escape hatch. Parsed early so a bad value fails before any
+    # The escape hatch. Parsed early so a bad value fails before any
     # dispatch, and recorded as a downgrade because a run carrying
     # unvalidated flags has weaker guarantees than its friend table implies.
     extra_args = parse_unsafe_extra_args(args.unsafe_extra_args, args.i_accept_unsandboxed)
@@ -85,8 +99,8 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     # checks frozen resume efforts against the currently installed adapters.
     for spec in specs:
         if spec.cli != "fake":
-            validate_effort(registry[spec.cli], spec.effort)
-    # §12.2: every friend that will run without OS confinement is named in
+            validate_effort(registry[spec.cli], spec.effort, spec.model)
+    # Every friend that will run without OS confinement is named in
     # the report, whether that is because the operator overrode the refusal
     # or because the CLI has no read-only mode and one was available. A
     # weakened guarantee has to be visible in the artifact a human reads,

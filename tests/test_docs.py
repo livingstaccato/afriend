@@ -228,23 +228,19 @@ def test_components_diagram_keeps_roster_ownership_and_cli_arguments_flow():
     source = (REPO / "docs" / "architecture" / "components.puml").read_text()
     visible = _svg_visible_text(REPO / "docs" / "architecture" / "components.svg")
 
-    assert (
-        "commands/friends.py + roster.py\\n"
-        "<size:11>selection, model provenance, host roles, lenses</size>"
-    ) in source
-    assert "ARGS --> ROSTER : CLI arguments" in source
-    assert "selection, model provenance, host roles, lenses" in visible
+    assert "| friends.py · roster.py | selection, model provenance, host roles |" in source
+    assert "ENTRY --> ROSTER : CLI arguments," in source
+    assert "selection, model provenance, host roles" in visible
+    assert "CLI arguments," in visible
 
 
 def test_shipped_docs_never_invoke_a_bare_af_command():
     """The console script is `afriend`. `af` was the pre-packaging name and
     does not exist on anyone's PATH.
 
-    The design spec, docs/design-spec.md, is a signed-off historical document
-    and still says `af` throughout -- that is deliberate (its divergences
-    section records departures rather than rewriting the body). Only the docs
-    a *user* follows are checked here, so a copied usage line from the spec
-    cannot quietly ship a command that fails with "command not found".
+    The friend eval keeps an old design artifact that says `af` throughout.
+    Only the docs a *user* follows are checked here, so a usage line copied
+    from an old document cannot quietly ship a command that fails with "command not found".
     """
     import re
 
@@ -274,7 +270,7 @@ def test_shipped_docs_do_not_call_implemented_features_absent():
     sentence that ages worst -- it tells a reader not to try something that
     works.
 
-    Caught the README claiming §14.2 extraction was absent two commits after
+    Caught the README claiming orchestrator-assisted extraction was absent two commits after
     it shipped: modes.md had been updated and the README had not.
 
     Scans PARAGRAPHS, not lines. Line-scoped, it had a blind spot the shape of
@@ -324,14 +320,14 @@ def test_docs_index_links_only_to_existing_files():
 
 
 def test_evals_file_is_valid_and_has_cases():
-    data = json.loads((REPO / "evals" / "evals.json").read_text())
+    data = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())
     assert data["skill_name"] == "afriend"
     assert len(data["evals"]) >= 12
     assert all("prompt" in e and "expected_output" in e for e in data["evals"])
 
 
 def test_evals_cover_narrow_positive_and_negative_activation_boundaries():
-    evals = json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+    evals = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())["evals"]
     assert all(type(case.get("should_trigger")) is bool for case in evals)
     positives = [case for case in evals if case["should_trigger"]]
     negatives = [case for case in evals if not case["should_trigger"]]
@@ -357,7 +353,7 @@ def test_evals_cover_narrow_positive_and_negative_activation_boundaries():
 
 
 def test_evals_cover_guided_session_and_focused_current_workflows():
-    cases = json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+    cases = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())["evals"]
     outputs = " ".join(case["expected_output"].lower() for case in cases)
     prompts = " ".join(case["prompt"].lower() for case in cases)
 
@@ -376,7 +372,7 @@ def test_evals_cover_guided_session_and_focused_current_workflows():
 
 
 def test_positive_eval_inputs_resolve_and_direct_selector_matches_plugin_namespace():
-    evals = json.loads((REPO / "evals" / "evals.json").read_text())["evals"]
+    evals = json.loads((REPO / "evals" / "skill-selection" / "evals.json").read_text())["evals"]
     positives = [case for case in evals if case["should_trigger"]]
     manifest = json.loads(
         (REPO / "plugins" / "afriend" / ".codex-plugin" / "plugin.json").read_text()
@@ -597,9 +593,12 @@ def test_operator_docs_explain_advisory_host_and_independent_authority():
     )
     docs = " ".join(" ".join(path.read_text().lower().replace("`", "").split()) for path in paths)
 
+    assert "codex remains the orchestrator" not in docs
+    assert "non-codex hosts" not in docs
     for contract in (
-        "codex remains the orchestrator",
-        "included as a friend by default",
+        "one rule covers every host",
+        "--include-self adds it",
+        "host-only fallback:",
         "host-self-review (advisory)",
         "independent=false",
         "two independent non-host friends",
@@ -607,7 +606,6 @@ def test_operator_docs_explain_advisory_host_and_independent_authority():
         "judging quorum",
         "gate clearance",
         "loop convergence",
-        "non-codex hosts",
         "excluded by default",
         "--include-self and --exclude-self are mutually exclusive",
     ):
@@ -656,3 +654,58 @@ def test_operator_docs_state_real_mode_defaults_and_runtime_expectations():
     assert "slowest selected friend" in combined
     assert "six minutes" not in combined
     assert "twenty minutes" not in combined
+
+
+def test_review_skill_offers_posting_only_in_pr_context():
+    """Posting findings to a pull or merge request is an offer, never a default.
+
+    The host agent learns that from the shipped skills, so the wording that
+    scopes it (the user's own open PR/MR included, one ask, an explicit yes,
+    nothing outside a PR/MR context) is pinned here. The reference documents
+    the export fields exactly as `afriend export` emits them.
+    """
+    skill = (AFRIEND / "SKILL.md").read_text()
+    reference = (AFRIEND / "references" / "code-review-export.md").read_text()
+    status = (ENTRYPOINTS / "status" / "SKILL.md").read_text()
+
+    for phrase in (
+        "afriend export",
+        "pull or merge request",
+        "open pull or merge request for the reviewed branch",
+        "only on an explicit yes",
+        "references/code-review-export.md",
+        "gh pr view",
+        "glab mr view",
+        "never raise it",
+    ):
+        assert phrase in skill, phrase
+    for field in (
+        "summary_markdown",
+        "body_markdown",
+        "placement",
+        "base_commit",
+        "base_dirty",
+        "snapshot_index",
+    ):
+        assert field in reference, field
+
+    # The summary carries a body only for `placement: summary` findings, so the
+    # reference must tell a host what to post for an inline one it cannot place.
+    flat = " ".join(reference.split())
+    assert "only a table row" in flat
+    assert "post its `body_markdown`" in flat.lower()
+    assert "raw friend text" in flat or "raw model or user text" in flat
+    assert "Git LFS" in reference
+    assert "document-scope" in reference
+
+    # The status skill carries the same offer, with the same gate.
+    assert "afriend export" in status
+    assert "only on an explicit yes" in status
+    assert "references/code-review-export.md" in status
+
+    # Host-neutral: both invocation forms, no host named as the orchestrator,
+    # and `crossexam` as the mode name (never "cross-exam").
+    for text in (skill, reference, status):
+        assert not re.search(r"cross-exam(?!ination)", text, re.IGNORECASE)
+    assert "/afriend:review" in skill and "$afriend:review" in skill
+    assert "Codex is" not in reference

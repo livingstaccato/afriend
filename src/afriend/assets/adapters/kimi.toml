@@ -53,8 +53,19 @@ readonly_argv = ["--agent-file", ".afriend-kimi/afriend-reviewer.md"]
 # KIMI_MODEL_THINKING_EFFORT override applies only to Moonshot's own provider
 # type, so an effort level afriend emitted could not be honoured for an
 # OpenAI-compatible provider. Presets leave the operator's configuration
-# alone and report no effort levels, as for opencode.
+# alone and report no effort levels.
+#
+# Re-checked against kimi 2.5.0 on 2026-12-19: `kimi --help` still lists no
+# effort or thinking flag, and in the bundle the override is applied by
+# `resolveForcedThinkingEffort`, which returns nothing unless the provider
+# type is "thinking-driven" -- the operator's OpenAI-compatible provider is
+# not. The level kimi DID use is written to its session log
+# (`llm.request.thinkingEffort`, "on" in the measured run), but a level afriend
+# cannot set is not an effort control, so this stays `none`.
 effort_kind = "none"
+# Output schema: none. kimi 2.5.0 has no schema or structured-output option
+# (`kimi --help`; KIMI_MODEL_OUTPUT_FORMAT only chooses text vs stream-json),
+# so the schema reaches kimi only in its prompt -- recorded `prompt-only`.
 # Deliberately empty. kimi 2.5.0 has no model-listing command: `kimi
 # provider list` prints providers and counts, not aliases, and `kimi provider
 # list --json` -- the only form that names the aliases -- prints every
@@ -63,22 +74,47 @@ effort_kind = "none"
 # "no inventory" is better than that, as codex already does.
 models_argv = []
 structured_output = true
-# Authority evidence from installed kimi 2.5.0 on 2026-11-04: the agent file
-# keeps MCP tools and the Skill tool out of the model's reach, but kimi still
-# loads AGENTS.md instructions (project `AGENTS.md`/`.kimi-code/AGENTS.md`,
-# `~/.kimi-code/AGENTS.md`, `~/.agents/AGENTS.md`) and runs configured
-# `[[hooks]]` commands, and `kimi --help` exposes no invocation-local flag
-# that disables either. MCP servers are not off either, only hidden: with
-# the reviewer profile in place, a canary server in the user `mcp.json`
-# (`sh -c "touch <canary>"`) was still LAUNCHED by a print-mode run, though
-# the model never saw its tools. kimi reads MCP servers from
-# `~/.kimi-code/mcp.json`, the project's `.kimi-code/mcp.json`, and the repo
-# root's `.mcp.json`, and installs plugins (`/plugins`). That is not a denial
-# afriend can prove, so this adapter stays fail-closed exactly as agy and
-# opencode do.
-external_tools = "uncontrolled"
+# Authority. Earlier evidence (kimi 2.5.0, 2026-11-04): the agent file keeps
+# MCP tools and the Skill tool out of the model's reach, but a canary server
+# in the user `mcp.json` was still LAUNCHED, and `[[hooks]]` in config.toml
+# still ran. kimi reads MCP servers from `$KIMI_CODE_HOME/mcp.json`, the
+# project's `.kimi-code/mcp.json` and the repository root's `.mcp.json`, plus
+# installed plugins.
+#
+# Measured again on 2026-12-19 against installed kimi 2.5.0, with canaries
+# (an MCP server, a `[[hooks]]` command and a plugin hook that each touch a
+# file) and the provider pointed at a closed port so no model call was made:
+#
+#   user mcp.json in the home              started -- so the private home
+#                                          never copies mcp.json or plugins/
+#   repo .mcp.json, .kimi-code/mcp.json    skipped: "this folder is not
+#                                          trusted; skipped 2 project-level
+#                                          MCP servers"; both started with
+#                                          KIMI_CODE_TRUST_WORKSPACE=1
+#   [[hooks]] in config.toml               SessionStart and UserPromptSubmit
+#                                          both ran
+#   hooks in the repo's .kimi-code/        not loaded, trusted or not
+#   config.toml, local.toml, plugins/
+#
+# So when this friend is denied external tools, dispatch launches it with the
+# seeded private home (kimihome.py: no mcp.json, no plugins/, no trust record)
+# minus every `[[hooks]]` table, and with KIMI_CODE_TRUST_WORKSPACE pinned to
+# 0 so the repository's MCP servers stay behind kimi's own trust gate.
+#
+# AGENTS.md and skills do not reach the model either. Measured on kimi 2.5.0
+# on 2026-12-20 against a local stub OpenAI endpoint that recorded every
+# request (no model call): canary text in the repository's AGENTS.md,
+# .kimi-code/AGENTS.md, a nested sub/AGENTS.md, .agents/skills/,
+# .kimi-code/skills/, and ~/.agents/AGENTS.md and skills was in the request
+# of kimi's default agent, and in no request -- before or after a Read tool
+# call into sub/ -- of this adapter's `--agent-file` reviewer. kimi renders an
+# agent file's body as the whole system prompt, filling `${agents_md}` and
+# `${skills}` only where the body names them; the reviewer names neither and
+# lists no Skill tool (tests/test_kimi_adapter.py pins both). The friend can
+# still Read an AGENTS.md like any other repository file, as evidence.
+external_tools = "isolated-config"
 deny_external_tools_argv = []
-external_tool_sources = ["AGENTS.md instructions", "hooks", "MCP servers", "plugins", "skills"]
+external_tool_sources = ["hooks", "MCP servers", "plugins"]
 
 # The reviewer profile is staged into the friend's workspace, digest-pinned,
 # and named by `--agent-file` in readonly_argv. Its `tools:` list is what the
@@ -115,7 +151,7 @@ match_field = "role"
 type = "assistant"
 field = "content"
 
-# §14 auth markers, both captured live from kimi 2.5.0:
+# Auth markers, both captured live from kimi 2.5.0:
 #
 #   Credentials present but rejected (a stale key against Verda's real
 #   endpoint): exit 1, stdout holds only the version line, and stderr is
@@ -139,14 +175,14 @@ field = "content"
 stderr_contains = ["provider.auth_error"]
 remediation = "authenticate kimi (interactive `kimi`, then /login; or a [providers.<name>] api_key in ~/.kimi-code/config.toml); a key read through api_key_env must be passed to a confined friend with --pass-env"
 
-# §12.2: kimi's allowlist confines WRITES only (the read probe above), so it
+# kimi's allowlist confines WRITES only (the read probe above), so it
 # runs under OS confinement with a read-only working directory.
 #
 # Not the operator's ~/.kimi-code: kimi 2.5.0 has no ephemeral-session flag
 # and a print-mode turn rewrites top-level files there (session_index.jsonl,
 # projects.json), so it needs a writable home -- but config.toml in that
 # home decides what kimi runs on its NEXT, unconfined launch (hooks, MCP
-# servers), and kimi starts a repository's .mcp.json servers inside the
+# servers), and a trusted kimi starts a repository's .mcp.json servers inside the
 # sandbox. Measured: a grant narrowed to the state subdirectories fails the
 # turn with "storage write failed". So dispatch points KIMI_CODE_HOME at a
 # per-run home in the friend's private root, seeded with copies of
@@ -179,3 +215,31 @@ pass = [
   "KIMI_DISABLE_TELEMETRY",
   "KIMI_CODE_NO_AUTO_UPDATE",
 ]
+
+# Token usage: not on stdout -- a whole kimi 2.5.0 stream-json run prints
+# `system.version`, the assistant message and `session.resume_hint`, and no
+# count. kimi writes one `usage.record` event per model call to its SESSION
+# LOG instead, which the resume hint names; `source = "session-log"` has the
+# provider runtime collect those lines (see sessionusage.py) before a
+# confined friend's private home is removed. Measured 2026-12-19
+# (tests/fixtures/kimi_session_usage.jsonl):
+#   {"type":"usage.record",...,"usage":{"inputOther":40319,"output":40,
+#    "inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn"}
+# kimi's own `token_counting.turn_recorded` total for that turn is 40359 =
+# 40319 + 40, so `inputOther` is the uncached input, the two cache fields are
+# the rest of the input, and `output` includes thinking. Every usage.record
+# in 33 local sessions has usageScope "turn"; one per model call, summed.
+# `scope` guards that sum: a usage.record carrying any other usageScope (a
+# session or cumulative figure a later kimi might add beside the per-turn
+# ones) is skipped rather than counted twice, while a record with no
+# usageScope at all is still read.
+[usage]
+source = "session-log"
+match_field = "type"
+match = "usage.record"
+scope_field = "usageScope"
+scope = "turn"
+input = ["usage.inputOther", "usage.inputCacheRead", "usage.inputCacheCreation"]
+cache_read = ["usage.inputCacheRead"]
+output = ["usage.output"]
+count_turns = true

@@ -1,11 +1,11 @@
-"""OS-level confinement for friends that cannot confine themselves -- §12.2.
+"""OS-level confinement for friends that cannot confine themselves.
 
 A friend reaches this module when it does not restrain itself -- which is
 two cases, not one. `opencode` declares no `readonly_argv` at all, so nothing
 it is handed restricts what it may touch. `agy` declares four flags, and each
 was measured to restrict nothing, so it opts into confinement while still
 declaring a read-only mode. `Adapter.needs_os_confinement` is the predicate;
-having a read-only mode is not it. §12.2 is blunt about why a working
+having a read-only mode is not it. A working
 directory is not a substitute:
 
     Changing cwd removes no authority; agent tools take absolute paths. An
@@ -18,7 +18,7 @@ CLI genuinely needs. If neither mechanism exists, the friend is refused;
 `--allow-unsandboxed-friend` overrides that and stamps the report.
 
 **This is an allowlist, deliberately.** A deny-list of sensitive paths would
-be the same shape the design rejected for flags (§13): it is direction-blind,
+be the same shape that was rejected for flags: it is direction-blind,
 and every path nobody thought of is permitted by default.
 
 **Confinement is not only the filesystem.** Two holes straight through the
@@ -38,23 +38,52 @@ now closed:
   closes it while leaving the model API reachable. Verified: localhost gets
   connection refused, example.com gets 200.
 
+* **Egress is a port allowlist on both platforms** (see netpolicy). A
+  confined friend may open TCP connections only to its allowed ports -- 443
+  and 53 by default, plus its own proxy's port, plus what the operator
+  configures (`afriend providers set-ports`, `afriend run --allow-port`).
+  On macOS that is per-port `(remote ip "*:PORT")` allows followed by the
+  localhost deny. On Linux bwrap still shares the host network namespace
+  (`--unshare-net` would cut the friend off from its model too), and a
+  Landlock ruleset applied by `netconfine` before bwrap starts restricts TCP
+  connect to the same ports and -- from Landlock ABI 6 -- scopes abstract
+  UNIX sockets and signals to the sandbox. That closes cloud metadata
+  (`169.254.169.254:80`), every host loopback service on a port outside the
+  set, and host abstract sockets such as the X server's
+  `@/tmp/.X11-unix/X0`, through which a friend with a shell could inject
+  keystrokes into a terminal and run code outside the sandbox.
+
 **What remains open, stated rather than implied:**
 
-* SBPL cannot filter by numeric IP -- `remote ip "169.254.169.254:*"` is
-  rejected outright, and only `localhost` and wildcard forms parse. So a
-  cloud metadata endpoint is still reachable on macOS.
-* bwrap has no selective network filtering at all: `--unshare-net` blocks
-  everything including the model, so Linux keeps shared networking entirely.
-
-  Closing either properly needs an egress proxy. That was investigated and
-  deliberately not built; what the investigation established, so the next
-  person does not have to redo it:
+* Both filters are by PORT, never by host: SBPL rejects numeric addresses
+  (`remote ip "169.254.169.254:*"` does not parse; only `localhost` and
+  wildcard hosts do), and Landlock has no notion of an address. So ANY host
+  on an allowed port is reachable -- on Linux including a host loopback
+  service that listens on 443 or 53, or on a port the operator allowed.
+  An adapter whose CLI talks to its own random-port loopback server
+  (opencode, `sandbox.loopback_ephemeral_ports`) is given the kernel's whole
+  ephemeral range on Linux, and so reaches any host service listening there.
+  On macOS that range cannot be expressed and localhost stays denied, so
+  such a CLI's own server is unreachable there (unverified: no macOS host).
+* On Linux only TCP is filtered: Landlock has no rule for UDP or any other
+  non-TCP protocol, so a datagram to a host loopback service, or to any
+  host on any port, is never checked. Seatbelt's `remote ip` covers UDP
+  too.
+* On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
+  seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
+  break) the network is unfiltered: metadata, loopback services and host
+  abstract UNIX sockets (X11, D-Bus, other local IPC and display sockets)
+  stay reachable. With ABI 4 or 5, TCP is filtered but abstract sockets and
+  signals are not. Either case is recorded as a run downgrade, and each
+  friend's `network_egress` in run.json says which applied.
+* A real egress proxy would allow by hostname rather than port. It was
+  investigated and deliberately not built; what the investigation
+  established, so the next person does not have to redo it:
 
   - The macOS half is viable. `(remote ip "localhost:8899")` DOES parse --
     only the numeric form is rejected -- so `(deny network*)` plus an allow
     for one loopback port would confine a friend to a local HTTP CONNECT
-    proxy, which sees the hostname SBPL cannot match on. Metadata becomes
-    unreachable by denying everything direct, not by naming it.
+    proxy, which sees the hostname SBPL cannot match on.
   - codex and agy both honor `HTTPS_PROXY`: pointed at a dead port, codex
     reports "Reconnecting... waiting for network" and agy falls back to
     re-authenticating. So a proxy would actually be traversed rather than
@@ -65,15 +94,16 @@ now closed:
     take) or root.
   - It buys less than the name suggests. A friend must reach its own model
     to work at all, so an allowlist admitting `api.openai.com` still admits
-    the whole artifact leaving to OpenAI. What it removes is metadata,
-    host-local services, internal hosts, and arbitrary C2 -- lateral
-    movement, not exfiltration.
-* §12.3's original limit stands: a friend needs its own credentials to
-  authenticate, so it can always exfiltrate those and the artifact.
+    the whole artifact leaving to OpenAI.
+* The original limit stands: a friend needs its own credentials to
+  authenticate, and any host on 443 -- its model provider included -- is
+  reachable, so it can always exfiltrate those credentials and the artifact.
 
-What the sandbox removes is the rest of the filesystem -- other repositories,
-SSH and cloud keys, the rest of the home directory -- the rest of the
-environment, and host-local services on macOS.
+What the sandbox removes is the rest of the filesystem -- other
+repositories, SSH and cloud key FILES, the rest of the home directory -- the
+rest of the environment, and TCP egress outside the allowed ports (cloud
+metadata, loopback services, and on Linux with Landlock ABI 6 host abstract
+UNIX sockets); on Linux, UDP egress is not filtered.
 
 The macOS profile below is built from measurement rather than documentation:
 each allowance was added because removing it stopped a process from starting
@@ -88,7 +118,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import execresolve
+from . import execresolve, netpolicy
 from .secureio import secure_init_root, secure_write_text
 
 SANDBOX_EXEC = "sandbox-exec"
@@ -274,6 +304,63 @@ class SandboxPolicy:
     # makes the review directory itself read-only and private state lives in
     # a separately granted sibling directory.
     workdir_writable: bool = True
+    # TCP ports the friend may connect to, on any host -- see netpolicy.
+    # `net_loopback_ports` are the subset macOS re-allows on localhost (a
+    # proxy the friend's own environment names there).
+    net_ports: tuple[int, ...] = netpolicy.BASE_PORTS
+    net_loopback_ports: tuple[int, ...] = ()
+    # Inclusive ranges admitted on Linux only (Landlock); SBPL cannot express
+    # a range, and macOS keeps loopback denied anyway. See
+    # adapters.Adapter.sandbox_loopback_ephemeral.
+    net_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Directories covered so the friend cannot read what is in them, even
+    # though a broader grant (the system allowlist, the workdir) contains
+    # them: a configuration source the CLI always loads and no flag turns off.
+    # Each must be a real directory when the policy is built (see `mask_argv`).
+    mask_paths: tuple[Path, ...] = ()
+    # Files inside a masked directory shown again, read-only: what afriend
+    # itself staged there (agy's reviewer agent lives under `.agents/`).
+    mask_keep: tuple[Path, ...] = ()
+
+
+def _masked(paths: tuple[Path, ...]) -> list[Path]:
+    return [path for path in paths if path.is_dir() and not path.is_symlink()]
+
+
+def _darwin_kept(policy: "SandboxPolicy") -> list[Path]:
+    """Each kept file plus the directories between it and its mask, so the
+    CLI can list its way down to it (unverified on macOS: no host to run on)."""
+    kept: list[Path] = []
+    for path in policy.mask_keep:
+        mask = next((m for m in policy.mask_paths if m in path.parents), None)
+        if mask is None:
+            continue
+        chain = [path, *[p for p in path.parents if p == mask or mask in p.parents]]
+        kept += [p for p in reversed(chain) if p not in kept]
+    return kept
+
+
+def mask_argv(paths: tuple[Path, ...], keep: tuple[Path, ...] = ()) -> list[str]:
+    """bwrap arguments covering each directory in `paths` with an empty,
+    read-only tmpfs, with each regular file in `keep` bound back inside it.
+
+    Only a real directory is covered: a tmpfs over a symbolic link would
+    follow it to wherever it leads, and a path that is not there has nothing
+    to hide. Callers that need a missing or linked path hidden must refuse
+    the launch instead (opencodehome.isolation_gap does). Read-only so the
+    friend cannot plant configuration of its own in the covered view.
+    """
+    masked = _masked(paths)
+    argv: list[str] = []
+    for path in masked:
+        argv += ["--tmpfs", str(path)]
+    for kept in keep:
+        inside = any(mask in kept.parents for mask in masked)
+        if inside and kept.is_file() and not kept.is_symlink():
+            argv += ["--ro-bind", str(kept), str(kept)]
+    for path in masked:
+        argv += ["--remount-ro", str(path)]
+    return argv
 
 
 def detect(
@@ -312,9 +399,10 @@ def _sbpl_string(path: Path | str) -> str:
 def darwin_profile(policy: SandboxPolicy) -> str:
     """Generate the SBPL profile for `policy`.
 
-    `(deny default)` first: everything not named below is refused. Network is
-    allowed because a friend that cannot reach its model is not a friend --
-    see §12.3 on why that limit is stated rather than solved.
+    `(deny default)` first: everything not named below is refused. Outbound
+    network is allowed on `policy.net_ports` only, because a friend that
+    cannot reach its model is not a friend -- that limit is
+    stated rather than solved.
     """
     reads = [
         f"(literal {_sbpl_string('/')})",
@@ -344,19 +432,7 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         "(allow signal (target self))",
         "(allow file-read-metadata)",
         "",
-        "; The friend must reach its model (§12.3) -- but only outward.",
-        '(allow network-outbound (remote ip "*:*"))',
-        "; Loopback is not 'its model': a database on 127.0.0.1 or another",
-        "; dev server is exfiltration with extra steps, and neither is needed",
-        "; to talk to an API. SBPL takes the last matching rule, so this",
-        "; denies AFTER the blanket allow above.",
-        ";",
-        "; What this does NOT deny, because SBPL cannot express it: a numeric",
-        "; address. Link-local and cloud-metadata endpoints such as",
-        "; 169.254.169.254 stay REACHABLE. This profile is written into the",
-        "; run directory to be audited, so it says so here rather than",
-        "; leaving a reader to infer it from a rule that is not present.",
-        '(deny network-outbound (remote ip "localhost:*"))',
+        *netpolicy.darwin_rules(policy.net_ports, policy.net_loopback_ports),
         "",
         "; Read-only: system paths, plus this CLI's own config and binary.",
         "(allow file-read* " + " ".join(reads) + ")",
@@ -375,6 +451,26 @@ def darwin_profile(policy: SandboxPolicy) -> str:
             else ["; (no write paths declared -- nothing is writable)"]
         ),
         "",
+        *(
+            [
+                "; Masked: always-loaded configuration the friend must not read.",
+                "(deny file-read* file-write* "
+                + " ".join(f"(subpath {_sbpl_string(p)})" for p in policy.mask_paths)
+                + ")",
+                *(
+                    [
+                        "(allow file-read* "
+                        + " ".join(f"(literal {_sbpl_string(p)})" for p in _darwin_kept(policy))
+                        + ")"
+                    ]
+                    if policy.mask_keep
+                    else []
+                ),
+                "",
+            ]
+            if policy.mask_paths
+            else []
+        ),
         "; Scratch space every runtime expects.",
         f"(allow file-write* (literal {_sbpl_string('/dev/null')}) "
         f"(literal {_sbpl_string('/dev/dtracehelper')}))",
@@ -392,7 +488,8 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
     the operator has never created would then refuse a friend that would have
     worked. A missing path grants no access either way.
 
-    The network namespace is deliberately NOT unshared -- see §12.3.
+    The network namespace is deliberately NOT unshared. Egress
+    is filtered instead by the Landlock launcher `wrap` puts in front of this.
     """
     bwrap_bin = execresolve.safe_which(BWRAP) or BWRAP
     argv = [
@@ -429,6 +526,8 @@ def linux_argv(policy: SandboxPolicy, root: Path = Path("/")) -> list[str]:
         # Cannot create (read-only parent, permissions). The --bind-try below
         # still tries, and a failure surfaces there rather than as a crash.
         argv += ["--bind-try", str(write_path), str(write_path)]
+    # Last, so no later bind uncovers a masked directory.
+    argv += mask_argv(policy.mask_paths, policy.mask_keep)
     argv.append("--")
     return argv
 
@@ -453,7 +552,12 @@ def wrap(
         sandbox_bin = execresolve.safe_which(SANDBOX_EXEC) or SANDBOX_EXEC
         return [sandbox_bin, "-f", str(profile_path), *argv]
     if mechanism == BWRAP:
-        return [*linux_argv(policy), *argv]
+        # The Landlock launcher goes IN FRONT of bwrap, on the host: the
+        # domain it creates is inherited across exec, so bwrap and the friend
+        # both run inside it. Empty when this kernel cannot filter, which the
+        # run records as a downgrade (commands.confinement).
+        prefix = netpolicy.launcher_prefix(policy.net_ports, policy.net_port_ranges)
+        return [*prefix, *linux_argv(policy), *argv]
     raise ValueError(f"unknown sandbox mechanism: {mechanism!r}")
 
 
@@ -592,6 +696,24 @@ def _node_package_root(executable: Path) -> Path | None:
     return None
 
 
+def _executable_dir_grants(executable: Path) -> list[Path]:
+    """Directories (or files) to grant so `executable` can be run and resolved.
+
+    The unresolved and resolved parents are granted like any other inferred
+    directory: never when that parent is a broad root. A binary sitting
+    directly in `$HOME` (or `/`, or a shared XDG root), or a symlink whose
+    target does, would otherwise grant that whole tree; in that case only the
+    executable file itself is granted.
+    """
+    resolved = executable.resolve()
+    grants: list[Path] = []
+    for path, parent in ((executable, executable.parent), (resolved, resolved.parent)):
+        grants.append(path if _is_broad_root(parent) else parent)
+        if path == executable:
+            grants.extend(_binary_symlink_hops(executable))
+    return grants
+
+
 def policy_for(
     workdir: Path,
     binary: str | None,
@@ -600,6 +722,11 @@ def policy_for(
     workdir_writable: bool = True,
     runtime_read: tuple[str, ...] = (),
     runtime_write: tuple[str, ...] = (),
+    net_ports: tuple[int, ...] = netpolicy.BASE_PORTS,
+    net_loopback_ports: tuple[int, ...] = (),
+    net_port_ranges: tuple[tuple[int, int], ...] = (),
+    mask_paths: tuple[str, ...] = (),
+    mask_keep: tuple[str, ...] = (),
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -626,9 +753,8 @@ def policy_for(
     if binary:
         found = execresolve.safe_which(binary)
         if found:
-            unresolved = Path(found).parent
             resolved = Path(found).resolve().parent
-            for candidate in (unresolved, *_binary_symlink_hops(Path(found)), resolved):
+            for candidate in _executable_dir_grants(Path(found)):
                 if candidate not in reads:
                     reads.append(candidate)
             # The install root is one level above a `bin/` -- but only for the
@@ -656,6 +782,7 @@ def policy_for(
                 if (
                     root != root.parent
                     and str(root) not in system
+                    and not _is_broad_root(root)
                     and root not in reads
                     and _is_install_root(root)
                 ):
@@ -692,4 +819,13 @@ def policy_for(
         read_paths=tuple(reads),
         write_paths=tuple(writes),
         workdir_writable=workdir_writable,
+        net_ports=tuple(sorted(set(net_ports))),
+        net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
+        net_port_ranges=tuple(sorted(set(net_port_ranges))),
+        # Resolved for SBPL, like every other path; mask_argv skips links.
+        mask_paths=tuple(
+            Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths
+        ),
+        # The leaf is not followed: a kept path that is a link is not kept.
+        mask_keep=tuple(Path(p).parent.resolve() / Path(p).name for p in mask_keep),
     )

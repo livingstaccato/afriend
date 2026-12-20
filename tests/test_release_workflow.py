@@ -243,14 +243,36 @@ def test_wheel_asset_verifier_ignores_stale_intermediate_assets():
     stale_asset = ROOT / "build/lib/afriend/assets/SKILL.md"
     stale_asset.parent.mkdir(parents=True, exist_ok=True)
     stale_asset.write_text("stale legacy asset\n", encoding="utf-8")
-
-    completed = subprocess.run(
-        ["bash", "ci/verify_wheel_assets.sh"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            ["bash", "ci/verify_wheel_assets.sh"],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        stale_asset.unlink(missing_ok=True)
 
     assert completed.returncode == 0, completed.stderr
-    assert not stale_asset.exists()
+
+
+@pytest.mark.parametrize(
+    "script",
+    ["verify_wheel_assets.sh", "verify_wheel_install.sh", "verify_release_distributions.sh"],
+)
+def test_wheel_builds_never_share_the_checkouts_build_directory(script):
+    """Two builds through <project>/build race under `pytest -n auto`: one
+    deletes files the other is still packing. Every wheel is built into a
+    build directory of its own, or from an sdist, which uv unpacks into a
+    private temporary directory."""
+    text = (ROOT / "ci" / script).read_text(encoding="utf-8")
+    joined = text.replace("\\\n", " ")
+    wheel_builds = [
+        line for line in joined.splitlines() if "uv build" in line and "--wheel" in line
+    ]
+
+    assert wheel_builds
+    for line in wheel_builds:
+        assert "--build-base=" in line or ".tar.gz" in line, line
+    assert 'rm -rf "$repo/build"' not in text

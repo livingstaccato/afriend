@@ -3,7 +3,7 @@
 # in the middle of base_argv, with build_argv appending flags after it.
 name = "agy"
 binary = "agy"
-# §12.2. `readonly_argv` being non-empty used to make this adapter both
+# `readonly_argv` being non-empty used to make this adapter both
 # "read-only" and "self-confining" by inference, and inference was all it
 # was: none of the flags it declared actually restricted the friend. It was
 # therefore the one shipped adapter running with no OS confinement and no
@@ -64,9 +64,50 @@ structured_output = true
 # `agy --help` exposes MCP/plugin management subcommands, plan mode, and a
 # slash-command switch, but no invocation-local option that disables inherited
 # MCP servers, plugins, and tools together. It therefore remains fail-closed.
+#
+# Re-measured on 2026-12-19 against installed agy 1.6.1, with a home seeded
+# exactly as AgyRuntime seeds it and canary MCP servers (each touches a file
+# when started) in four places. One print-mode turn ("Reply with OK"):
+#
+#   ~/.gemini/config/mcp_config.json            started (never seeded, so a
+#   ~/.gemini/antigravity-cli/mcp_config.json   started  real run omits both)
+#   <repo>/.agents/mcp_config.json              STARTED
+#   <repo>/.agent/mcp_config.json               STARTED
+#   <repo>/.gemini/{mcp_config,config}.json     not started
+#   <repo>/.mcp.json                            not started
+#
+# The repository under review can therefore launch MCP servers of its own,
+# and the init event lists send_message, search_web, read_url_content,
+# browser_* automation, schedule, generate_image and call_mcp_tool among the
+# model's tools; agy also unpacks a built-in `swarm` plugin into the home on
+# every run. Nothing turns those off: `--settings` validates its keys, and of
+# 267 candidate names taken from the binary only agentMode,
+# agentViewOnStart, allowNonWorkspaceAccess, customModelsConfig,
+# enableTerminalSandbox, permissions, sandboxProxy, sharedServer,
+# toolPermission and trustedWorkspaces are settings -- none disables MCP
+# discovery or plugins. `permissions` can deny a tool CALL, but a repository
+# server is still started.
+#
+# 2026-12-20, the kimi/opencode approach tried. The private home was already
+# seeded with only auth and settings files (never mcp_config.json or
+# plugins), so the user-level servers are gone in a real run. The
+# repository's `.agents/`, `.agent/`, `_agents/` and `_agent/` are now masked
+# by the OS sandbox (empty read-only tmpfs; sandbox-exec read deny), with
+# afriend's staged reviewer agent bound back in (providerruntime
+# AGY_WORKSPACE_CONFIG_DIRS). Measured confined with canaries, two one-word
+# live turns: unmasked, `.agents` and `.agent` servers started; masked,
+# neither did, a control server in the seeded home still did, and the
+# reviewer agent answered. What is left is agy itself: its init event still
+# offers send_message, schedule, manage_inbox, search_web, read_url_content,
+# browser_*, generate_image, run_command, write_to_file and call_mcp_tool,
+# plus the built-in plugins it unpacks, and no setting turns them off. So
+# this stays uncontrolled: a run needs --allow-external-tools=agy or a
+# standing grant (`afriend providers allow-external-tools agy`). The masks
+# apply granted or not: a grant is for the operator's tools, never the
+# repository's.
 external_tools = "uncontrolled"
 deny_external_tools_argv = []
-external_tool_sources = ["tools", "slash commands", "MCP servers", "plugins"]
+external_tool_sources = ["tools", "slash commands", "MCP servers", "repository MCP servers", "plugins"]
 
 # The reviewer agent below declares `tools: []`, `subagent: false`,
 # `disable-model-invocation: true` and `inheritCustomizations: false`. agy
@@ -85,21 +126,29 @@ source = "harnesses/agy/afriend-reviewer.md"
 target = ".agents/agents/afriend-reviewer/agent.md"
 sha256 = "947843c36fc8f9e3793a32dccb435037ff3be287d383b0a943f5965e493372ab"
 
-# §12.2. agy has no invocation-local flag that restricts either writes or
+# agy has no invocation-local flag that restricts either writes or
 # reads -- both were measured, both succeeded -- so it runs under the OS
 # confinement every non-self-confining friend gets.
 #
-# The allowances are agy's own state directory. It reads its credentials
-# from there (gemini-credentials.json, oauth_creds.json, and the
-# antigravity-cli oauth token) and writes logs, conversation state and its
-# scratch directory on every run. Withholding them is what risks provoking a
-# re-authentication, which has cost a login before -- so this is granted
-# whole, exactly as codex is granted ~/.codex.
+# The operator's ~/.gemini is NOT mounted into the sandbox, neither read nor
+# write. agy keeps its credentials there (the antigravity-cli oauth token, the
+# unified-session marker, and on older releases gemini-credentials.json and
+# oauth_creds.json) and writes logs, conversation state and its scratch
+# directory there on every run -- so granting it writable, as this file once
+# did, let a prompt-injected friend rewrite config that every later unconfined
+# agy launch reads. agy has no home variable of its own, but it finds .gemini
+# under $HOME: measured against installed agy 1.6.1, `agy models` with HOME
+# pointed at an empty directory reports "Please sign in", and with only the
+# oauth token and unified-session marker copied there it lists models.
+#
+# So dispatch (providerruntime.AgyRuntime) seeds a per-run $HOME inside the
+# friend's private root with only those credentials and settings.json, points
+# HOME at it, and deletes it when the launch ends -- the same ephemeral-home
+# pattern codex, kimi and omp use. A token refresh during the turn lands in
+# the copy and is discarded; the operator's own token is left untouched.
 [sandbox]
 os_confine = true
 readonly_workdir = true
-read = ["~/.gemini"]
-write = ["~/.gemini"]
 
 [effort]
 low = ["--effort", "low"]
@@ -175,3 +224,29 @@ field = "result.error"
 [auth]
 stderr_contains = ["authentication required. Run 'agy' to log in"]
 remediation = "run `agy` interactively to log in, then re-run"
+
+# Token usage (#6): `result.usage` on the terminal `result` event, captured
+# in tests/fixtures/agy_success_response_ok.ndjson and
+# agy_error_captured.ndjson. cache_read_tokens can exceed input_tokens, so it
+# is not part of it; agy's own total_tokens is input + output and leaves the
+# cache out. thinking_tokens is already inside output_tokens.
+# The cache path is read off real cache hits, not assumed: the two captured
+# runs in agy_error_captured.ndjson and agy_judging_prose_then_verdicts.ndjson
+# report cache_read_tokens 438873 and 790259 beside input_tokens 86639 and
+# 107878, and their total_tokens (102700, 120140) is input + output exactly,
+# so agy's input_tokens is the uncached part and the cache is added to it.
+#
+# Re-measured against agy 1.6.1 on 2026-12-19
+# (tests/fixtures/agy_result_usage_thinking.ndjson): result.usage is
+#   {"input_tokens":16241,"output_tokens":25,"thinking_tokens":23,
+#    "cache_read_tokens":0,"total_tokens":16266}
+# beside "num_turns":1. 16241 + 25 = 16266 with thinking inside output (23 of
+# 25), so thinking_tokens is recorded as reasoning and num_turns as turns.
+[usage]
+match_field = "event"
+match = "result"
+input = ["result.usage.input_tokens", "result.usage.cache_read_tokens"]
+cache_read = ["result.usage.cache_read_tokens"]
+output = ["result.usage.output_tokens"]
+reasoning = ["result.usage.thinking_tokens"]
+turns = ["result.num_turns"]

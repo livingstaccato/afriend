@@ -42,6 +42,7 @@ from ..sessionconfig import load as load_session_config
 from ..snapshots import SnapshotIdentity, record_snapshot
 from ..themes import MAX_THEME_PROPOSALS, ThemeProposal, bounded_theme_metadata
 from ..trust import MODEL_RE
+from ..usage import summarize as summarize_usage
 from ..verdicts import judges_for, loop_should_terminate
 from .exits import decide_exit
 from .runmeta_checkpoint import _checkpoint_themes as _checkpoint_themes
@@ -74,12 +75,13 @@ def _base_meta(
     effective_include_self: bool | None = None,
     repository_scope_mode: str | None = "automatic",
     qualification: Qualification | None = None,
+    snapshot_first_rounds: list[int | None] | None = None,
 ) -> dict[str, Any]:
     """run.json's common fields.
 
     `invocation` and `roster` exist for --resume: deterministic settings are
-    rebuilt from here because §4.2 requires the same response to produce the
-    same run. Invocation-local security grants are only audited here; resume
+    rebuilt from here because a resume has to produce the same run from the
+    same response. Invocation-local security grants are only audited here; resume
     validates them against an exact, explicit command-line re-assertion.
     """
     meta: dict[str, Any] = {
@@ -89,7 +91,7 @@ def _base_meta(
         "mode": args.mode,
         "profile": getattr(args, "profile", None),
         # The preset ACTUALLY used, not the flag: it defaults per mode (gate
-        # defaults to thorough, §7), so printing the flag would report
+        # defaults to thorough), so printing the flag would report
         # `None` for a run that emitted high-effort flags everywhere.
         "preset": preset,
         "roster_source": roster_source,
@@ -99,7 +101,11 @@ def _base_meta(
         "artifact_hash": digest,
         "friends": friends_meta,
         "external_tool_policy": authority_policy.audit_summary,
-        "external_tool_grants": list(authority_policy.allowed_providers),
+        # Every effective grant, and where each came from: this run's flag,
+        # the user provider configuration, or a review profile. The flag
+        # grants alone are `invocation.allow_external_tools`.
+        "external_tool_grants": list(authority_policy.effective_grants),
+        "external_tool_grant_sources": authority_policy.grant_sources(),
         "downgrades": downgrades,
         "invocation": {
             "artifact": str(artifact),
@@ -139,7 +145,7 @@ def _base_meta(
         meta["effective_include_self"] = effective_include_self
     # The nested form is authoritative. The final two fields written by
     # record_snapshot remain for v0.2 readers such as `afriend resolve`.
-    record_snapshot(meta, snapshot, snapshot_history)
+    record_snapshot(meta, snapshot, snapshot_history, snapshot_first_rounds)
     return bounded_theme_metadata(meta)
 
 
@@ -171,6 +177,12 @@ def _resolve_fresh_profile(args: argparse.Namespace) -> None:
         args.mode = profile.mode
     explicit: set[str] = set(getattr(args, "_profile_settings_explicit", set()))
     for field, value in profile.settings.items():
+        if field == "allow_external_tools":
+            # A standing grant, kept apart from this run's own flags so
+            # run.json can say which one granted (see grants.py).
+            assert isinstance(value, (list, tuple))
+            args._profile_external_tools = tuple(value)
+            continue
         target = "lens" if field == "lenses" else field
         if target not in explicit:
             if field == "lenses":
@@ -240,11 +252,11 @@ def validate_run_args(args: argparse.Namespace) -> tuple[argparse.Namespace, Pat
 
 
 def unresolved_loop_states(claims: list[Any], cross: Any, roster: list[str]) -> list[str]:
-    """Claim states §7.3 actually terminates on.
+    """Claim states a loop actually terminates on.
 
     Two kinds of claim are excluded, both for the same reason: a further
     iteration cannot change them, so waiting on them forces every loop to
-    its ceiling -- the failure §7.3's H4 correction exists to prevent,
+    its ceiling -- the failure the termination rule exists to prevent,
     arriving through two more doors.
 
     Advisory claims, because their lens deliberately does not demand a
@@ -274,7 +286,7 @@ def unresolved_loop_states(claims: list[Any], cross: Any, roster: list[str]) -> 
 
 
 def loop_is_done(streak: int, claims: list[Any], cross: Any, roster: list[str]) -> bool:
-    """§7.3's termination test, asked the same way from both places a loop
+    """The termination test, asked the same way from both places a loop
     iteration can end -- a normal one, and one resumed after an orchestrator
     halt. They drifted apart while there was a copy in each."""
     return loop_should_terminate(streak, unresolved_loop_states(claims, cross, roster))
@@ -318,6 +330,7 @@ def finish_run(
     auth_abort: str | None = None,
     runtime_error: str | None = None,
     reporter: "Progress | None" = None,
+    critique_incomplete: bool = False,
 ) -> int:
     """Wrap up a completed run: the gate's blocking claims, the finalized
     meta, run.json and report.md on disk, the printed path, and the exit
@@ -337,6 +350,13 @@ def finish_run(
     if args.mode == "gate":
         blocking = review.blocking(cross.states if cross else {})
 
+    if critique_incomplete and args.mode in {"crossexam", "gate"}:
+        note = (
+            "critique round incomplete: an independent friend failed or none "
+            f"answered, so this {args.mode} run cannot complete or clear"
+        )
+        if note not in downgrades:
+            downgrades.append(note)
     meta = finalize_meta(
         base_meta,
         budget=budget,
@@ -352,6 +372,7 @@ def finish_run(
     review_completeness = from_friends(meta.get("friends", []))
     if review_completeness is not None:
         meta["review_completeness"] = review_completeness
+    meta["token_usage"] = summarize_usage(meta.get("friends", []))
     finished_at = _finished_at()
     started_at = str(meta.get("started_at", finished_at))
     roster_specs = [
@@ -370,6 +391,7 @@ def finish_run(
         runtime_error=runtime_error,
         require_friends=args.require_friends,
         succeeded_friends=succeeded_friends,
+        critique_incomplete=critique_incomplete,
         blocking_ids=[claim.id for claim in blocking],
         started_at=started_at,
         finished_at=finished_at,

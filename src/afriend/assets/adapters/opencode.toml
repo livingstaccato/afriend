@@ -14,25 +14,74 @@ base_argv = ["run", "--standalone", "--format", "json"]
 # composed review context passes that easily.
 prompt_mode = "stdin"
 readonly_argv = []
+# Output schema: not reachable through `opencode run`. opencode 2.5.1's
+# session API does define one -- its bundle declares `OutputFormatJsonSchema`
+# ({type: "json_schema", schema, retryCount}) and a `StructuredOutputError`
+# -- but `opencode run --help` exposes no flag that sets it, so using it would
+# mean driving `opencode serve` over HTTP: a different transport, not an
+# adapter flag. The schema reaches opencode only in its prompt, recorded
+# `prompt-only`.
 schema_flag = ""
 model_flag = "--model"
 models_argv = ["models"]
 models_format = "lines"
 internal_timeout_flag = ""
-# OpenCode 2.1.4 rejects --variant. Its model#variant syntax cannot be
-# expressed by the generic additive effort mappings without guessing a
-# default model, so separate effort selection is unsupported. Presets leave
-# the CLI's configured model/variant alone and report no effort levels.
-effort_kind = "none"
+# Effort is a model VARIANT: `--model provider/model#variant` (opencode 2.5.1
+# has no --variant or effort flag; `--thinking` only shows thinking blocks).
+# Measured on 2026-12-19 against verda/glm-5-4: #low, #medium, #high and #max
+# ran; #minimal, #xhigh, #none, #off and #bogus all exited 1 before any model
+# call with {"type":"error","error":{"type":"provider.no-route","message":
+# "Variant unavailable for verda/glm-5-4: bogus"}}. opencode refuses a variant
+# the model lacks, so the level is never silently dropped: `native`.
+#
+# The variant list is per model, and a variant needs a model to attach to, so
+# effort reaches opencode only for a friend with an explicit model, and
+# presets leave it alone (a preset cannot know the operator's model's
+# variants, and a wrong guess fails the friend).
+effort_kind = "native"
+effort_model_suffix = "#"
+effort_presets = false
 structured_output = true
-# Authority evidence captured from installed opencode 1.18.18 on 2026-08-30:
-# `opencode --help` exposes `--pure` only for external plugins. The same help
-# exposes MCP management and agent execution but no invocation-local option
-# proving that inherited MCP servers and tools are disabled, so `--pure` alone
-# is insufficient and this adapter remains fail-closed.
-external_tools = "uncontrolled"
+# Authority. opencode 2.5.1 has no argv switch for MCP servers, plugins or
+# custom tools (`--pure` is gone), but its configuration loader can be
+# pointed away from every place those come from. Measured on 2026-12-19
+# against installed opencode 2.5.1 with canaries -- an MCP server that
+# touches a file when started, and a plugin and a custom tool that touch one
+# when loaded -- placed in the user configuration directory, in the reviewed
+# repository's `opencode.json`, `.opencode/opencode.json`, `.opencode/plugins/`
+# and `.opencode/tools/`, plus a repository `.mcp.json`, `~/.claude.json`,
+# `~/.agents/opencode.json` and `~/.agents/plugins/`:
+#
+#   plain `opencode run --standalone`         every user and repo MCP server
+#                                             and plugin started
+#   OPENCODE_CONFIG_DIR=<private dir>         nothing started
+#   + OPENCODE_DISABLE_PROJECT_CONFIG=1
+#   + OPENCODE_DISABLE_CLAUDE_CODE=1
+#
+# `opencode debug config` agreed: with those set it lists the private
+# directory as its only source. OPENCODE_CONFIG_DIR REPLACES the global
+# directory (it does not add one); OPENCODE_CONFIG and OPENCODE_CONFIG_CONTENT
+# ADD a layer, so dispatch removes both. The private directory holds one
+# opencode.json with only the provider/model keys copied from the operator's
+# configuration, `{file:...}` references inlined (opencodehome.py), so the
+# sandbox no longer grants the operator's ~/.config/opencode at all.
+#
+# The system-wide configuration directory -- /etc/opencode (macOS:
+# /Library/Application Support/opencode, Windows: C:\ProgramData\opencode)
+# -- is always loaded, and no variable turns it off. Measured by placing a
+# canary MCP server in /etc/opencode/opencode.json inside a bwrap mount
+# namespace: under the isolation variables above it still started; with an
+# empty tmpfs over /etc/opencode it did not. So a confined friend gets that
+# directory masked (bwrap `--tmpfs`, sandbox-exec `deny file-read*`), and on a
+# host with no OS sandbox a non-empty directory there makes opencode
+# uncontrolled again: authority refuses it without a grant and says why
+# (opencodehome.isolation_gap). A symbolic link there is refused even
+# confined. Granted external tools (--allow-external-tools=opencode or a
+# standing grant), the friend reads the operator's own configuration
+# directory exactly as before.
+external_tools = "isolated-config"
 deny_external_tools_argv = []
-external_tool_sources = ["tools", "MCP servers", "external plugins"]
+external_tool_sources = ["tools", "MCP servers", "external plugins", "agents", "commands"]
 
 # `opencode run --format json` emits NDJSON (one event object per line).
 # Captured from opencode 2.1.4 on 2026-10-27: the model's answer arrives as a
@@ -62,7 +111,14 @@ field = "part.text"
 type = "error"
 field = "error.data.message"
 
-# §12.2: opencode declares no readonly_argv, so it runs under OS-level
+# A routing failure carries its message one level up -- captured from
+# opencode 2.5.1 refusing an unknown variant (tests/fixtures/
+# opencode_variant_unavailable.ndjson).
+[[envelope.error_rules]]
+type = "error"
+field = "error.message"
+
+# opencode declares no readonly_argv, so it runs under OS-level
 # confinement and must be told where its own configuration and credentials
 # live -- a sandbox missing a credential path does not fail loudly, it makes
 # the CLI look like a broken friend. Paths are the documented XDG locations
@@ -84,6 +140,9 @@ field = "error.data.message"
 # ~/.local/share/opencode/sessions/ — verified: zero session files after
 # a standalone run. The narrow write grant for the log dir is the only
 # remaining host-path exposure.
+# ~/.config/opencode is read only when the friend was GRANTED external tools;
+# denied, it gets a private copy of the provider settings instead (see the
+# authority note above and providerruntime.OpenCodeRuntime).
 read = [
   "~/.config/opencode",
   "~/.local/share/opencode",
@@ -97,13 +156,20 @@ read = [
 write = [
   "~/.local/share/opencode/log",
 ]
+# `run --standalone` starts a private server on a random 127.0.0.1 port and
+# talks to it over TCP. Under the Linux Landlock port filter that connect
+# failed (opencode 2.5.1: "Transport: EACCES", strace showed EACCES on
+# 127.0.0.1:<ephemeral>), so this admits the kernel's ephemeral port range for
+# opencode only. Ports below it -- cloud metadata on 80, SSH, databases, dev
+# servers -- stay closed, and abstract UNIX sockets stay scoped.
+loopback_ephemeral_ports = true
 
 
 
-# §12.2: opencode runs confined, so it receives an allowlisted environment
+# opencode runs confined, so it receives an allowlisted environment
 # rather than the operator's whole shell. These are the variables it may
-# legitimately need -- its own provider credentials, which §12.3 already
-# accepts a friend can exfiltrate. Everything else is withheld, including
+# legitimately need -- its own provider credentials, which a friend
+# is accepted to be able to exfiltrate. Everything else is withheld, including
 # every OTHER service's token.
 #
 # Deliberately not exhaustive: guessing at a long list would re-open the hole
@@ -138,7 +204,7 @@ pass = [
   "HF_TOKEN",
 ]
 
-# §14's first structured auth marker, captured verbatim from a real failure:
+# The first structured auth marker, captured verbatim from a real failure:
 # a confined opencode with no provider credential in its allowlisted
 # environment answered with
 #
@@ -147,10 +213,42 @@ pass = [
 #     missing. Pass it using the 'apiKey' parameter or the
 #     GOOGLE_GENERATIVE_AI_API_KEY environment variable."}}}
 #
-# on stdout and exited 1. This is the shape §14 asks for -- the CLI's own
+# on stdout and exited 1. This is the preferred shape -- the CLI's own
 # structured output naming the failure, not a guessed stderr substring.
 # `providerID` is deliberately not matched: which provider is missing a key
 # is not what makes this an auth failure.
+[effort]
+minimal = []
+low = []
+medium = []
+high = []
+xhigh = []
+max = []
+
 [auth]
 markers = [{ path = "error.name", equals = "ProviderAuthError" }]
 remediation = "set the provider credential opencode names in its error (e.g. GOOGLE_GENERATIVE_AI_API_KEY) and pass it with --pass-env, or run `opencode auth login`"
+
+# Token usage (#6): `part.tokens` on every `step_finish`, one per step,
+# summed. Captured in tests/fixtures/opencode_step_finish_usage.ndjson
+# (trimmed from a real two-step run). `input` excludes the cache and
+# `output` excludes `reasoning` (the older opencode_step_finish_only fixture's
+# own total is input + output + reasoning). A stream with no step_finish records
+# usage as unreported, never as zero, and says "no 'step_finish' event in this
+# output" rather than that the CLI reports none.
+#
+# Measured on the author's run store (#8): opencode 2.1.4 exited 0 right after
+# its `text` event, with no step_finish, in 75 of the 77 non-empty runs captured
+# before 2026-12-10, while all 10 runs after the upgrade to 2.5.1 print
+# one, 4 ms after the text. afriend did not cut the stream: opencode declares no
+# early-stop terminal_event, so the runner waits for the process to exit and
+# drains its pipe (stopped_after_answer is False on every row). Re-checked
+# live against 2.5.1 on 2026-12-19: every run that answered printed its
+# step_finish ({"input":13380,"output":2,"reasoning":1,"cache":{...}}).
+[usage]
+match_field = "type"
+match = "step_finish"
+input = ["part.tokens.input", "part.tokens.cache.read", "part.tokens.cache.write"]
+cache_read = ["part.tokens.cache.read"]
+output = ["part.tokens.output", "part.tokens.reasoning"]
+reasoning = ["part.tokens.reasoning"]

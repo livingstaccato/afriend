@@ -15,12 +15,15 @@ words, `report` is the default effective mode for a new installation.
 
 ## Minimum roster
 
-A `report` with one friend, including a Codex host self-review, is allowed as
-a recorded downgrade in `run.json` and `report.md`; it is one review, not a
-cross-examination. A detected Codex host is included as a friend by default
-but remains advisory: its row is `host-self-review (advisory)` and
-`independent=false`. Its findings remain visible, while its verdicts cannot
-settle claims.
+A `report` with one friend is allowed as a recorded downgrade in `run.json`
+and `report.md`; it is one review, not a cross-examination. Every host
+(Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity, ...) is
+excluded from its own roster by default. `--include-self` adds it as an
+advisory friend: its row is `host-self-review (advisory)` and
+`independent=false`, its findings remain visible, and its verdicts cannot
+settle claims. When the host's own provider is the only one ready, `report`
+runs one fresh worker of that provider instead of stopping, and records a
+`host-only fallback:` downgrade naming why.
 
 `crossexam`, `gate`, and `loop` default to two fresh workers from different
 provider families. A task or review profile can explicitly choose
@@ -32,7 +35,9 @@ a run directory is created. The current host harness cannot satisfy admission,
 `--require-friends` participation, judging quorum, gate clearance, or loop
 convergence. A separately launched host-provider worker can be made a fresh
 worker only with explicit `--fresh-host-worker`, and its host-family
-correlation remains disclosed. This preflight rule prevents an advisory or
+correlation remains disclosed. On a host-only machine the refusal names
+the ways out for that host: another provider, two fresh host workers under
+`--qualification-policy distinct-sessions`, or `--mode report`. This preflight rule prevents an advisory or
 single-reviewer judging run from leaving artifacts that look resumable or
 authoritative.
 
@@ -223,7 +228,7 @@ run directory, because the same response has to produce the same run:
 
 ```bash
 afriend run --resume <run-id>
-# If and only if the halted invocation granted external tools:
+# If and only if the halted invocation granted external tools on its command line:
 afriend run --resume <run-id> --allow-external-tools=agy
 ```
 
@@ -280,7 +285,7 @@ effort = "high"        # optional; also model, scope, timeout
 for each CLI as comments. It asks nothing and refuses to overwrite without
 `--force` — it is a file you are meant to edit.
 
-**Where a roster may come from is a security question** (§13). A cloned
+**Where a roster may come from is a security question.** A cloned
 repository is hostile input, and a roster decides who reviews your code:
 
 | Location | Picked up automatically? |
@@ -305,16 +310,20 @@ flag; `--unsafe-extra-args` exists only on the command line.
 chose deliberately; overriding silently produces surprise behaviour and
 surprise cost.
 
-`thorough` is uneven by construction — claude and omp reach `max`, codex
-`xhigh`, agy stops at `high`, ollama has no effort concept at all — which is
+`thorough` is uneven by construction — claude, omp and pi reach `max`, codex
+`xhigh`, agy stops at `high`, kimi has no effort control at all — which is
 why the report states the effort each friend actually received. Otherwise a
 weak critique from a friend that topped out low reads as a signal about the
 artifact when it is a signal about the flag matrix.
 
-**OpenCode has no separate effort control through afriend.** Its installed CLI
-has no per-run variant flag. Presets leave its configured model/variant
-unchanged and record that no effort levels are available. Pi reports effort as
-unverified because an invalid thinking level warns and still runs.
+**Presets leave OpenCode and Ollama alone.** Their effort levels depend on the
+model: OpenCode takes effort as a model variant (`provider/model#variant`) and
+each model has its own list; Ollama refuses any thinking level for a model
+without thinking. Give them an explicit `--effort` (OpenCode also needs an
+explicit `--model`). Pi accepts any `--thinking` value with a warning, so the
+report checks the level pi says it ran at: `verified`, or `mismatch: asked X,
+ran at Y` when pi's model catalog clamped it (a model it lists with no
+thinking runs at `off`).
 
 Precedence, strongest last: adapter default → `--preset` → roster entry →
 `--friend`. Each layer fills only what the one above left unset, so you can
@@ -348,10 +357,10 @@ the default usable with no harness attached.
 
 ### Provider selection and readiness
 
-The host is the orchestrator. In Codex, Codex remains the orchestrator and is
-included as a friend by default; it is marked `host-self-review (advisory)`
-and `independent=false`. Non-Codex hosts are excluded by default.
-`--include-self` and `--exclude-self` are mutually exclusive overrides.
+The host is the orchestrator, and every host is excluded from its own roster
+by default. `--include-self` adds it, marked `host-self-review (advisory)` and
+`independent=false`; `--exclude-self` keeps strict exclusion (no host-only
+fallback). The two are mutually exclusive overrides.
 Provider preferences live in the user's XDG configuration, never in the
 reviewed repository:
 
@@ -361,7 +370,15 @@ afriend providers enable claude
 afriend providers disable opencode
 afriend providers set-model ollama qwen3:8b
 afriend providers clear-model ollama
+afriend providers set-ports pi 8080       # extra outbound ports for one provider
+afriend providers set-default-ports 3128  # ... or for every provider
+afriend providers clear-ports pi
+afriend providers clear-default-ports
 ```
+
+Ports are the outbound TCP ports an OS-confined friend may connect to, beyond
+the default 443 and 53 and its own proxy's port; see troubleshooting.md's
+sandbox section for how they are enforced on Linux and macOS.
 
 ### Model selection provenance
 
@@ -374,8 +391,7 @@ CLI default. For example, OpenCode's generic provider/model identifier can be
 selected explicitly:
 
 ```bash
-afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol \
-  --allow-external-tools=opencode
+afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol
 ```
 
 Without an explicit model, OpenCode is recorded as `OpenCode CLI default (no --model passed; exact model not verified)`: that is a provider CLI default, not a verified backend identity.
@@ -402,25 +418,30 @@ that cannot enforce denial is `policy-blocked`
 unless the operator explicitly passes the repeatable, required-value
 `--allow-external-tools=PROVIDER` for that run. Use
 `--allow-external-tools=*` only for an explicit global grant. Unknown,
-duplicate, or mixed `*` plus provider grants — and valueless grants — are invalid. No persistent or repository configuration can grant
-this authority, and these grants do not change provider defaults.
+duplicate, or mixed `*` plus provider grants — and valueless grants — are invalid. No repository configuration can grant
+this authority, and these grants do not change provider defaults. The user's
+own configuration can hold a standing grant per provider (`afriend providers
+allow-external-tools NAME`) or per custom profile (`allow_external_tools`);
+each grant's source is recorded, and the host never grants on the user's
+behalf.
 
 | Flag | Effect |
 |---|---|
-| `--model NAME`, `--effort LEVEL` | Override every friend; §10.1's strongest layer |
+| `--model NAME`, `--effort LEVEL` | Override every friend; outranks `--friend`, a roster and provider defaults |
 | `--lens NAME` (repeatable) | Restrict which lenses discovery assigns |
 | `--max-friends N` | Cap the roster; reports what it dropped |
 | `--require-friends N` | Fail the run (exit 12) if fewer than `N` friends answered; opt-in, unset by default |
 | `--keep` | Leave friend worktrees under the run directory to inspect |
 | `--json` | Print run.json instead of the run directory path |
 | `--failure-summary terminal`, `--failure-summary report-only` | For a zero-response review, `terminal` (the default) prints the incomplete summary to stderr; `report-only` keeps it in run metadata, `report.md`, and status only |
-| `--attributed` | Show judges who wrote each claim (§5 defaults to blind) |
+| `--attributed` | Show judges who wrote each claim (judging is blind by default) |
 | `--include-self`, `--exclude-self` | Mutually exclusive overrides for host participation; host review remains advisory and non-independent |
 | `--enable-provider NAME`, `--disable-provider NAME` | Override persistent provider policy for this automatic roster only |
 | `--allow-external-tools=PROVIDER` | Explicitly inherit that provider's managed tools and connectors for this run; repeat per provider, or use `=*` globally |
+| `--allow-port PORT` (repeatable) | Also let OS-confined friends connect to TCP `PORT` (1–65535) on any host for this run, on top of 443, 53, each friend's proxy port, and `providers set-ports`; a resume must repeat it exactly |
 | `--pass-env VAR` (repeatable) | Allow an exported `VAR` through the filtered environment to every executable friend process; HTTP friends have no child environment |
 | `--no-progress` | Suppress the per-friend progress on stderr; stdout is unaffected |
-| `--allow-unsandboxed-friend` | Explicit risk acceptance for an adapter that requires OS confinement: only permits fallback when OS confinement is unavailable; it does not disable an available OS sandbox. In that fallback, it retains same-user filesystem read access (§12.2) |
+| `--allow-unsandboxed-friend` | Explicit risk acceptance for an adapter that requires OS confinement: only permits fallback when OS confinement is unavailable; it does not disable an available OS sandbox. In that fallback, it retains same-user filesystem read access |
 | `--unsafe-extra-args='...'` | Pass unvalidated flags; needs `--i-accept-unsandboxed` |
 
 ### Guided setup and profiles
@@ -474,6 +495,10 @@ resolution still needs `--claim`, a user-supplied disposition, and evidence.
 `afriend doctor` takes `--json` and `--gc`. GC removes run directories with
 no `report.md` — every path out of a run writes one, so its absence means the
 process died. A run halted for the orchestrator keeps its report and survives.
+GC also unregisters, in their source repository, the git worktrees each run
+recorded in its `worktrees.jsonl` — including the ones a finished `--keep`
+run kept, whose isolation directory it then removes (the report stays). A
+run whose worktrees git will not release is kept and listed as residue.
 
 **`--unsafe-extra-args` is the only way arbitrary flags reach a friend**, and
 it is deliberately awkward. It is command-line only (never from a roster),
@@ -488,6 +513,71 @@ cost reporting nobody has captured, and a flag that silently never fires is
 worse than none — you would set it and believe you were protected. Use
 `--max-calls`, which is derived from your roster and actually enforced.
 
+### Token usage
+
+Every friend run records the tokens its CLI reported, read from that CLI's own
+output through the adapter's `[usage]` table. claude, codex, pi, opencode and
+agy report usage; kimi, omp and ollama are marked unavailable, because no
+captured output of theirs carries token counts. In each friend row of
+`run.json`, and as `usage=` lines in its `.meta`:
+
+- `usage`: `{input_tokens, cache_read_tokens, output_tokens, total_tokens}`.
+  `input_tokens` counts every prompt token, cached or not; `cache_read_tokens`
+  is the cached part of it, not an addition to it; `output_tokens` includes
+  reasoning; `total_tokens` is input plus output. A CLI that reports per step
+  or per turn is summed. A field the CLI did not report is `null`.
+- `reasoning_tokens` (part of `output_tokens`) and `turns` (model calls) are
+  added when the CLI reports them -- codex and opencode reasoning, claude
+  reasoning and `num_turns`, pi reasoning and one turn per `turn_end` -- and
+  are absent otherwise, never zero. They explain where the other numbers went;
+  `token_usage` sums them the same way, as lower bounds.
+- `usage` is `null` when nothing was reported, and `usage_unavailable` then
+  says why: the adapter has no known usage source ("reports no token usage"),
+  the output had no usage event ("no 'step_finish' event in this output": a
+  timeout, an early failure, or a CLI that exited before its final event), or
+  an event carried no counts. A reported zero stays `0`.
+
+A finished run's `run.json` also carries `token_usage`: the same four sums
+over every friend row, `by_friend` per-friend sums across rounds, `reported`
+and `unreported` row counts (skipped friends are neither), and `complete`,
+which is false whenever a row went unreported. report.md's **Token usage**
+section lists every friend run and gives the total as "at least" whenever it
+is incomplete, with columns for reasoning and turns (a dash where the CLI
+reports none). Runs written before these fields existed still load in
+`status`, `runs list`, `runs prune`, `--resume` and `plan`; their rows read as
+"not recorded".
+
+**Token estimate before a run.** Below the `friends ready:` roster on stderr,
+`afriend run` predicts each friend's usage from your own run store (the same
+`--out` root, by default `${XDG_STATE_HOME:-~/.local/state}/afriend/runs`):
+
+```text
+afriend: token estimate (informational, from past runs):
+afriend:   codex-security-0: ~9,100–22,000 tokens (12 past runs)
+afriend:   pi-ops-1: ~2,100–9,800 tokens (pi+glm-5.2 history only: 5 past runs; 1 with this lens/effort/scope)
+afriend:   kimi-security-2: no estimate yet
+afriend:   total: ~11,000–32,000 tokens for 2 of 3 friends (kimi-security-2: no estimate yet)
+```
+
+A sample is one past round-1 (critique) friend run that answered (status `ok`)
+with a nonzero reported usage; a failed or timed-out run is not one, even when
+it reported usage. Its
+`total_tokens` divided by that run's `artifact_bytes` (recorded in run.json),
+keyed by cli, model, lens, effort and scope. The estimate is a range, the first
+to third quartile (p25 to p75) of the 20 most recent matching samples times
+this artifact's size, rounded to two significant figures; a single figure
+appears when the samples do not differ. Tokens per byte vary a great deal
+between runs (turns, not size, dominate), so a point would claim precision the
+history does not have. The range is the typical spread, about half of past
+runs, not a bound: backtested on the author's own store it held the next run
+44% of the time, where p10 to p90 held 69% at nearly three times the width. The
+total is the sum of each friend's range. It needs 3 samples of the exact identity; with fewer it
+falls back to 3 of the same cli and model and says so; with fewer still it
+prints `no estimate yet`. The scan reads only the 50 most recent run
+directories and skips anything that is not a readable, regular run.json of the
+expected shape. The estimate never blocks a run and never prompts; `--no-progress`
+skips it along with the rest of the progress output.
+
 Resuming is narrower than it looks. `--resume` takes an orchestrator halt and
 nothing else — a run that ended any other way starts over.
 
@@ -500,18 +590,18 @@ every command in this build:
 
 | Code | Meaning | Reachable today via |
 |---|---|---|
-| `0` | success | a run that reached terminal states with nothing blocked; `afriend doctor` when at least one provider is ready |
-| `1` | gate blocked, or run incomplete | every dispatched friend failed; a `crossexam` that left claims undecided or lost a required friend mid-round; or a `gate` with claims still needing a resolution |
-| `2` | usage/config error | a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
-| `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when no provider is ready |
+| `0` | success | a run that reached terminal states with nothing blocked; `afriend doctor [--profile NAME] [--mode MODE]` when `afriend run` with those flags here would resolve a roster |
+| `1` | gate blocked, or run incomplete | every dispatched friend failed; a `crossexam` that left claims undecided or lost a required friend mid-round; a `crossexam` or `gate` whose critique round had an independent friend fail or no independent friend answer, even with no claims raised; or a `gate` with claims still needing a resolution |
+| `2` | usage/config error | `afriend doctor` when a plain `afriend run` would refuse its roster as a usage or authority error (for example a roster naming an ungranted `uncontrolled` provider); a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
+| `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when a plain `afriend run` would find no usable friend in its effective roster |
 | `10` | needs orchestrator | `--merge orchestrator` halting for merge adjudication; resume with `afriend run --resume` |
 | `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, or `--max-loop-iterations` |
 | `12` | below quorum | `--require-friends N` set, and fewer than `N` friends produced a usable answer this run |
 
 A ceiling outranks every outcome below it, quorum included: a truncated run
 has not evaluated anything, so a CI wrapper can treat `11` as "retry" and `1`
-as "block" without ambiguity. Quorum in turn outranks gate and crossexam
-completeness -- a run below the declared floor has not produced the review
+as "block" without ambiguity. Quorum in turn outranks `gate` and `crossexam`
+completeness -- a run below the declared floor has not delivered the review
 its exit code would otherwise claim, whatever state the few claims it did
 get are in.
 

@@ -1,7 +1,7 @@
 """The friend eval's scorer, checked without a model call.
 
 `scripts/friend_eval.py` scores a live afriend run against the findings
-already known for revision 2 of the design spec. These exercise each scoring
+already known for revision 2 of the vendored design spec. These exercise each scoring
 method and every way a run or a mapping is refused, against two real crossexam
 runs of that artifact (claim records and final states only) and a fake judge.
 
@@ -283,21 +283,13 @@ def test_the_artifact_is_refused_inside_a_git_repository(tmp_path):
         M.materialize(tmp_path / "spec-v2.md")
 
 
-def _history_has_the_artifact():
-    provenance = json.loads(M.PROVENANCE.read_text())
-    ref = f"{provenance['source_commit']}:{provenance['path']}"
-    return subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", ref]).returncode == 0
-
-
-@pytest.mark.skipif(
-    not _history_has_the_artifact(),
-    reason="a shallow clone lacks the commit revision 2 of the spec comes from",
-)
-def test_the_artifact_is_rebuilt_from_git_with_its_recorded_digest(tmp_path, capsys):
+def test_the_artifact_is_copied_with_its_recorded_digest(tmp_path, capsys):
     out = tmp_path / "friend-eval" / "spec-v2.md"
 
     assert M.main(["artifact", "--out", str(out)]) == 0
     provenance = json.loads(M.PROVENANCE.read_text())
+    assert provenance["artifact"] == M.SPEC_V2.name
+    assert out.read_bytes() == M.SPEC_V2.read_bytes()
     assert M.materialize(out) == provenance["sha256"]
     assert len(out.read_text().splitlines()) == provenance["lines"]
     command = capsys.readouterr().out
@@ -305,18 +297,11 @@ def test_the_artifact_is_rebuilt_from_git_with_its_recorded_digest(tmp_path, cap
     assert "--fresh-host-worker" in command
 
 
-@pytest.mark.skipif(
-    not _history_has_the_artifact(),
-    reason="a shallow clone lacks the commit revision 2 of the spec comes from",
-)
-def test_an_artifact_that_no_longer_matches_its_digest_is_refused(tmp_path, monkeypatch):
-    provenance = json.loads(M.PROVENANCE.read_text())
-    provenance["sha256"] = "0" * 64
-    tampered = tmp_path / "provenance.json"
-    tampered.write_text(json.dumps(provenance))
-    monkeypatch.setattr(M, "PROVENANCE", tampered)
+def test_an_artifact_that_no_longer_matches_its_digest_is_refused(tmp_path):
+    edited = tmp_path / "spec-v2.md"
+    edited.write_bytes(M.SPEC_V2.read_bytes() + b"\n")
     out = tmp_path / "out" / "spec-v2.md"
 
     with pytest.raises(M.Unreadable, match="not the recorded"):
-        M.materialize(out)
+        M.materialize(out, source=edited)
     assert not out.exists()

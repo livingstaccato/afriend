@@ -63,7 +63,7 @@ def test_within_deadline_does_not_mutate_the_caller_specs():
 def test_a_disabled_friend_is_announced_once_per_run_not_per_iteration(tmp_path):
     """c-0010. `dropped` was local to `run_rounds`, which a loop calls once
     per iteration -- so the "failed identically twice and is disabled"
-    downgrade was emitted every iteration, where the spec asks for once per
+    downgrade was emitted every iteration, where it should be once per
     run. It now lives on the outcome, seeded from the previous block, exactly
     as `signatures` already was.
     """

@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 import dataclasses
 from dataclasses import dataclass
 import errno
 import hashlib
 import os
 from pathlib import Path
-import subprocess
 import sys
+import threading
 
-from . import childenv, isolation
-from .errors import UsageError
-from .execresolve import git_executable
+from . import gitproc, isolation
+from .errors import AfError, UsageError
 from .jsonio import MAX_JSON_FILE_BYTES
 from .secureio import secure_open_directory, secure_open_read, secure_validate_directory
 from .snapshotvalidation import (
@@ -42,6 +41,8 @@ _SNAPSHOT_FIELDS = frozenset(
         "predecessor",
         "source_path",
         "artifact_bound_to_snapshot",
+        "base_commit",
+        "base_dirty",
     }
 )
 
@@ -52,13 +53,8 @@ def _unavailable(detail: str) -> UsageError:
 
 def _git(repo: Path, *args: str) -> str:
     try:
-        result = subprocess.run(
-            [git_executable(), *isolation.SAFE_GIT_CONFIG, "-C", str(repo), *args],
-            capture_output=True,
-            text=True,
-            env=childenv.protect_executable_search(os.environ),
-        )
-    except OSError as exc:
+        result = gitproc.run_git(repo, *args)
+    except (OSError, AfError) as exc:
         raise _unavailable(str(exc)) from exc
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "git lookup failed"
@@ -169,20 +165,8 @@ def _verify_source_target(artifact: Path, expected: Path) -> None:
 
 def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
     try:
-        result = subprocess.run(
-            [
-                git_executable(),
-                *isolation.SAFE_GIT_CONFIG,
-                "-C",
-                str(repo),
-                "cat-file",
-                "blob",
-                f"{commit}:{relative.as_posix()}",
-            ],
-            capture_output=True,
-            env=childenv.protect_executable_search(os.environ),
-        )
-    except OSError as exc:
+        result = gitproc.run_git_bytes(repo, "cat-file", "blob", f"{commit}:{relative.as_posix()}")
+    except (OSError, AfError) as exc:
         raise UsageError(
             f"cannot create snapshot: cannot read captured artifact blob: {exc}"
         ) from exc
@@ -196,20 +180,8 @@ def _commit_blob(repo: Path, commit: str, relative: Path) -> bytes:
 
 def _resume_commit_blob(repo: Path, commit: str, source_path: str) -> bytes:
     try:
-        result = subprocess.run(
-            [
-                git_executable(),
-                *isolation.SAFE_GIT_CONFIG,
-                "-C",
-                str(repo),
-                "cat-file",
-                "blob",
-                f"{commit}:{source_path}",
-            ],
-            capture_output=True,
-            env=childenv.protect_executable_search(os.environ),
-        )
-    except OSError as exc:
+        result = gitproc.run_git_bytes(repo, "cat-file", "blob", f"{commit}:{source_path}")
+    except (OSError, AfError) as exc:
         raise _unavailable(f"cannot read saved commit artifact: {exc}") from exc
     if result.returncode != 0:
         detail = result.stderr.decode(errors="replace").strip() or "blob is missing"
@@ -227,6 +199,11 @@ class SnapshotIdentity:
     predecessor: str | None = None
     source_path: str | None = None
     artifact_bound_to_snapshot: bool = False
+    # The branch commit the snapshot commit was built on, and whether the
+    # snapshot's tree differs from it. None on runs recorded before these
+    # fields existed (and base_commit is None for an unborn HEAD).
+    base_commit: str | None = None
+    base_dirty: bool | None = None
 
     @classmethod
     def create(
@@ -237,6 +214,7 @@ class SnapshotIdentity:
         *,
         predecessor: str | None = None,
         source_artifact: Path | None = None,
+        abort_event: threading.Event | None = None,
     ) -> SnapshotIdentity:
         if repo_root is not None and not isinstance(repo_root, Path):
             raise UsageError("snapshot repo_root must be a Path or null")
@@ -271,7 +249,13 @@ class SnapshotIdentity:
         if repo_root is not None and source_artifact is not None and relative is None:
             return cls(None, None, None, str(artifact), digest, predecessor)
         captured_repo = repo_root
-        commit = isolation.snapshot_commit(captured_repo) if captured_repo is not None else None
+        commit: str | None = None
+        base_commit: str | None = None
+        base_dirty: bool | None = None
+        if captured_repo is not None:
+            commit, base_commit, base_dirty = isolation.snapshot_commit_with_base(
+                captured_repo, abort_event=abort_event
+            )
         if commit is not None:
             _validate_commit(commit)
             if relative is not None:
@@ -303,6 +287,8 @@ class SnapshotIdentity:
             predecessor,
             relative.as_posix() if relative is not None else None,
             relative is not None,
+            base_commit,
+            base_dirty,
         )
 
     @classmethod
@@ -325,6 +311,8 @@ class SnapshotIdentity:
         artifact_hash = _required_string(raw, "artifact_hash")
         predecessor = _optional_string(raw, "predecessor")
         source_path = _optional_string(raw, "source_path") if "source_path" in raw else None
+        base_commit = _optional_string(raw, "base_commit") if "base_commit" in raw else None
+        base_dirty = None if raw.get("base_dirty") is None else _optional_bool(raw, "base_dirty")
         stored_binding = _optional_bool(raw, "artifact_bound_to_snapshot")
         artifact_bound = source_path is not None if stored_binding is None else stored_binding
         if (repo_text is None) != (commit is None):
@@ -337,6 +325,8 @@ class SnapshotIdentity:
             _validate_commit(commit)
         if tree is not None:
             _validate_commit(tree, "tree")
+        if base_commit is not None:
+            _validate_commit(base_commit, "base_commit")
         if predecessor is not None and (
             COMMIT_RE.fullmatch(predecessor) is None and HASH_RE.fullmatch(predecessor) is None
         ):
@@ -373,6 +363,8 @@ class SnapshotIdentity:
             predecessor,
             source_path,
             artifact_bound,
+            base_commit,
+            base_dirty,
         )
 
     @classmethod
@@ -460,6 +452,8 @@ class SnapshotIdentity:
             "predecessor": self.predecessor,
             "source_path": self.source_path,
             "artifact_bound_to_snapshot": self.artifact_bound_to_snapshot,
+            "base_commit": self.base_commit,
+            "base_dirty": self.base_dirty,
         }
 
 
@@ -470,11 +464,55 @@ def select_snapshot(
     resume_meta: Mapping[str, object] | None,
     *,
     source_artifact: Path | None = None,
+    abort_event: threading.Event | None = None,
 ) -> SnapshotIdentity:
     """Create exactly once for a fresh run; verify exactly once for resume."""
     if resume_meta is not None:
         return SnapshotIdentity.from_meta(resume_meta).verify(frozen)
-    return SnapshotIdentity.create(repo_root, frozen, digest, source_artifact=source_artifact)
+    return SnapshotIdentity.create(
+        repo_root, frozen, digest, source_artifact=source_artifact, abort_event=abort_event
+    )
+
+
+# A history entry may also say which global round first reviewed it. That is
+# a fact about the loop, not about the snapshot, so it stays out of
+# SnapshotIdentity; runs written before it existed simply lack it.
+FIRST_ROUND = "first_round"
+
+
+def _entry_first_round(entry: Mapping[str, object], index: int) -> int | None:
+    value = entry.get(FIRST_ROUND)
+    if value is None:
+        return None
+    if type(value) is not int or value < 1:
+        raise UsageError(
+            f"cannot resume: saved snapshot_history[{index}] {FIRST_ROUND} must be a "
+            "positive integer"
+        )
+    return value
+
+
+def _identity_fields(entry: Mapping[str, object]) -> dict[str, object]:
+    return {key: value for key, value in entry.items() if key != FIRST_ROUND}
+
+
+def history_first_rounds(
+    meta: Mapping[str, object], history: Iterable[SnapshotIdentity]
+) -> list[int | None]:
+    """The saved first round of each `history` entry, or None where unknown.
+
+    A saved value counts only when its entry is the same identity at the same
+    position, so a rewritten history never inherits another revision's round.
+    """
+    saved = meta.get("snapshot_history")
+    rounds: list[int | None] = []
+    for index, identity in enumerate(history):
+        entry = saved[index] if isinstance(saved, list) and index < len(saved) else None
+        if isinstance(entry, Mapping) and _identity_fields(entry) == identity.to_dict():
+            rounds.append(_entry_first_round(entry, index))
+        else:
+            rounds.append(None)
+    return rounds
 
 
 def history_from_meta(
@@ -492,7 +530,8 @@ def history_from_meta(
         if not isinstance(entry, Mapping):
             raise UsageError(f"cannot resume: saved snapshot_history[{index}] must be an object")
         try:
-            history.append(SnapshotIdentity._from_dict(entry))
+            _entry_first_round(entry, index)
+            history.append(SnapshotIdentity._from_dict(_identity_fields(entry)))
         except UsageError as exc:
             raise UsageError(
                 f"cannot resume: saved snapshot_history[{index}] is invalid: {exc}"
@@ -591,12 +630,28 @@ def record_snapshot(
     meta: MutableMapping[str, object],
     current: SnapshotIdentity,
     history: Iterable[SnapshotIdentity],
+    first_rounds: Sequence[int | None] | None = None,
 ) -> None:
-    """Write the snapshot and its history. The nested shape is the only one."""
+    """Write the snapshot and its history. The nested shape is the only one.
+
+    `first_rounds` gives each history entry's first reviewing round; without
+    it, the rounds already saved in `meta` for the same entries are kept.
+    """
     ordered = list(history)
     if not ordered:
         raise UsageError("cannot resume: saved snapshot_history must be a non-empty list")
     _validate_history_chain(ordered, current, repository_scope_mode(meta))
     validate_repository_scope(meta, current, ordered)
+    rounds = list(first_rounds) if first_rounds is not None else None
+    if rounds is None:
+        rounds = history_first_rounds(meta, ordered)
+    if len(rounds) != len(ordered):
+        raise ValueError("first_rounds must name one round per snapshot_history entry")
+    entries: list[dict[str, object]] = []
+    for identity, first_round in zip(ordered, rounds, strict=True):
+        entry = identity.to_dict()
+        if first_round is not None:
+            entry[FIRST_ROUND] = first_round
+        entries.append(entry)
     meta["snapshot"] = current.to_dict()
-    meta["snapshot_history"] = [identity.to_dict() for identity in ordered]
+    meta["snapshot_history"] = entries

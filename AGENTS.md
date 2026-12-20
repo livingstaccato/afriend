@@ -7,7 +7,8 @@ reviewers.
 
 ## Using the tool
 
-Use `$afriend:review` for an explicit product review;
+Use `/afriend:review` (Claude Code) or `$afriend:review` (Codex) for an
+explicit product review;
 the four selectable skills are `review`, `status`, `configure`, and
 `resolve`. Conversational `afriend review` and `afriend status` route to
 focused skills and are not executable aliases: use `afriend run <artifact>`
@@ -16,6 +17,11 @@ for readiness. Use `afriend init --guided` for a no-write setup preview and
 `afriend profiles` for safe named profiles. All four modes -- `report`,
 `crossexam`, `gate`, `loop` -- ship; see
 `src/afriend/assets/entrypoints/review/references/modes.md`.
+`afriend export <run-id-or-path>` prints a finished run as
+`afriend.review-export/1` JSON with ready-to-post Markdown; it only reads the
+run and knows no hosting service. Posting it to a pull or merge request is an
+option the host offers, never a default: see
+`src/afriend/assets/entrypoints/review/references/code-review-export.md`.
 `afriend resume <run-id>` routes to `afriend run --resume <run-id>`, not to
 claim resolution; it requires neither disposition nor evidence.
 
@@ -44,9 +50,10 @@ claim resolution; it requires neither disposition nor evidence.
   `taskkill`, and every adapter binary through a CWD-safe wrapper around
   `shutil.which` — plain `shutil.which`/bare-name `subprocess` calls search
   the current directory before `PATH` on Windows, which a hostile
-  repository checkout could otherwise exploit. `afriend runs prune` remains
-  POSIX-only for now — its deletion machinery uses `dir_fd` directly, not
-  through `secureio.py`.
+  repository checkout could otherwise exploit. `afriend runs prune` keeps
+  its own deletion machinery in `commands/runs.py` rather than going through
+  `secureio.py`: `dir_fd`-chained unlinks on POSIX, and on Windows a
+  name-based walk that never follows a symlink or NTFS junction.
 - `src/afriend/assets/` — canonical package data: runtime
   `adapters/`, `harnesses/`, `lenses/`, plus four `entrypoints/` skills.
 - `plugins/afriend/skills/` — the composite projection: focused
@@ -57,8 +64,7 @@ claim resolution; it requires neither disposition nor evidence.
   `afriends`, a typo reservation. `make version-sync` keeps their versions
   in step with `VERSION`, and the release workflow publishes them after
   `afriend`.
-- `docs/` — prose docs, architecture diagrams, and `design-spec.md`, the
-  approved design whose sections the `§N` markers in `src/` and `tests/` cite.
+- `docs/` — prose docs and architecture diagrams.
 
 ## Working on it
 
@@ -92,7 +98,7 @@ Two gates are especially easy to trip:
 
 Live evals are manual, because each makes real model calls on your own
 logins: `make eval-claude` and `make eval-codex` check which skill a host
-selects (`plugins/afriend/evals/README.md`), and `make eval-friends` checks
+selects (`evals/skill-selection/README.md`), and `make eval-friends` checks
 whether friends find the defects a past review found (`evals/friends/README.md`).
 None is part of `make quality`; their scripts' tests run in `make test` with no
 model call.

@@ -16,10 +16,13 @@ import threading
 from . import (
     childenv,
     cli_homes as cli_homes,
+    egresshint,
+    endpointport,
     execresolve,
     http_transport,
     kimihome as kimihome,
     managedruntime as managedruntime,
+    netpolicy,
     providerruntime,
     sandbox,
 )
@@ -39,7 +42,7 @@ from .trust import check_denied_values, strip_outer_readonly_argv
 
 _DispatchResult = tuple[FriendSpec, Capability, SpawnResult, ExternalToolPolicy]
 
-# Spec §11.3: the runner's own kill deadline must be strictly greater than a
+# The runner's own kill deadline must be strictly greater than a
 # friend's configured --timeout, so a CLI with its own internal timeout
 # (agy --print-timeout, set by build_argv to exactly `spec.timeout` -- see
 # adapters.build_argv) gets the chance to report its own timeout cleanly and
@@ -200,7 +203,7 @@ def _exception_outcome(argv: list[str], exc: BaseException) -> SpawnResult:
 
 
 def _refused_unsandboxed(argv: list[str], spec: FriendSpec, adapter: Adapter) -> SpawnResult:
-    """§12.2's refusal: this friend cannot confine itself and the OS offers
+    """The refusal: this friend cannot confine itself and the OS offers
     no way to confine it.
 
     Refused as a FAILED FRIEND rather than a raised error, deliberately. One
@@ -261,6 +264,114 @@ def failure_summary(reason: str) -> str:
     return sanitized[: STDERR_TAIL_CHARS - 1].rstrip() + "…"
 
 
+def _confined_policy(
+    cwd: Path,
+    adapter: Adapter,
+    setup: providerruntime.ConfinedSetup,
+    child_env: dict[str, str],
+    inputs: tuple[str, ...],
+    private_root: Path,
+    mechanism: str,
+    configured_ports: tuple[int, ...],
+) -> sandbox.SandboxPolicy:
+    """The OS sandbox policy for one confined launch."""
+    # The friend's OWN environment decides its proxy port, so this is
+    # computed from what it will receive.
+    friend_env = {**child_env, **setup.env_overrides}
+    return sandbox.policy_for(
+        cwd,
+        adapter.binary,
+        setup.adapter_reads,
+        adapter.sandbox_write,
+        workdir_writable=not adapter.sandbox_readonly_workdir,
+        runtime_read=inputs + setup.extra_reads,
+        runtime_write=(str(private_root),),
+        net_ports=netpolicy.allowed_ports(friend_env, configured_ports),
+        net_loopback_ports=netpolicy.loopback_ports(friend_env, configured_ports),
+        net_port_ranges=(
+            (netpolicy.ephemeral_range(),)
+            if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP
+            else ()
+        ),
+        mask_paths=setup.mask_paths,
+        mask_keep=setup.mask_keep,
+    )
+
+
+def _ports_of(policy: sandbox.SandboxPolicy) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+    return policy.net_ports, policy.net_port_ranges
+
+
+def _isolates_external_tools(adapter: Adapter, capability: Capability) -> bool:
+    """Whether this launch must run on the runtime's private configuration.
+
+    `isolated-config` is a denial afriend carries out itself, so it has to
+    hold whether or not an OS sandbox wraps the launch.
+    """
+    return adapter.external_tools == "isolated-config" and capability.external_tools == "denied"
+
+
+def _apply_runtime_setup(
+    runtime: providerruntime.ProviderRuntime,
+    adapter: Adapter,
+    child_env: dict[str, str],
+    cwd: Path,
+    executable: str | None,
+    confined_setup: providerruntime.ConfinedSetup | None,
+    *,
+    isolate: bool,
+) -> providerruntime.ConfinedSetup | None:
+    """Apply the runtime's environment, building it first if unconfined.
+
+    Unconfined (--allow-unsandboxed-friend on a host with no sandbox) there
+    is no filesystem policy to build, but an isolating runtime's private
+    configuration is still what makes the external-tool denial true.
+    """
+    if isolate and confined_setup is None:
+        confined_setup = runtime.prepare_confined(
+            adapter,
+            child_env,
+            cwd,
+            executable,
+            childenv.private_root_for(cwd),
+            isolate_external_tools=True,
+        )
+    if confined_setup is not None:
+        child_env.update(confined_setup.env_overrides)
+        for name in confined_setup.env_remove:
+            child_env.pop(name, None)
+    return confined_setup
+
+
+def _dispatch_http(
+    spec: FriendSpec,
+    adapter: Adapter,
+    prompt_file: Path,
+    schema_file: Path,
+    abort_event: threading.Event | None,
+    contract: PayloadContract,
+    provider_policy: ExternalToolPolicy,
+) -> _DispatchResult:
+    """No process to spawn, so none of spawn.py's machinery applies -- see
+    http_transport's module docstring. It returns the same SpawnResult shape,
+    so everything downstream stays transport-agnostic."""
+    authority = enforce(adapter, provider_policy)
+    return (
+        spec,
+        http_transport.capability_for(adapter, authority),
+        http_transport.run_request(
+            adapter,
+            spec,
+            prompt_file,
+            spec.timeout,
+            contract,
+            abort_event=abort_event,
+            schema_file=schema_file,
+        ),
+        provider_policy,
+    )
+
+
 def _dispatch(
     spec: FriendSpec,
     cwd: Path,
@@ -294,7 +405,7 @@ def _dispatch(
     unbounded.
 
     The kill deadline handed to run_process is `spec.timeout + KILL_GRACE_S`,
-    strictly greater than `spec.timeout` itself -- spec §11.3. Adapters with
+    strictly greater than `spec.timeout` itself. Adapters with
     an internal_timeout_flag (agy) have that CLI's OWN timeout set to
     exactly `spec.timeout` by build_argv (see adapters.build_argv), so the
     two deadlines can never collide: the CLI gets the chance to report its
@@ -322,6 +433,7 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
+    network: tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]] = (None, (), ())
     runtime = providerruntime.runtime_for(spec.cli)
     confined_setup: providerruntime.ConfinedSetup | None = None
     if spec.cli == "fake":
@@ -348,23 +460,13 @@ def _dispatch(
         envelope = None
         structured_output = False
     elif registry[spec.cli].transport == "http":
-        # No process to spawn, so none of spawn.py's machinery applies --
-        # see http_transport's module docstring. It returns the same
-        # SpawnResult shape, so everything downstream stays
-        # transport-agnostic.
-        adapter = registry[spec.cli]
-        authority = enforce(adapter, provider_policy)
-        return (
+        return _dispatch_http(
             spec,
-            http_transport.capability_for(adapter, authority),
-            http_transport.run_request(
-                adapter,
-                spec,
-                prompt_file,
-                spec.timeout,
-                contract,
-                abort_event=abort_event,
-            ),
+            registry[spec.cli],
+            prompt_file,
+            schema_file,
+            abort_event,
+            contract,
             provider_policy,
         )
     else:
@@ -407,7 +509,7 @@ def _dispatch(
         # exit 71 from the wrapper. A missing agent CLI is the single most
         # common setup problem this tool has; its message must not degrade
         # because the friend happened to need confinement.
-        # §12.2, for EVERY exec friend and not only the confined ones. A
+        # Applies to EVERY exec friend and not only the confined ones. A
         # read-only flag stops a CLI writing files; it does nothing about
         # what it can read out of its own environment, and an artifact that
         # talks a friend into echoing `env` exfiltrates every token the
@@ -428,8 +530,9 @@ def _dispatch(
         # runs under it -- see the field's comment for why this is per
         # adapter and not blanket.
         self_confines = adapter.is_self_confining
+        isolate = binary_present and _isolates_external_tools(adapter, capability)
         if binary_present and adapter.needs_os_confinement:
-            # §12.2. Two ways in, and they carry different consequences.
+            # Two ways in, and they carry different consequences.
             #
             # A CLI with NO read-only mode enforces nothing on its own, and
             # cwd is not containment -- an artifact telling it to read
@@ -490,20 +593,26 @@ def _dispatch(
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
                 confined_setup = runtime.prepare_confined(
-                    adapter, child_env, cwd, executable, private_root
-                )
-                private_env = childenv.private_dirs(private_root)
-                policy = sandbox.policy_for(
+                    adapter,
+                    child_env,
                     cwd,
-                    adapter.binary,
-                    confined_setup.adapter_reads,
-                    adapter.sandbox_write,
-                    workdir_writable=not adapter.sandbox_readonly_workdir,
-                    runtime_read=inputs + confined_setup.extra_reads,
-                    runtime_write=(str(private_root),),
+                    executable,
+                    private_root,
+                    isolate_external_tools=isolate,
+                )
+                policy = _confined_policy(
+                    cwd,
+                    adapter,
+                    confined_setup,
+                    child_env,
+                    inputs,
+                    private_root,
+                    mechanism,
+                    authority_policy.net_ports_for(spec.cli),
                 )
                 argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
                 os_confined = True
+                network = (netpolicy.egress_for(mechanism), *_ports_of(policy))
                 # Confining the filesystem while handing over every exported
                 # secret would leave the boundary open straight through the
                 # middle: a friend could read another service's token
@@ -531,8 +640,10 @@ def _dispatch(
                 # sandbox cannot reach at all. An earlier version of this
                 # comment said self-confining CLIs were excluded here, which
                 # stopped being true the moment one of them opted in.
-                child_env.update(private_env)
-                child_env.update(confined_setup.env_overrides)
+                child_env.update(childenv.private_dirs(private_root))
+        confined_setup = _apply_runtime_setup(
+            runtime, adapter, child_env, cwd, executable, confined_setup, isolate=isolate
+        )
         # Two things withdraw read-only, and both used to test `spec.cli !=
         # "fake"` and perform the same `dataclasses.replace` separately --
         # while the first also re-looked-up an `adapter` already bound on
@@ -546,7 +657,7 @@ def _dispatch(
         # write-protected but not OS-confined -- the audit artifact asserting
         # the exact property the run had just lost.
         #
-        # §13's extra args: the runner cannot know what an unvalidated flag
+        # Extra args: the runner cannot know what an unvalidated flag
         # does, and it may well have re-enabled writes, so the honest report
         # is that read-only was not verified rather than that the flag the
         # adapter emitted is still in force.
@@ -579,6 +690,9 @@ def _dispatch(
             contract=contract,
             env=child_env,
         )
+        # Before cleanup: a confined kimi's session log is in the home that
+        # cleanup removes. Observational; the runtime never raises from it.
+        outcome.usage_log = runtime.usage_log(confined_setup, outcome.stdout, os.environ)
     finally:
         # Any seeded home holds copied provider keys and tokens, and anything
         # in the sandbox could have copied them anywhere it may write -- which
@@ -595,4 +709,12 @@ def _dispatch(
                 outcome, failure_reason=f"review access failure: {marker}"
             )
     outcome.os_confined = os_confined
+    outcome.network_egress, outcome.allowed_ports, outcome.allowed_port_ranges = network
+    # Read back, never acted on: only the user can widen a later run's ports.
+    endpoint = (
+        endpointport.configured_port(spec.cli, spec.model, os.environ)
+        if outcome.failure_reason is not None and network[0] in egresshint.FILTERED_EGRESS
+        else None
+    )
+    egresshint.annotate(outcome, authority_policy.provider_ports(spec.cli), endpoint)
     return spec, capability, outcome, provider_policy

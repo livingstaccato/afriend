@@ -14,6 +14,7 @@ from . import execresolve
 from .adapters import Adapter, FriendSpec, ModelSource
 from .authority import AuthorityPolicy, enforce as enforce_authority
 from .errors import NoFriendsError, UsageError
+from .hostonly import HostOnlyError, host_only_message, host_would_be_ready
 from .providerconfig import ProviderPolicy
 from .readiness import (
     HOST_ENV_MARKERS as HOST_ENV_MARKERS,
@@ -79,6 +80,70 @@ def mark_host_role(specs: list[FriendSpec], host: str | None) -> list[FriendSpec
         )
         for spec in specs
     ]
+
+
+def _override_specs(
+    overrides: list[dict[str, Any]], registry: dict[str, Adapter], timeout: int
+) -> list[FriendSpec]:
+    """Validate roster-file entries into specs, before any readiness probe."""
+    override_specs: list[FriendSpec] = []
+    seen_names: set[str] = set()
+    for entry in overrides:
+        validate_roster_entry(entry)
+        name = entry["name"]
+        if name in seen_names:
+            # Friend names become path components under the run directory
+            # (see ids.py); two entries sharing a name would silently
+            # clobber each other's output instead of raising.
+            raise UsageError(
+                f"duplicate friend name {name!r} in roster overrides: "
+                "names must be unique because they become output paths"
+            )
+        seen_names.add(name)
+        adapter = registry.get(entry["cli"])
+        if adapter is None:
+            # NOTE for whoever wires a --roster file flag through
+            # `overrides`: this raises NoFriendsError (exit 3) for an
+            # unknown cli, but a config typo is a usage error, not "no
+            # friends available" -- UsageError (exit 2) fits better.
+            # Left unchanged here since fixing it would change this
+            # function's behavior for existing callers/tests; Task 12's
+            # own --friend flag path (cli._specs_from_flags) raises
+            # UsageError directly instead of going through this branch
+            # at all, for exactly this reason.
+            raise NoFriendsError(f"unknown cli in roster: {entry['cli']!r}")
+        default_scope = "repo" if adapter.is_readonly else NO_READONLY_DEFAULT_SCOPE
+        override_specs.append(
+            FriendSpec(
+                name=name,
+                cli=entry["cli"],
+                lens=entry["lens"],
+                model=entry.get("model"),
+                effort=entry.get("effort"),
+                scope=entry.get("scope", default_scope),
+                timeout=entry.get("timeout", timeout),
+                model_source="roster" if entry.get("model") is not None else "cli-default",
+            )
+        )
+    return override_specs
+
+
+def _refuse_if_host_only(
+    registry: dict[str, Adapter],
+    readiness: Mapping[str, Any],
+    host: str | None,
+    message: str | None,
+    assess_kwargs: dict[str, Any],
+) -> None:
+    """Raise `HostOnlyError` when only the excluded host's provider is ready.
+
+    The caller decides what that means for its mode: report runs a fresh
+    host-provider worker, judging modes refuse with host-specific remedies.
+    """
+    if host is None or not host_would_be_ready(registry, readiness, host, **assess_kwargs):
+        return
+    detail = host_only_message(host)
+    raise HostOnlyError(f"{message}; {detail}" if message else detail, host)
 
 
 def _selected_model(
@@ -163,48 +228,7 @@ def resolve(
     # at all: its --friend flag path builds FriendSpecs directly and never
     # calls resolve(overrides=...) -- see cli._specs_from_flags's own
     # docstring.)
-    override_specs: list[FriendSpec] | None = None
-    if overrides:
-        override_specs = []
-        seen_names: set[str] = set()
-        for _index, entry in enumerate(overrides):
-            validate_roster_entry(entry)
-            name = entry["name"]
-            if name in seen_names:
-                # Friend names become path components under the run directory
-                # (see ids.py); two entries sharing a name would silently
-                # clobber each other's output instead of raising.
-                raise UsageError(
-                    f"duplicate friend name {name!r} in roster overrides: "
-                    "names must be unique because they become output paths"
-                )
-            seen_names.add(name)
-            adapter = registry.get(entry["cli"])
-            if adapter is None:
-                # NOTE for whoever wires a --roster file flag through
-                # `overrides`: this raises NoFriendsError (exit 3) for an
-                # unknown cli, but a config typo is a usage error, not "no
-                # friends available" -- UsageError (exit 2) fits better.
-                # Left unchanged here since fixing it would change this
-                # function's behavior for existing callers/tests; Task 12's
-                # own --friend flag path (cli._specs_from_flags) raises
-                # UsageError directly instead of going through this branch
-                # at all, for exactly this reason.
-                raise NoFriendsError(f"unknown cli in roster: {entry['cli']!r}")
-            default_scope = "repo" if adapter.is_readonly else NO_READONLY_DEFAULT_SCOPE
-            override_specs.append(
-                FriendSpec(
-                    name=name,
-                    cli=entry["cli"],
-                    lens=entry["lens"],
-                    model=entry.get("model"),
-                    effort=entry.get("effort"),
-                    scope=entry.get("scope", default_scope),
-                    timeout=entry.get("timeout", timeout),
-                    model_source="roster" if entry.get("model") is not None else "cli-default",
-                )
-            )
-
+    override_specs = _override_specs(overrides, registry, timeout) if overrides else None
     # An explicitly named roster is still subject to provider authority.
     # Decide that from declarations before readiness performs any executable
     # or endpoint probes, and surface PolicyError directly rather than
@@ -213,16 +237,19 @@ def resolve(
         for spec in override_specs:
             enforce_authority(registry[spec.cli], authority_policy.for_provider(spec.cli))
 
+    assess_kwargs: dict[str, Any] = {
+        "provider_policy": provider_policy or ProviderPolicy({}),
+        "env": env,
+        "which": which,
+        "probe": probe,
+        "enforce": enforce,
+        "authority_policy": authority_policy,
+    }
     readiness = assess_all(
         registry,
-        provider_policy or ProviderPolicy({}),
-        env=env,
-        which=which,
-        probe=probe,
         include_self=effective_include_self,
         host_provider=host_provider,
-        enforce=enforce,
-        authority_policy=authority_policy,
+        **assess_kwargs,
     )
     if override_specs is not None:
         specs = []
@@ -244,9 +271,12 @@ def resolve(
             )
             specs.append(replace(spec, model=model, model_source=source))
         if not specs:
-            raise NoFriendsError(
-                "no usable friends from roster after readiness filtering: " + "; ".join(rejected)
+            message = "no usable friends from roster after readiness filtering: " + "; ".join(
+                rejected
             )
+            if host is not None and any(spec.cli == host for spec in override_specs):
+                _refuse_if_host_only(registry, readiness, host, message, assess_kwargs)
+            raise NoFriendsError(message)
         if rejected and notes is not None:
             # A PARTIAL rejection used to be discarded: `rejected` was read
             # only when every entry failed, so a roster that named two friends
@@ -269,9 +299,11 @@ def resolve(
         )
     ]
     if not available:
+        _refuse_if_host_only(registry, readiness, host, None, assess_kwargs)
+        others = ", ".join(name for name in sorted(registry) if name not in {host, "fake"})
         raise NoFriendsError(
-            "no usable friends found. Install a second agent CLI "
-            "(codex, agy, opencode, pi, kimi) or pass --include-self."
+            f"no usable friends found. Install or enable an agent CLI ({others}), "
+            "or pass --include-self to add the host as an advisory friend."
         )
     if not lenses:
         # available is non-empty here, so lenses[index % len(lenses)] below

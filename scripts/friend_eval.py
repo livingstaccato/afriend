@@ -3,18 +3,19 @@
 
 The activation evals ask whether a host selects the right skill. This asks
 whether the friends find real defects, by replaying a review that already
-happened: revision 2 of this repository's design spec was reviewed by
-independent friends, and revision 3's section 19 records every finding and how
-it was settled. That record is evals/friends/ground-truth.json -- 21 review
-findings, and 13 items of v2's own backlog that v3 folded in.
+happened: revision 2 of this project's design spec was reviewed by
+independent friends, and revision 3's section 19 recorded every finding and how
+it was settled. Revision 2 is kept as evals/friends/spec-v2.md, and that record
+is evals/friends/ground-truth.json -- 21 review findings, and 13 items of v2's
+own backlog that v3 folded in.
 
     scripts/friend_eval.py artifact --out /tmp/friend-eval/spec-v2.md
     <run the afriend command it prints>
     scripts/friend_eval.py score /tmp/friend-eval/runs --method 3
 
 The artifact must sit outside any git repository. Inside this checkout the
-friends would get repository scope, and the repository holds revision 3: the
-answers.
+friends would get repository scope, and the repository holds the ground truth:
+the answers.
 
 Every claim the run left standing, or rejected, lands in one class:
 
@@ -62,6 +63,7 @@ REPO = Path(__file__).resolve().parents[1]
 FRIEND_EVAL = REPO / "evals" / "friends"
 GROUND_TRUTH = FRIEND_EVAL / "ground-truth.json"
 PROVENANCE = FRIEND_EVAL / "provenance.json"
+SPEC_V2 = FRIEND_EVAL / "spec-v2.md"
 # The roster the ground truth's review used, one lens per provider family.
 ROSTER = ("codex:spec-vs-reality", "agy:security", "claude:assumptions")
 EXTERNAL_TOOLS = "agy"
@@ -392,23 +394,23 @@ def _inside_git_worktree(path: Path) -> bool:
     return proc.stdout.strip() == "true"
 
 
-def materialize(out: Path) -> str:
-    """Write revision 2 of the spec from git history, verified by digest."""
+def materialize(out: Path, source: Path = SPEC_V2) -> str:
+    """Copy revision 2 of the spec to `out`, verified by its recorded digest."""
     if _inside_git_worktree(out.parent):
         raise Unreadable(
             f"{out} is inside a git repository, so friends would get repository scope; "
             "write the artifact outside any repository"
         )
     provenance = json.loads(PROVENANCE.read_text(encoding="utf-8"))
-    ref = f"{provenance['source_commit']}:{provenance['path']}"
-    proc = subprocess.run(["git", "-C", str(REPO), "show", ref], capture_output=True, check=False)
-    if proc.returncode != 0:
-        raise Unreadable(f"git cannot show {ref}; a shallow clone lacks it (git fetch --unshallow)")
-    digest = hashlib.sha256(proc.stdout).hexdigest()
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        raise Unreadable(f"cannot read {source}: {exc.strerror}") from exc
+    digest = hashlib.sha256(data).hexdigest()
     if digest != provenance["sha256"]:
-        raise Unreadable(f"{ref} hashes to {digest}, not the recorded {provenance['sha256']}")
+        raise Unreadable(f"{source} hashes to {digest}, not the recorded {provenance['sha256']}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(proc.stdout)
+    out.write_bytes(data)
     return digest
 
 
@@ -518,7 +520,9 @@ def _score(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description="Score an afriend run against known findings.")
     commands = parser.add_subparsers(dest="command", required=True)
-    artifact = commands.add_parser("artifact", help="write the spec under review from git")
+    artifact = commands.add_parser(
+        "artifact", help="copy the spec under review out of the repository"
+    )
     artifact.add_argument("--out", type=Path, required=True)
     template = commands.add_parser("template", help="write a mapping for a person (method 2)")
     template.add_argument("run", type=Path)

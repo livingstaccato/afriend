@@ -121,6 +121,14 @@ where = "message.stopReason"
 equals = "error"
 field = "message.errorMessage"
 
+# Why the last assistant turn ended, read only to explain a stream with no
+# answer (see pi.toml: omp is pi's fork and writes the same message_end).
+[[envelope.stop_rules]]
+type = "message_end"
+where = "message.role"
+equals = "assistant"
+field = "message.stopReason"
+
 # Text-mode fallback when invoked without --output-schema: assistant text
 # blocks on a settled stop turn (same stopReason == "stop" gate as pi.toml so
 # aborted or truncated turns cannot smuggle a partial answer). Declared BEFORE
@@ -155,7 +163,7 @@ high = ["--thinking", "high"]
 xhigh = ["--thinking", "xhigh"]
 max = ["--thinking", "max"]
 
-# §14 auth markers, captured live from omp v19.8.2 without touching real
+# Auth markers, captured live from omp v19.8.2 without touching real
 # credentials:
 #
 #   Credential-free state (empty PI_CODING_AGENT_DIR with explicit --model):
@@ -188,7 +196,7 @@ provider_error_contains = [
 ]
 remediation = "authenticate omp (interactive `omp`, then /login; or configure ~/.omp/agent/models.yml / agent.db); credentials stored in shell environment variables need --pass-env"
 
-# §12.2: omp's --tools allowlist confines WRITES only (the read probe read
+# omp's --tools allowlist confines WRITES only (the read probe read
 # /etc/hostname), so it runs under OS confinement with a read-only workdir.
 #
 # ~/.omp/agent is NOT mounted into the sandbox: omp opens SQLite WAL databases
@@ -224,3 +232,21 @@ pass = [
   "GOOGLE_VERTEX_LOCATION",
   "GOOGLE_APPLICATION_CREDENTIALS",
 ]
+
+# Token usage: `message.usage` on every `turn_end`, one per model call,
+# summed -- the same event pi uses. Captured live from omp 19.8.2 on
+# 2026-12-19 (tests/fixtures/omp_turn_end_usage.ndjson, two runs of the same
+# prompt minutes apart). The second run settles what `input` means:
+#   {"input":2049,"output":34,"cacheRead":84784,"cacheWrite":0,
+#    "totalTokens":86867,"reasoningTokens":32}
+# 2049 + 34 + 84784 = 86867, so `input` excludes the cache, as in pi, and
+# reasoning is inside `output` (32 of 34). omp names it `reasoningTokens`
+# where pi says `reasoning`.
+[usage]
+match_field = "type"
+match = "turn_end"
+input = ["message.usage.input", "message.usage.cacheRead", "message.usage.cacheWrite"]
+cache_read = ["message.usage.cacheRead"]
+output = ["message.usage.output"]
+reasoning = ["message.usage.reasoningTokens"]
+count_turns = true

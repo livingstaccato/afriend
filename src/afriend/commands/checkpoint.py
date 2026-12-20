@@ -53,7 +53,12 @@ def normalize_resume_report_state(meta: dict[str, Any]) -> dict[str, object]:
         if type(notes) is not list or any(type(note) is not str for note in notes):
             raise UsageError("cannot resume: saved amendment_notes must be a list of strings")
         normalized["amendment_notes"] = list(notes)
-    for field in ("incomplete", "halted_round_dry", "halted_round_failed"):
+    for field in (
+        "incomplete",
+        "halted_round_dry",
+        "halted_round_failed",
+        "halted_critique_incomplete",
+    ):
         if field in meta:
             if type(meta[field]) is not bool:
                 raise UsageError(f"cannot resume: saved {field} must be a boolean")
@@ -86,16 +91,37 @@ def normalize_repeat_tracker(value: object) -> dict[str, object]:
     return normalized
 
 
+# The saved lifecycle states `afriend run --resume` accepts: a halt waiting for
+# the orchestrator, or a response that was being (or had been) applied when the
+# process died. `afriend status` reads this too, so it never suggests a resume
+# that this check would refuse.
+RESUMABLE_LIFECYCLES = frozenset(
+    {"waiting-for-orchestrator", "response-applying", "response-applied"}
+)
+
+
+def is_resumable(meta: dict[str, Any]) -> bool:
+    """Whether a run.json's lifecycle is one `run --resume` would accept."""
+    lifecycle = meta.get("lifecycle_state")
+    return isinstance(lifecycle, str) and lifecycle in RESUMABLE_LIFECYCLES
+
+
+def interrupted_next_step(run_id: str, resumable: bool) -> str:
+    """What to do about a run whose writer died before finishing."""
+    if resumable:
+        return f"next action: afriend run --resume {run_id}"
+    return (
+        "next action: run the review again with `afriend run` (it left no checkpoint "
+        "`afriend run --resume` accepts); `afriend doctor --gc` removes the abandoned run"
+    )
+
+
 def validate_lifecycle_and_snapshot(meta: dict[str, Any], *, run_dir: Path) -> None:
     lifecycle = meta.get("lifecycle_state")
     # `in` against a set raises TypeError on an unhashable value, and this
     # reads a hostile run.json, so the type is checked before membership: a
     # saved `lifecycle_state` of `[]` must be refused, not crash.
-    if not isinstance(lifecycle, str) or lifecycle not in {
-        "waiting-for-orchestrator",
-        "response-applying",
-        "response-applied",
-    }:
+    if not isinstance(lifecycle, str) or lifecycle not in RESUMABLE_LIFECYCLES:
         raise UsageError(
             "cannot resume: saved lifecycle_state must be waiting-for-orchestrator "
             "or a response-applying/response-applied recovery state"

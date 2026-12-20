@@ -123,15 +123,15 @@ def _child_exited(process: subprocess.Popen[bytes]) -> bool:
 GRACE_SECONDS = 10
 KILL_GRACE_SECONDS = 5
 # The exit code this runner deliberately sets when it terminates a friend's
-# Job Object on Windows after its answer already looked complete. POSIX
-# distinguishes "we killed it" from "it failed on its own" by sign --
-# `_terminate_group`'s SIGTERM/SIGKILL produce a negative returncode, which a
-# friend's own exit code never is. Windows has no such convention:
-# `TerminateJobObject`'s exit code is whatever this process chooses to pass,
-# and Python reports exactly that once `process.wait()` is called. This
-# value is picked to be one no real CLI plausibly exits with on its own, so
-# `killed_after_answering` below can match on it the same way the POSIX path
-# matches on a negative sign.
+# Job Object on Windows after its answer already looked complete. Both
+# platforms primarily record whether the runner initiated the stop
+# (`killed_by_runner`); on POSIX that alone decides it, because a CLI that
+# handles SIGTERM exits with a code of its own choosing (143, 130, 1), so the
+# sign of the returncode cannot. On Windows `TerminateJobObject`'s exit code
+# is whatever this process chooses to pass, and Python reports exactly that
+# once `process.wait()` is called. This value is picked to be one no real
+# CLI plausibly exits with on its own, so `killed_after_answering` below can
+# match on it as a second, independent signal.
 WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE = 0x2F1A5EED
 # Per-stream ceiling on what one friend may make this process hold. The
 # timeout bounds how LONG a friend runs; without this, nothing bounds how
@@ -149,6 +149,13 @@ WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE = 0x2F1A5EED
 # ceiling exists for the friend that loops, and one looping friend costs
 # 64MiB, not 512.
 MAX_OUTPUT_BYTES = 32 * 1024 * 1024
+# The largest persisted capture a stream under MAX_OUTPUT_BYTES can produce.
+# The pumps decode with errors="replace", so every invalid input byte becomes
+# U+FFFD -- three bytes once re-encoded as UTF-8. A friend emitting ~11 MiB
+# of non-UTF-8 output therefore persists a ~33 MiB capture, and any re-read
+# of a capture bounded by the raw-byte ceiling rejects a file this module
+# legitimately produced.
+MAX_CAPTURE_BYTES = 3 * MAX_OUTPUT_BYTES
 
 
 @dataclass
@@ -181,6 +188,28 @@ class SpawnResult:
     # True only when dispatch successfully wrapped this executable in an OS
     # confinement command. Read-only CLI flags are a separate guarantee.
     os_confined: bool = False
+    # How an OS-confined friend's network was filtered (netpolicy's
+    # `network_egress` values) and the TCP ports it could connect to.
+    # Recorded per friend because the ports depend on its own proxy and
+    # provider configuration.
+    network_egress: str | None = None
+    allowed_ports: tuple[int, ...] = ()
+    allowed_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Ports outside that set which a FAILED filtered friend's own error names
+    # as refused (egresshint). Advice for the report; it widens nothing.
+    blocked_ports: tuple[int, ...] = ()
+    # "config" when blocked_ports is the configured endpoint's port standing
+    # in for an error that named none (egresshint.from_config); else "".
+    blocked_ports_source: str = ""
+    # The provider's own configured ports at dispatch, so the hint's
+    # `providers set-ports` (which replaces the list) can keep them.
+    provider_ports: tuple[int, ...] = ()
+    # Token-usage events the CLI wrote somewhere other than stdout -- kimi's
+    # session log (see sessionusage) -- collected before its home is removed.
+    usage_log: str = ""
+    # Why the friend likely read only part of its prompt (an ollama context
+    # window that cut it), or None. Recorded as a run downgrade.
+    input_truncated: str | None = None
 
 
 def _early_failure(
@@ -562,6 +591,17 @@ def _reap_and_drain(
             # merely because rundown was slow.
             orphans_suspected = True
     else:
+        # The same question as the Windows branch above, for the same
+        # reason: a CLI that traps the SIGTERM sent below and exits 143,
+        # 130 or 1 chooses an exit status that is our signal's doing, not
+        # its verdict. poll() also reaps a friend that already exited on
+        # its own, so that friend keeps its real code. One window stays
+        # open: a friend that exits on its own between this poll() and the
+        # group signal below is counted as stopped by the runner. POSIX has
+        # no atomic "signal only if still running" (a zombie accepts the
+        # signal), so it is bounded rather than closed; it can only matter
+        # for a friend whose answer was already complete and validated.
+        killed_by_runner = process.poll() is None
         orphans_suspected = _terminate_group(process, launched.pgid)
         if process.returncode is None:
             with contextlib.suppress(subprocess.TimeoutExpired):
@@ -720,13 +760,14 @@ def _assemble_result(
     # A friend we stopped ourselves cannot be judged by its exit code: the
     # code IS our signal. `answered` means the wait loop broke because the
     # answer was already complete, and the group sweep in `_reap_and_drain`
-    # then killed a still-running process -- so a negative (signal) code here
-    # is this module's own doing, not the friend's verdict. Reporting it as
-    # `exit -15` discarded a payload that had already normalized successfully,
-    # turning agy's answer-then-hang path from a slow success into a fast
-    # failure. Restricted to negative codes on purpose: a friend that
-    # exited nonzero ON ITS OWN in the same instant is still a failure, and
-    # that is a real exit status rather than a signal we sent.
+    # then killed a still-running process -- so the resulting code (-15, or
+    # 143/130/1 from a CLI that handles SIGTERM) is this module's own doing,
+    # not the friend's verdict. Reporting it as `exit -15` discarded a
+    # payload that had already normalized successfully, turning agy's
+    # answer-then-hang path from a slow success into a fast failure.
+    # Restricted to `killed_by_runner` on purpose: a friend that exited
+    # nonzero ON ITS OWN before cleanup began is still a failure, and that
+    # is a real exit status rather than a signal we sent.
     #
     # Windows has no negative-return-code-means-signalled convention. Its
     # primary signal is `killed_by_runner`, captured in `_reap_and_drain`
@@ -753,9 +794,12 @@ def _assemble_result(
             or process.returncode in (None, WINDOWS_KILLED_AFTER_ANSWER_EXIT_CODE)
         )
     else:
-        killed_after_answering = (
-            monitor.answered and process.returncode is not None and process.returncode < 0
-        )
+        # Any status at all once the runner initiated the stop: a CLI that
+        # handles SIGTERM exits with a code of its choosing rather than a
+        # negative one. A friend that exited nonzero before cleanup began
+        # is still judged by its own code (see the one race window noted
+        # in `_reap_and_drain`).
+        killed_after_answering = monitor.answered and reap.killed_by_runner
     if process.returncode != 0 and not killed_after_answering:
         failure_reason = f"exit {process.returncode}"
     elif not result.succeeded:

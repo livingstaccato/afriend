@@ -1,4 +1,4 @@
-"""Tests for the halt/resume handshake (spec §4.2).
+"""Tests for the halt/resume handshake.
 
 Weighted toward validating the response, because that file arrives from
 another process and its ids become permanent ledger records. Every rejection

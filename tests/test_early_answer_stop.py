@@ -1,4 +1,4 @@
-"""Waiting for a friend that has already answered (§11.3).
+"""Waiting for a friend that has already answered.
 
 agy, on its error path, writes its JSON and then does not exit until its own
 `--print-timeout` elapses. Measured across seven cross-examinations: eleven
@@ -9,6 +9,7 @@ to twelve minutes of waiting for an answer already sitting in the pipe.
 
 import json
 import sys
+import threading
 import time
 
 import pytest
@@ -210,3 +211,95 @@ def test_the_check_does_not_read_more_of_the_buffer_as_it_grows(monkeypatch):
 
     assert seen and max(seen) <= TERMINAL_SCAN_BYTES
     assert max(seen) < len(huge)
+
+
+def _success_payload() -> str:
+    answer = json.dumps(
+        {
+            "findings": [
+                {
+                    "severity": "high",
+                    "claim": "a real finding",
+                    "location": "x.py:1",
+                    "evidence": "e",
+                    "failure_scenario": "f",
+                    "suggested_fix": "s",
+                }
+            ],
+            "no_findings": None,
+        }
+    )
+    return json.dumps({"status": "SUCCESS", "response": answer})
+
+
+@pytest.mark.posix_only(reason="installs a SIGTERM handler; Windows terminates via Job Objects")
+def test_an_answer_survives_a_cli_that_handles_our_sigterm_and_exits_nonzero(tmp_path):
+    """Node- and Python-based CLIs commonly catch SIGTERM and exit 143 (or
+    130, or 1) instead of dying of the signal. The runner sent that SIGTERM
+    after the answer was complete, so the exit status is the runner's own
+    doing -- accepting only negative codes discarded a finished answer as
+    `failed: exit 143`."""
+    script = (
+        "import signal,sys,time\n"
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))\n"
+        f"sys.stdout.write({json.dumps(_success_payload())});sys.stdout.flush()\n"
+        "time.sleep(60)\n"
+    )
+    outcome = spawn.run_process(
+        [sys.executable, "-c", script], None, 45, tmp_path, envelope=JSON_PATH
+    )
+    assert outcome.stopped_after_answer is True
+    assert outcome.exit_code == 143
+    assert outcome.result.succeeded is True
+    assert outcome.failure_reason is None, outcome.failure_reason
+
+
+def _assemble(tmp_path, returncode, *, killed_by_runner):
+    """Drive `_assemble_result` with a process the runner did or did not stop."""
+
+    class _Exited:
+        pass
+
+    process = _Exited()
+    process.returncode = returncode
+    pumps = spawn._PumpState(
+        stdout_chunks=[_success_payload()],
+        stderr_chunks=[],
+        stdout_overflow=threading.Event(),
+        stderr_overflow=threading.Event(),
+        stdout_failed=threading.Event(),
+        stderr_failed=threading.Event(),
+        stop_event=threading.Event(),
+        threads=(),
+        started_threads=[],
+    )
+    return spawn._assemble_result(
+        ["friend"],
+        process,
+        pumps,
+        spawn._MonitorOutcome(timed_out=False, aborted=False, answered=True),
+        spawn._ReapOutcome(orphans_suspected=False, killed_by_runner=killed_by_runner),
+        time.monotonic(),
+        envelope=JSON_PATH,
+        structured_output=False,
+        contract=spawn.CLAIM_CONTRACT,
+        max_output_bytes=spawn.MAX_OUTPUT_BYTES,
+    )
+
+
+@pytest.mark.posix_only(reason="the POSIX branch of killed_after_answering")
+@pytest.mark.parametrize("returncode", [143, 130, 1, -15])
+def test_any_exit_status_is_accepted_after_the_runner_stopped_an_answered_friend(
+    tmp_path, returncode
+):
+    outcome = _assemble(tmp_path, returncode, killed_by_runner=True)
+    assert outcome.failure_reason is None, outcome.failure_reason
+
+
+@pytest.mark.posix_only(reason="the POSIX branch of killed_after_answering")
+@pytest.mark.parametrize("returncode", [143, 1])
+def test_a_nonzero_exit_the_runner_did_not_cause_is_still_a_failure(tmp_path, returncode):
+    """The friend had already exited on its own when cleanup began: its
+    exit status is its own verdict, answer or not."""
+    outcome = _assemble(tmp_path, returncode, killed_by_runner=False)
+    assert outcome.failure_reason == f"exit {returncode}"

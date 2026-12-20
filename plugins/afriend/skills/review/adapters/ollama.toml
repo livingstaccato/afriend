@@ -9,18 +9,42 @@ readonly_argv = []
 schema_flag = ""
 model_flag = ""
 internal_timeout_flag = ""
-effort_kind = "none"
-# This transport does not invoke `ollama run`. The repository's actual
-# `/api/generate` request body contains only `model`, `prompt`, and
-# `stream=false`; it has no tools field. That request shape—not HTTP as a
-# transport—is the authority boundary declared here.
+# Output schema: `/api/generate`'s `format` field takes a JSON schema and
+# constrains decoding to it. Measured against ollama 0.32.14 on 2026-12-19
+# with qwen3:0.6b and a verdicts schema: the reply's `response` was exactly
+# {"verdicts": [{"claim_id": "c-1", "verdict": "disagree"}]}. afriend sends
+# the round's own schema file there, so the schema is `enforced`.
+request_schema_field = "format"
+# Effort is the request's `think` field. Measured against 0.32.14: it takes
+# true/false or "low"/"medium"/"high"/"max"; `"bogus"` is refused (HTTP 400,
+# 'invalid think value: "bogus" (must be "high", "medium", "low", "max",
+# true, or false)'), and so is any thinking value for a model without
+# thinking (qwen2.5:1.5b: '"qwen2.5:1.5b" does not support thinking').
+# `false` is accepted by every model. The endpoint refuses what it cannot
+# honour, so effort is `native`. How finely a model distinguishes the levels
+# is the model's business: qwen3 thinks at "high" and at true alike.
+request_effort_field = "think"
+# Whether a model thinks at all is per model, so presets leave ollama alone:
+# `cheap` would otherwise fail every friend on a model without thinking.
+effort_presets = false
+effort_kind = "native"
+# This transport does not invoke `ollama run`. The `/api/generate` request
+# body holds `model`, `prompt`, `stream=false` and, as declared above,
+# `format` and `think`; it has no tools field. That request shape -- not HTTP
+# as a transport -- is the authority boundary declared here.
 external_tools = "none"
 deny_external_tools_argv = []
 external_tool_sources = ["POST /api/generate request body"]
 
+# One JSON literal per level: the value `think` carries.
 [effort]
+off = ["false"]
+low = ['"low"']
+medium = ['"medium"']
+high = ['"high"']
+max = ['"max"']
 
-# §14. ollama was listed for a long time as "no auth marker captured yet",
+# ollama was listed for a long time as "no auth marker captured yet",
 # alongside the CLIs whose markers genuinely had to be observed. That was a
 # category error: a local ollama has no credentials, so there is no auth
 # failure to capture from it, and waiting for one meant waiting forever.
@@ -39,3 +63,24 @@ external_tool_sources = ["POST /api/generate request body"]
 [auth]
 exit_codes = [401, 403]
 remediation = "the endpoint requires authentication; ollama itself holds no credentials, so the token belongs to whatever proxy fronts it"
+
+# Token usage: `prompt_eval_count` (input) and `eval_count` (output) on the
+# reply, captured from ollama 0.32.14 on 2026-12-19
+# (tests/fixtures/ollama_generate_schema_think.json). The same prompt sent
+# twice reported prompt_eval_count 49 both times, so the count is the whole
+# prompt even when ollama reuses its cache; no cache figure is reported.
+# Thinking is inside eval_count (qwen3, same prompt: 131 with think=true,
+# 9 with think=false) and is not reported separately.
+#
+# prompt_eval_count is also how a cut prompt is noticed. ollama silently
+# truncates a prompt longer than the model's context to about half of it
+# (server log: "truncating input prompt" limit=2050 prompt=4719 with the
+# default 4096 context), and the reply says nothing else
+# (tests/fixtures/ollama_generate_truncated.json). http_transport's
+# input_truncation records a run downgrade when the count is too small for
+# the prompt's length. A heuristic calibrated on English: densely tokenized
+# text (CJK prose, symbol-heavy code) cut in half can still pass, so no
+# downgrade is not proof the whole prompt was read.
+[usage]
+input = ["prompt_eval_count"]
+output = ["eval_count"]

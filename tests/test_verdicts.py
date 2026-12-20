@@ -1,12 +1,12 @@
-"""Tests for §7.1's decision table: who judges, quorum, and what settles.
+"""Tests for the decision table: who judges, quorum, and what settles.
 
-Weighted toward the rule the design got wrong before, because it is the one
+Weighted toward the rule an earlier design got wrong, because it is the one
 a plausible-looking rewrite would reintroduce: the originator must not be
 dispositive, or `settled-refuted` becomes unreachable for every claim in
 every roster.
 
-The rest of the state machine -- §7.2's discard rule and downgrades, §6.1
-successors, §7.3 termination -- lives in test_verdicts_lifecycle.py.
+The rest of the state machine -- the discard rule and downgrades, amendment
+successors, termination -- lives in test_verdicts_lifecycle.py.
 """
 
 from test_merge import chained_alias_records
@@ -182,7 +182,7 @@ def test_non_dispositive_verdicts_never_reach_quorum():
 
 def test_below_quorum_with_a_missing_required_friend_is_incomplete():
     """Distinct from unproven: judges declining to decide is a different
-    problem from a judge never reporting at all (§7.2's M12 rule)."""
+    problem from a judge never reporting at all."""
     state = verdicts.state_for(
         claim(),
         [verdict("claude-security", "upheld")],

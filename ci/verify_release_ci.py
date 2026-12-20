@@ -16,7 +16,6 @@ REQUIRED_STEPS = {
     "quality (3.12)": ("pytest", "assert containment tests ran"),
     "quality (3.13)": (
         "pytest",
-        "friend-eval provenance",
         "mutation-probe",
         "assert containment tests ran",
     ),

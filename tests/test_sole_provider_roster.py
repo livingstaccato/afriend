@@ -167,8 +167,9 @@ def test_the_fanned_roster_survives_a_round_trip_through_run_metadata(only_codex
 
 @pytest.fixture
 def codex_host_and_claude(monkeypatch, tmp_path):
-    """The layout most operators actually have: codex hosting the session
-    (advisory, non-independent) and exactly one other ready provider."""
+    """A host (codex here; every host follows the same rule) plus exactly one
+    other ready provider. With --include-self the host is advisory and
+    non-independent."""
     registry = adapters.load_adapters(ADAPTER_DIR)
     echo = _echo(tmp_path)
     monkeypatch.setattr(
@@ -202,7 +203,14 @@ def test_an_advisory_host_does_not_count_towards_the_two_sessions(codex_host_and
     operator loops. The gate has to count independent workers.
     """
     resolved, _specs = friends_module.roster_for_run(
-        _args(tmp_path, "--mode", "crossexam", "--qualification-policy", "distinct-sessions"),
+        _args(
+            tmp_path,
+            "--mode",
+            "crossexam",
+            "--qualification-policy",
+            "distinct-sessions",
+            "--include-self",
+        ),
         codex_host_and_claude,
         None,
         [],

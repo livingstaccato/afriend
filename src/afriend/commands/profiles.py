@@ -5,7 +5,9 @@ from collections.abc import Mapping
 import json
 
 from .. import reviewprofiles, sessionconfig
+from ..adapters import load_adapters
 from ..errors import UsageError
+from ..paths import ADAPTER_DIR
 
 _SETTING_NAMES = (
     "mode",
@@ -27,6 +29,18 @@ def _settings(args: argparse.Namespace) -> dict[str, object]:
     }
     if args.lens is not None:
         values["lenses"] = args.lens
+    if getattr(args, "allow_external_tools", None) is not None:
+        values["allow_external_tools"] = list(args.allow_external_tools)
+    elif getattr(args, "no_external_tools", False):
+        values["allow_external_tools"] = []
+    granted = values.get("allow_external_tools")
+    if isinstance(granted, list) and granted:
+        known = load_adapters(ADAPTER_DIR)
+        unknown = sorted(set(granted) - set(known))
+        if unknown:
+            raise UsageError(
+                f"--allow-external-tools names unknown provider(s) {unknown}; known: {sorted(known)}"
+            )
     return values
 
 

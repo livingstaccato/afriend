@@ -1,1 +1,7 @@
-{"source_commit":"8d82922dc3604a517a35094505a1b86c2a682757","path":"docs/superpowers/specs/2026-08-22-adversarial-friends-design.md","revision":"parent of 9513b49 (v2)","sha256":"389ce19a2fc7db679499daf89a006ef10b07c4081ebde87da803f6082727628d","lines":742}
+{
+  "artifact": "spec-v2.md",
+  "sha256": "389ce19a2fc7db679499daf89a006ef10b07c4081ebde87da803f6082727628d",
+  "lines": 742,
+  "revision": "revision 2 of the adversarial-friends design spec",
+  "history": "copied verbatim from docs/superpowers/specs/2026-08-22-adversarial-friends-design.md at commit 8d82922dc3604a517a35094505a1b86c2a682757 (the parent of 9513b49, which wrote revision 3), before that path left the repository; the commit ids name the history as it was then and need not resolve"
+}

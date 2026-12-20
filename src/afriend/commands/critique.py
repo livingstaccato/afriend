@@ -21,6 +21,7 @@ from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import DENY_ALL, AuthorityPolicy
 from ..dispatch import argv_size_warning
 from ..failures import RepeatTracker
+from ..guarantees import effort_report_for
 from ..ids import format_claim_id
 from ..ledger import Alias, Claim
 from ..merge import exact_merge
@@ -40,6 +41,7 @@ from ..rounds import (
 from ..runstore import RunStore
 from ..spawn import SpawnResult
 from ..themes import ThemeProposal, classify_novel
+from ..usage import spec_for
 
 
 @dataclass
@@ -76,6 +78,23 @@ class CritiqueOutcome:
     produced_new_themes: bool = False
     produced_new_independent_themes: bool = False
     theme_proposals: list[ThemeProposal] = field(default_factory=list)
+    # An independent friend failed outright, as opposed to producing
+    # unparseable output that an orchestrator extraction halt may still read.
+    independent_hard_failed: bool = False
+    independent_extraction_pending: bool = False
+
+    @property
+    def independent_incomplete(self) -> bool:
+        """Whether this round lacks a complete independent review.
+
+        True when an independent friend failed beyond rescue, or when no
+        independent friend answered (an advisory host alone does not count).
+        Judging modes carry this into the terminal outcome even when the
+        round produced no claims and so no judging round ever runs.
+        """
+        return self.independent_hard_failed or not (
+            self.independent_any_success or self.independent_extraction_pending
+        )
 
 
 def build_prompts(
@@ -128,8 +147,8 @@ def build_prompts(
 
 
 def extraction_candidates(result: SpawnResult) -> bool:
-    """Whether this failed result's raw text may be offered to §14.2
-    extraction.
+    """Whether this failed result's raw text may be offered to the
+    orchestrator-assisted extraction.
 
     Extraction is the path designed to pull meaning out of text nothing else
     could parse, which makes it precisely the wrong place to send a buffer
@@ -265,6 +284,7 @@ def _raise_if_extraction_needed(
         succeeded_friends=outcome.succeeded_friends,
         theme_proposals=outcome.theme_proposals,
         produced_new_themes=outcome.produced_new_themes,
+        critique_incomplete=outcome.independent_incomplete,
     )
 
 
@@ -296,16 +316,21 @@ def _record_round_results(
                 result,
                 transport,
                 provider_policy,
+                usage_spec=spec_for(spec.cli, registry),
+                effort_report=effort_report_for(spec.cli, registry),
             )
         )
+        if result.input_truncated is not None:
+            outcome.downgrades.append(f"{friend_key(spec)}: {result.input_truncated}")
         if result.failure_reason is not None:
-            # §14.2: repair is a pure transformation, so when it fails the
+            # Repair is a pure transformation, so when it fails the
             # only thing left that can read the raw text is something with
             # judgment. Under --merge=orchestrator this halts for extraction
             # rather than discarding whatever the friend actually found;
             # under --merge=exact the friend is simply failed, which is what
             # keeps the default usable from a plain shell.
-            if merge == "orchestrator" and extraction_candidates(result):
+            rescuable = merge == "orchestrator" and bool(extraction_candidates(result))
+            if rescuable:
                 # Collected, not raised here: every friend in this round has
                 # already been dispatched, and halting mid-loop would strand
                 # the claims of friends processed after this one -- their
@@ -319,6 +344,10 @@ def _record_round_results(
                 )
             outcome.any_failed = True
             outcome.independent_any_failed = outcome.independent_any_failed or spec.independent
+            if spec.independent and rescuable:
+                outcome.independent_extraction_pending = True
+            elif spec.independent:
+                outcome.independent_hard_failed = True
             continue
         outcome.any_success = True
         outcome.independent_any_success = outcome.independent_any_success or spec.independent

@@ -54,7 +54,7 @@ def frame_artifact(artifact_text: str) -> str:
 # return only one contradicts the schema it was handed. Found when agy
 # rejected its own model's output with "at '/no_findings': got object".
 #
-# The two-key shape also keeps §7.3's distinction intact: "found nothing" is
+# The two-key shape also keeps the distinction intact: "found nothing" is
 # an explicit marker, not an empty array, because a friend that returns
 # nothing and does not say so is failed rather than clean.
 PROMPT_HEADER = (
@@ -143,8 +143,8 @@ def _build_friend_prompt(spec: FriendSpec, artifact_text: str) -> tuple[str, boo
 # friend -- handed a full read-only checkout by isolation.add_worktree --
 # is told only "read the artifact below" and never learns the rest of the
 # repository is there. It is the difference between a judge that opens the
-# file a claim cites and one that reports `unverifiable`, which §6.5 then
-# downgrades to `unproven`: the missing sentence does not just waste the
+# file a claim cites and one that reports `unverifiable`, which is then
+# downgraded to `unproven`: the missing sentence does not just waste the
 # isolation, it degrades every verdict that depended on evidence.
 #
 # Found by running this tool on its own state machine: 8 of 9 verdicts came

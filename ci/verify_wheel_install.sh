@@ -15,10 +15,11 @@ EXPECTED_VERSION="$(tr -d '[:space:]' < "$repo/VERSION")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
-# Always build from a clean checkout without stale setuptools build/lib state.
-# Reusing dist/*.whl can silently test a stale release after VERSION changes.
-rm -rf "$repo/build"
-uv build --wheel --out-dir "$scratch/dist" "$repo"
+# Always build without stale setuptools build/lib state: the build directory is
+# our own, not the checkout's shared build/. Reusing dist/*.whl can silently
+# test a stale release after VERSION changes.
+uv build --wheel --out-dir "$scratch/dist" \
+    -C--global-option=build -C--global-option="--build-base=$scratch/build" "$repo"
 
 venv="$scratch/venv"
 uv venv "$venv"

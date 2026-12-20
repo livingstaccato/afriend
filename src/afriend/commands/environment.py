@@ -251,17 +251,18 @@ def freeze_revision(
     *,
     artifact_bound_to_snapshot: bool = True,
     predecessor_uses_artifact_hash: bool = False,
+    abort_event: threading.Event | None = None,
 ) -> Revision:
     """Freeze what this iteration will review, and say if it changed.
 
-    §4.1 lists "the frozen artifact" among a friend's three inputs, and
+    The frozen artifact is one of a friend's three inputs, and
     `artifact_hash` in run.json attests to exactly those bytes. Reading the
     live path at dispatch instead made the frozen copy dead weight: an
     artifact edited between a halt and a resume was judged while run.json
     still reported the original hash, and `afriend resolve` compared named
     locations against a copy nobody had reviewed.
 
-    A `loop` still picks up a revision (§7.3) -- it re-freezes, so the copy,
+    A `loop` still picks up a revision -- it re-freezes, so the copy,
     the hash and what friends read stay the same bytes. A resumed run reads
     the copy its ledger was written against and re-freezes nothing.
 
@@ -301,6 +302,7 @@ def freeze_revision(
         digest,
         predecessor=predecessor,
         source_artifact=source_artifact,
+        abort_event=abort_event,
     )
     if (
         artifact_bound_to_snapshot

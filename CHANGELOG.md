@@ -1,6 +1,357 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
+
+**Bare `afriend` shows a home screen instead of a usage line.** It lists each
+friend on this machine with a short label (`ready`, `needs model`, `blocked`,
+`host`, `off`, `missing`), its schema, read-only and model for the ready ones
+and the fix for the rest, then what a plain `afriend run FILE` would dispatch
+(or why it would refuse) and the main commands. It reads the same probe as
+`afriend doctor`, calls no model and always exits 0, even when the
+configuration does not load (it shows the problem instead); `afriend --json`
+prints the same as JSON, and `afriend -h` now describes every subcommand. On
+a machine where only the host is usable it names the fresh host worker a run
+would use. `afriend doctor` still prints its readiness table when the default
+review profile does not resolve (for instance, one granting a removed
+provider), and reports that refusal as the run check.
+
+**`afriend status` suggests `resume` only for a run that can resume.** A run
+whose writer died mid-round leaves no checkpoint `afriend run --resume`
+accepts, so its next action is now `retry` (run the review again) rather than
+a resume that would be refused.
+
+**The egress hint names the configured endpoint's port when the error does
+not.** codex, opencode and kimi report a refused connection without a port
+(measured under the real Landlock launcher: opencode 2.5.1's `EACCES: Was
+there a typo in the url or port?`, kimi 2.5.0's `APIConnectionError`), so a
+confined friend pointed at a self-hosted endpoint failed with no hint. afriend
+now reads the endpoint the friend's own configuration names for its model and,
+when that port is outside the allowlist, records it (`blocked_ports_source:
+"config"`) and says so in the hint. Advice only, as before: nothing is
+widened.
+
+**A cut ollama prompt is a run downgrade.** ollama silently truncates a prompt
+longer than the model's context window to about half of it, and only its
+server log says so; the friend then reviewed part of the artifact and the run
+read like any other. Measured with ollama 0.32.14: a 4719-token prompt came
+back with `prompt_eval_count` 2050. afriend now records a downgrade naming the
+friend when the count is too small for the prompt (more than six characters a
+token), in critique and judging rounds, with the fix (`num_ctx` or
+`OLLAMA_CONTEXT_LENGTH`). It is a heuristic calibrated on English and can miss
+a cut: densely tokenized text (CJK prose, symbol-heavy code) cut in half can
+still read under six characters a token, so the absence of a downgrade is not
+proof the whole prompt was read.
+
+**kimi's token usage counts only per-turn records.** The `[usage]` table can
+now name a `scope_field` and `scope`; kimi's reads `usageScope = "turn"`, so a
+session or cumulative `usage.record` a later kimi writes beside the per-turn
+ones is skipped instead of double-counted. A record without `usageScope` is
+still read.
+
+**An end-to-end test proves a hostile repository's configuration stays out.**
+`afriend run --repo` against a repository committing `opencode.json`,
+`.opencode/opencode.json`, `.mcp.json` and `.kimi-code/mcp.json`, beside
+user-level MCP servers, a plugin, a kimi hook and `OPENCODE_CONFIG` /
+`OPENCODE_CONFIG_CONTENT` layers: offline doubles of both CLIs, applying the
+measured discovery rules to the environment afriend hands them, report that
+nothing loads -- unconfined, and confined under bubblewrap. Granted, the same
+doubles report every source, so the test would notice a regression. (opencode
+has no read-only mode and is always held to doc scope, so the repository's
+files never reach its working directory in the first place.)
+
+**`afriend doctor --profile NAME --mode MODE`.** Doctor answered only for a
+plain run -- the default profile and its mode -- so its exit could differ from
+the run the user meant: a "trusted" profile granting agy, or a judging mode on
+a machine where only the host is ready. Both flags now feed the same roster
+resolution `run` uses; the exit code, the `run:` line (which names the exact
+command it answers for) and the table's grant column follow that run. An
+unknown profile is the usage error (exit 2) run would give.
+
+**Kimi Code is detected as the host from the process chain.** It exports no
+environment marker, so afriend run from a Kimi Code agent used to treat kimi
+as an independent friend unless `--host-provider kimi` was passed. When no
+marker matches, afriend now walks its parent processes (`/proc` on Linux,
+`ps` on macOS; skipped on Windows) for a process named `kimi-code` -- the
+title Kimi Code gives itself -- or one running its npm package. Verified with
+kimi 2.5.0's own Bash tool driven by a local stub endpoint: the chain showed
+`kimi-code` as the parent and the host came out as `kimi`. An explicit
+`--host-provider` is never overridden, and only providers without a marker
+are looked for.
+
+**A repository can no longer start MCP servers in a confined agy.** agy
+starts servers from the reviewed repository's `.agents/` and `.agent/`
+directories. The OS sandbox now masks `.agents/`, `.agent/`, `_agents/` and
+`_agent/` in the friend's workspace (an empty read-only tmpfs under bwrap, a
+read deny under sandbox-exec), binding afriend's staged reviewer agent back
+in, whether or not agy holds a grant. Measured with canaries in two one-word
+live turns: unmasked, both repository servers started; masked, neither did.
+agy still needs an external-tools grant: its own built-in messaging,
+scheduling, web, browser and image tools cannot be turned off.
+
+**A resume uses exactly the grants its run recorded.** It used to repeat the
+run-flag grants, re-read the user configuration (so a grant made after the run
+started applied to it) and drop a profile's grants (so a run granted agy by
+its profile could not be resumed). Now every recorded grant is restored,
+whatever its source, and nothing else: run-flag grants must still be repeated,
+and a recorded user-configuration or profile grant is kept only while that
+source still holds it -- run.json is the record, never the authority. The
+resume prints the grants it restored. This also fixes the resumed dispatch
+losing the user's and the run's `--allow-port` egress ports, which the
+re-validated policy used to replace.
+
+**Kimi Code: a repository's AGENTS.md and skills do not reach the model.**
+Measured on kimi 2.5.0 against a local stub endpoint that recorded each
+request: canary text in the repository's `AGENTS.md`, `.kimi-code/AGENTS.md`,
+nested `AGENTS.md`, `.agents/skills/` and `~/.agents/` appeared in the default
+agent's request and in none of the staged reviewer's, before or after a tool
+call. kimi fills `${agents_md}` and `${skills}` only where an agent file names
+them; a test now pins that the reviewer names no placeholder and no Skill tool.
+
+**OpenCode's system-wide configuration is masked, or refused.** OpenCode
+always loads `/etc/opencode` (macOS `/Library/Application Support/opencode`,
+Windows `C:\ProgramData\opencode`), and the private configuration did not
+replace it: a canary MCP server placed there still started. A confined,
+denied OpenCode friend now gets that directory covered by an empty tmpfs
+(bwrap) or a read deny (sandbox-exec) -- the canary no longer starts. With no
+OS sandbox, a non-empty directory there makes OpenCode need a grant again, and
+the refusal names the directory; a symbolic link there is refused even
+confined. `SandboxPolicy.mask_paths` is the new, general mechanism.
+
+**OpenCode and Kimi Code no longer need an external-tools grant.** Both used
+to be `external_tools = "uncontrolled"`, so every run naming them needed
+`--allow-external-tools`: the artifact under review is untrusted text and could
+steer the friend into the user's MCP servers with the user's credentials. A new
+adapter value, `isolated-config`, marks a provider afriend denies by launching
+it on a private configuration, confined or not. OpenCode runs on a private
+`OPENCODE_CONFIG_DIR` seeded with only the provider, model and auth keys of the
+user's config (`{file:}` references inlined), with
+`OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_CLAUDE_CODE=1`, and
+without `OPENCODE_CONFIG` / `OPENCODE_CONFIG_CONTENT`. Kimi Code's private
+`KIMI_CODE_HOME` copy now drops `[[hooks]]`, and the friend runs with
+`KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's `.mcp.json` and
+`.kimi-code/mcp.json` servers are skipped. Both were measured with canary MCP
+servers, plugins and hooks in user and repository configuration (OpenCode
+2.5.1, Kimi Code 2.5.0): none started. Antigravity stays `uncontrolled`: agy
+1.6.1 starts MCP servers from `~/.gemini` and from the reviewed repository's
+`.agents/` / `.agent/`, and no flag or `--settings` key turns them or its
+built-in web, browser and messaging tools off.
+
+**Standing external-tool grants.** `afriend providers allow-external-tools
+NAME` / `deny-external-tools NAME` record a per-provider grant in the user's
+provider configuration, and a custom review profile takes
+`allow_external_tools = ["NAME"]` (`afriend profiles create|update
+--allow-external-tools NAME`, `--no-external-tools`), so a "trusted" profile can
+grant what the default does not. Neither is read from the reviewed repository,
+`*` stays a run flag, and `--allow-external-tools` still applies per run; grants
+are unioned and each records its source. `afriend doctor` and `afriend providers
+list` show the effective grant and its source; run.json adds
+`external_tool_grant_sources` and report.md names the source beside each
+allowed provider. A resumed run checks its run-flag grants as before. The
+review skill says the host never grants external tools on the user's behalf.
+
+**`afriend doctor` exits with the code a plain `afriend run` would.** It
+counted every ready provider as usable, so a roster file naming only
+unavailable providers, beside some other ready provider, got exit 0 from
+doctor and exit 3 from run. Doctor now resolves the roster run would use --
+roster file, default profile, provider defaults, host exclusion and host-only
+fallback, standing grants -- and exits with run's code: `0`, `3`, or `2` for a
+usage or authority refusal. A `run:` line (`run_check` in `--json`) names the
+friends or the refusal; the per-provider table is unchanged.
+
+**An Antigravity agent is detected as the host.** agy's agent exports
+`ANTIGRAVITY_CONVERSATION_ID` and `ANTIGRAVITY_TRAJECTORY_ID` into the commands
+it runs, so `afriend run` from an agy agent excludes agy without
+`--host-provider`. Kimi Code exports no variable of its own (see the
+process-chain detection above).
+
+**Every host harness is treated the same, and a host-only machine still gets
+a review.** Codex used to be the one host included in its own roster by
+default (as an advisory friend); every other host was left out. Now one rule
+applies under Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity
+and the rest: the host is excluded by default, `--include-self` adds it as an
+advisory friend, and `--exclude-self` keeps strict exclusion. When the host's
+own provider is the only one ready (or every `--friend` names it), `--mode
+report` no longer stops with "no usable friends": it runs a fresh worker of
+that provider -- the existing `--fresh-host-worker` semantics, a separate
+execution with its shared provider family disclosed -- and records a
+`host-only fallback:` downgrade in run.json and report.md. `crossexam`, `gate`
+and `loop` still refuse with exit 3 before a run directory exists, and the
+refusal now names the ways out for that host: another provider, two fresh host
+workers under `--qualification-policy distinct-sessions`, or `--mode report`.
+`afriend doctor` reports `host_only_fallback` and exits 0 on such a machine
+-- unless the user-level roster file names no host entry, since a configured
+roster is a deliberate selection that `run` keeps; doctor then reports
+`host_only_fallback_blocked` with the reason and exits 3. When a roster file or
+`--friend` list has nothing ready but the host's provider is, the refusal now
+names `--friend HOST:LENS --fresh-host-worker` (or the `distinct-sessions` pair
+for judging modes) and the roster to fix.
+`afriend init` writes the host's provider instead of claiming no CLI is on
+PATH, and the guided setup preview describes the host the same way for every
+harness. Runs recorded before `effective_include_self` existed still resume
+under the old Codex default. The skills, references, README and plugin
+manifests now describe the host neutrally rather than as Codex, and name each
+skill in both hosts' forms -- `/afriend:review` in Claude Code, `$afriend:review`
+in Codex.
+
+**Findings can be posted to a pull or merge request.** New read-only `afriend
+export <run-id-or-path>` prints a finished run (any mode) as
+`afriend.review-export/1` JSON: one entry per final claim with the friends who
+raised it, its state, the parsed `path`/`line`, a `placement` hint, and a
+`body_markdown` that is the same for every friend; plus a `summary_markdown` for
+the whole review. Text the friends wrote is escaped so it cannot mention users,
+link issues, inject HTML or images, and each part fits a GitHub comment. New runs
+record the `base_commit` and `base_dirty` the snapshot was taken on, so a host can
+check that a finding's lines still match the PR/MR head. afriend itself stays
+unaware of GitHub and GitLab: the review skills teach the host agent that posting
+is an offer, made once and only in a PR/MR context (the user's own open PR/MR for
+the reviewed branch included), naming the PR/MR and how many comments go where,
+and acted on only after an explicit yes. See
+`references/code-review-export.md`.
+
+**Every friend run records the tokens it used (#6).** A new `[usage]` table in
+each adapter says where that CLI's own output reports token counts, and the
+runner sums every matching event: claude's result object, codex's
+`turn.completed`, pi's and omp's `turn_end`, opencode's `step_finish`
+`part.tokens`, agy's `result.usage`, ollama's `prompt_eval_count` and
+`eval_count`, and the `usage.record` events in the session log kimi's stdout
+names, each read off a captured fixture. Each friend row in run.json and its `.meta` gets
+`usage` (`input_tokens`, `cache_read_tokens` as a subset of input,
+`output_tokens`, `total_tokens`) or `null` with `usage_unavailable`; a reported
+zero stays zero. A finished run's `token_usage` holds overall and per-friend
+sums and says whether they are complete, and report.md gains a Token usage
+section. The fields are optional, so runs written before them still load.
+
+**The startup roster now predicts each friend's token usage (#7).** Below
+`friends ready:`, `afriend run` prints an informational estimate per friend and
+a total, built from the usage of round-1 runs that answered in your own run
+store (a failed, timed-out or zero-token run is not a sample): the median
+tokens-per-artifact-byte of the most recent matching runs, keyed by cli, model,
+lens, effort and scope, times this artifact's size. It needs three past runs of
+that exact friend, falls back to three of the same cli and model and says so,
+and otherwise prints "no estimate yet". The scan reads at most the 50 most
+recent runs, skips anything unreadable, foreign or implausible (a hand-edited
+token count too large to divide), never blocks and never prompts. run.json now records `artifact_bytes` for the estimate to divide by.
+
+**Token usage now records reasoning tokens and turns (#8).** Where the CLI
+reports them: codex `reasoning_output_tokens`, pi `message.usage.reasoning` and
+one turn per `turn_end`, claude `usage.output_tokens_details.thinking_tokens` and
+`num_turns`, agy `thinking_tokens` and `num_turns`, opencode
+`part.tokens.reasoning`. Both are additive keys on the
+usage record, absent rather than zero when not reported, so runs written before
+them still load everywhere. report.md's Token usage table gains the two columns.
+
+**A missing usage event is now named (#8).** When a CLI that reports usage never
+printed the event carrying it, the friend row's `usage_unavailable` says "no
+'step_finish' event in this output" (or `turn.completed`, `turn_end`), not the
+generic "no token usage reported". This is the common case for opencode: in the
+author's store 75 of 88 opencode runs had no `step_finish`. All 75 predate
+opencode 2.5.1; the CLI exited 0 right after its answer, and afriend, which has
+no early stop for opencode, did not cut the stream. The 10 runs on 2.5.1 all
+have it.
+
+**Token estimates are ranges (#8).** The startup roster prints the first to
+third quartile of the matching past runs, for example `~2,100–9,800 tokens
+(12 past runs)`, instead of the median alone; one figure shows when the samples
+agree. Tokens per artifact byte vary by 18 to 23x between runs, so a point
+estimate claimed precision it did not have. Quartiles rather than p10 to p90:
+replayed against the author's store (752 predictions), they held the actual
+figure 44% of the time at a median spread of 2.9x, where p10 to p90 held it 69%
+at 8.0x. The total is the sum of each friend's range. The minimum of three
+samples and the cli+model fallback are unchanged.
+
+**A judge's verdicts in the wrong container are re-read instead of discarded
+(#8).** In a store of 408 runs, the main judging contract failure was "no
+'verdicts' array", mostly pi and kimi on Verda. The judge prompt now ends by
+restating that the reply is one `{"verdicts":[...]}` object. When a round still
+fails, a deterministic step re-reads the same answer, with no model call, and
+accepts only a lone JSON document (the whole answer or its single fenced
+block) that is a non-empty list of verdict objects, `{"verdict": [...]}` with no
+other key, or one verdict object. The objects are not edited, the unchanged
+verdict validation decides, and nothing is filled in. A salvaged round records
+a downgrade in run.json and report.md naming the judge and the shape.
+
+**Each friend's output guarantees are stated, and closed where the CLI
+allows.** `afriend doctor` prints `schema=`, `effort=` and `usage=` per
+provider, every friend row in run.json records `guarantees`, and report.md
+gains an Output guarantees table: whether the answer's JSON schema was
+`enforced` by the CLI or only in the prompt (`prompt-only`), and whether a
+requested effort went to a `native` control, was `verified` against the level
+the CLI reported, or was a `mismatch`. Measured against the installed CLIs and
+closed where they allow it:
+
+- ollama now receives the round's JSON schema as the request's `format` and an
+  explicit effort as `think` (`off`, `low`, `medium`, `high`, `max`); it
+  refuses a level it does not know and any thinking level for a model without
+  thinking.
+- pi's `--thinking` accepts any value with a warning, so its effort is now
+  `reported`: afriend reads the level from `message.thinkingLevel` and records
+  a mismatch. A live run asking pi on `verda/kimi-k3-1-pro` for `high` ran at
+  `off`, because pi's catalog lists that model without thinking.
+- opencode's effort is its model variant: `--model provider/model --effort
+  high` sends `provider/model#high`. It needs an explicit model, and opencode
+  refuses a variant the model lacks before any model call.
+- Not possible with the installed versions, and recorded in each adapter: an
+  output schema for pi 1.4.0, kimi 2.5.0 and `opencode run` 2.5.1 (opencode's
+  server API has one, but `run` does not expose it), and an effort control for
+  kimi 2.5.0.
+
+`cheap` and `thorough` presets now leave opencode and ollama alone, because
+their levels depend on the model; give them an explicit effort.
+
+**A friend that gave no answer is reported as that.** A failure now reads
+`no answer: ...` when the output held no answer at all, with the reason where
+the CLI states one: `its last turn stopped on 'length' (the model hit its
+output or context-length limit)`, `the friend printed nothing`, or ollama's
+empty response with its `done_reason`. These used to be reported as whatever
+the CLI's own wrapper lacked, such as "payload has no 'verdicts' array"; in
+the author's store 15 of 22 such failures were pi judges with no answer.
+
+**Confined friends can no longer reach cloud metadata, host loopback services
+or the X server.** Network egress of an OS-confined friend is now a TCP port
+allowlist: 443 and 53, plus the port of any proxy in the friend's own
+environment, plus ports the operator configures. On Linux, where bwrap shares
+the host network, a Landlock ruleset applied before bwrap enforces it (ABI 4+)
+and, from ABI 6, also scopes abstract UNIX sockets and signals -- measured: the
+X server's abstract `@/tmp/.X11-unix/X0` socket, which a probe inside the old
+policy connected to, now gets EPERM, and `169.254.169.254:80` and
+`127.0.0.1:22` get EACCES. A kernel without Landlock still runs the friend and
+records a `network:` downgrade naming what stays reachable. On macOS the
+Seatbelt profile's blanket `(remote ip "*:*")` is replaced by per-port allows
+before the existing localhost deny; a port the operator allows is re-allowed
+on localhost too, so `--allow-port 11434` reaches a local ollama. Landlock
+filters TCP only: on Linux, UDP and other non-TCP traffic is not checked, and
+each friend's egress line in report.md says so. OpenCode's adapter admits the
+kernel's ephemeral port range on Linux, because `run --standalone` talks to
+its own random-port loopback server (opencode 2.5.1 starts it with `--port 0`
+and offers no way to fix the port); Landlock cannot tie that range to
+loopback, so an OpenCode friend reaches any host's services in it, and the
+run records that as a `network:` downgrade. New: `afriend providers set-ports NAME PORTS` /
+`clear-ports`, `set-default-ports` / `clear-default-ports`, and `afriend run
+--allow-port PORT`; each friend's `network_egress`, `allowed_ports` and
+`allowed_port_ranges` are recorded in run.json and report.md (which names
+the round a friend's allowlist changed in, when a resume ran it under other
+ports), and `afriend doctor` prints the host's egress mechanism. The troubleshooting reference no
+longer claims cloud credentials were removed: key *files* were, metadata
+credentials were not until now, and any host on an allowed port -- the model
+provider included -- is still reachable.
+
+**A friend that failed on a blocked port now says which port and how to allow
+it.** When an OS-confined friend fails and its own error names a TCP connect
+refused by permission on a port outside its allowlist (Node's `connect EACCES
+host:8080`, reqwest's `tcp connect error: Permission denied (os error 13)`
+with its URL, urllib3/requests, aiohttp, `curl -v`, and the macOS `EPERM`
+spellings), the friend's run.json row gains `blocked_ports`, and its status in
+report.md and `afriend status` adds `network: a connection to port 8080 was
+blocked by the egress policy; allow it with --allow-port 8080 (this run) or
+afriend providers set-ports <provider> 8080 (kept)`, with a cloud-metadata
+warning for port 80. Because `set-ports` replaces a provider's list, the kept
+command also names the ports that provider already had configured (recorded
+as `provider_ports`), so following it drops nothing. Only the digits come from the friend's output; a port
+that was already allowed is never suggested. Nothing is allowed automatically:
+the review skill now tells the host agent to ask the user, name the port and
+provider, and start a new run on a yes. Clients that print no port (Python's
+bare `socket`, httpx, codex, opencode, quiet curl) give no hint. Runs without
+the field load as before.
 
 **Kimi Code joins the friend roster.** The new `kimi` adapter drives Kimi Code
 CLI 2.5.0 (`@moonshot-ai/kimi-code`) in prompt mode and reads its
@@ -9,9 +360,8 @@ friend's workspace and passed with `--agent-file`; its `Read`/`Grep`/`Glob`
 allowlist was measured to block writes but not reads, so kimi runs under OS
 confinement with a read-only working directory and a per-run `KIMI_CODE_HOME`
 seeded from the operator's `config.toml`, so nothing it writes reaches the
-config kimi's next launch reads. External tools stay `uncontrolled`
-(AGENTS.md and hooks have no per-invocation off switch), so a kimi friend
-needs `--allow-external-tools=kimi`. Auth failures are classified from the
+config kimi's next launch reads. Its external tools are denied by that private
+configuration, so it needs no grant (see above). Auth failures are classified from the
 CLI's own stderr. kimi has no stdin prompt path, so its prompt travels in argv
 and large prompts carry the E2BIG warning (and, on Windows, a warning at the
 32,767-character command line cap); it has no effort flag, and afriend
@@ -26,12 +376,76 @@ CLI's own dependencies are readable without widening the grant past that one
 package. Layouts that hoist dependencies beside the package (bun or yarn
 global, pnpm's store, a local `npm i`) are not covered yet.
 
-**Internal planning docs removed.** The implementation plans, review records,
-verification reports and feature design specs under `docs/superpowers/` were
-working notes, not user documentation, and are no longer in the tree; git
-history keeps them. The approved design spec moved to `docs/design-spec.md`,
-which the `§N` markers in the code refer to. The friend eval still rebuilds its
-artifact from the commit `evals/friends/provenance.json` names.
+**Packaging.** Both alias distributions ship the LICENSE, the package
+declares Windows support, and the package and plugin metadata name Tim
+Perkins as author and copyright holder.
+
+**Internal planning docs and the design spec removed.** The implementation
+plans, review records, verification reports, feature design specs and the
+original design spec were working notes, not user documentation, and are no
+longer in the tree. Code comments and test docstrings no longer cite its
+section numbers. The friend eval keeps the one revision it needs as
+`evals/friends/spec-v2.md`, checked against its recorded digest, and no longer
+reads git history.
+
+**The evals live in one place, and none ships in the plugin.** The
+skill-selection cases, `expectations.json`, the Codex image and the boundary
+catalogue moved from `plugins/afriend/evals/` and the top of `evals/` to
+`evals/skill-selection/`, beside the friend eval in `evals/friends/`. A
+marketplace install copies `plugins/afriend` whole, so it no longer carries
+eval cases. `claude plugin eval` reads cases from below the plugin it loads, so
+`make eval-claude` now runs `scripts/run_claude_skill_eval.py`, which stages a
+copy of the plugin with the cases beside it under the gitignored
+`evals/skill-selection/results/`, and the checker reads
+`evals/skill-selection/results/claude`.
+
+**Git setup shares one deadline; teardown keeps its own.** The snapshot's git
+calls (rev-parse, config, read-tree, `add -A`, write-tree, commit-tree) each
+got the whole timeout afresh, and a round's `worktree add`s did too, so a
+wedged filesystem could hold setup for several times the ceiling; the
+snapshot also never consulted the abort event, so SIGTERM during `git add -A`
+was ignored. Each sequence now shares one deadline (at most 600 s, and for a
+round's worktrees at most its largest friend timeout) and stops on abort.
+`git worktree remove` no longer inherits that budget: it was cut to the
+round's remaining wall clock, which could be seconds, and a removal killed
+midway left a half-deleted worktree still registered. Each removal now gets
+git's full 120 s.
+
+**`afriend doctor --gc` unregisters only afriend's own worktrees.** It ran a
+repo-wide `git worktree prune` for every run with a worktree ledger, which
+also dropped the operator's own stale registrations (a worktree on an
+unmounted drive, say). It now removes only the paths its ledger recorded.
+
+**A run with `--allow-external-tools '*'` and a standing grant can resume.**
+run.json recorded `["*", "kimi"]`, which resume refuses ("global '*' grant
+must be used alone"). `*` is now recorded alone, and a run recorded the old
+way resumes as `*`.
+
+**Review context never runs a configured filter driver.** `--worktree-diff`
+ran `git diff HEAD` and `git diff --no-index` over the working tree, and git
+cleans working-tree files through whatever filter the checkout's
+`.gitattributes` names; only the lfs driver was blanked, so any other driver
+the operator's config (or the checkout's own `.git/config`) defined ran as the
+operator, unsandboxed. Every review-context diff now blanks every configured
+driver, as the snapshot already did.
+
+**OpenCode configuration keeps its strings intact when seeded.** The
+trailing-comma pass of the JSONC reader ran over the whole text, so a string
+holding `,}` or `, ]` -- an API key, say -- reached the friend's private
+configuration with the comma removed. It now skips strings.
+
+**kimi's session log is read without following a symlink and within one
+budget.** The friend can write its own kimi home, and the `sessions`
+directory itself was listed by path, so a symlink there led the host-side
+reader into another session tree; each `wire.jsonl` was capped at 64 MiB, but
+nothing capped their sum across agents and workdirs. Every directory is now
+reached without following a symlink, and all the logs share one 64 MiB budget.
+
+**A session-log CLI's tokens are read from its log alone.** Usage was read
+from stdout and the session log together whatever the adapter declared, so a
+kimi that also printed its `usage.record` events would have had every count
+doubled. An adapter with `source = "session-log"` is now read from the log
+only.
 
 ## 0.13.0
 

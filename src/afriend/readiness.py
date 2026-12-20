@@ -10,12 +10,13 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
-from . import childenv, execresolve, http_transport, sandbox
+from . import childenv, execresolve, hostprocess, http_transport, sandbox
 from .adapters import Adapter
 from .authority import AuthorityPolicy, ExternalToolPolicy, enforce as enforce_authority
 from .errors import UsageError
-from .procio import _pump_output
+from .procio import _DRAIN_JOIN_S, _pump_output
 from .providerconfig import ProviderPolicy, ProviderSetting
 from .workspaceassets import validate_workspace_assets
 
@@ -23,6 +24,15 @@ from .workspaceassets import validate_workspace_assets
 # sets OMPCODE alongside the compatibility CLAUDECODE=1 marker, so OMPCODE must
 # win over bare CLAUDECODE while CLAUDE_CODE_SESSION still identifies Claude
 # Code launched inside an omp shell.
+#
+# Antigravity (agy 1.6.1, measured 2026-12-20 by having its agent run `env`)
+# exports ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_TRAJECTORY_ID into every
+# command its agent runs; both name an agent conversation, so neither is set
+# in a plain IDE terminal. They come last: a harness started *from* an agy
+# agent's shell is the nearer host and keeps its own marker. Kimi Code (2.5.0)
+# exports nothing of its own to child commands -- only HOME, PATH, SHELL and
+# the like -- so it has no marker; detect_host finds it among the process's
+# ancestors instead (hostprocess), after every marker.
 HOST_ENV_MARKERS: dict[str, str] = {
     "CLAUDE_CODE_SESSION": "claude",
     "OMPCODE": "omp",
@@ -32,6 +42,8 @@ HOST_ENV_MARKERS: dict[str, str] = {
     "CODEX_SANDBOX": "codex",
     "CODEX_COMPANION_SESSION_ID": "codex",
     "OPENCODE_SERVER_PASSWORD": "opencode",
+    "ANTIGRAVITY_CONVERSATION_ID": "agy",
+    "ANTIGRAVITY_TRAJECTORY_ID": "agy",
 }
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
 DENY_PROBE_TIMEOUT_S = 2.0
@@ -42,6 +54,10 @@ DENY_PROBE_OUTPUT_BYTES = 64 * 1024
 # the probe's stated total silently double whenever the kill path needed a
 # wait of its own.
 _PROBE_KILL_TIMEOUT_S = 3.0
+# How long a pump may take to reach EOF once the probe's group is gone. Still
+# blocked after that, something outside the group holds the pipe open.
+_PROBE_DRAIN_JOIN_S = 1.0
+_PROBE_POLL_S = 0.01
 
 
 @dataclass(frozen=True)
@@ -75,6 +91,122 @@ def _bounded_probe_detail(text: str) -> str:
     return compact[-240:] if compact else "no diagnostic output"
 
 
+def _launch_probe(
+    argv: list[str], *, env: Mapping[str, str]
+) -> tuple["subprocess.Popen[bytes]", int | None]:
+    """Start the probe in its own POSIX session, or suspended in a Windows Job Object."""
+    if sys.platform != "win32":
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            env=env,
+        )
+        return process, None
+    from . import wingroup
+
+    process = subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | wingroup.CREATE_SUSPENDED,
+        env=env,
+    )
+    job: int | None = None
+    try:
+        # Mirrors spawn.run_process: assign before resume so nothing the
+        # probe (often a .cmd shim) spawns can start outside the job.
+        try:
+            job = wingroup.create_job()
+            wingroup.assign(job, process.pid)
+        except OSError:
+            if job is not None:
+                wingroup.close(job)
+            job = None
+        wingroup.resume(process.pid)
+    except BaseException:
+        _sweep_probe(process, job)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+        raise
+    return process, job
+
+
+def _await_probe(process: "subprocess.Popen[bytes]", timeout_s: float) -> bool:
+    """Wait for the probe to exit; True if it timed out.
+
+    On POSIX the direct child stays an unreaped zombie (see
+    `spawn._child_exited`) so its pid -- the group id -- cannot be recycled
+    before `_sweep_probe` signals the group.
+    """
+    if sys.platform == "win32":
+        try:
+            process.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            return True
+        return False
+    from .spawn import _child_exited
+
+    deadline = time.monotonic() + timeout_s
+    while not _child_exited(process):
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(_PROBE_POLL_S)
+    return False
+
+
+def _sweep_probe(process: "subprocess.Popen[bytes]", job: int | None) -> bool:
+    """Kill whatever is left of the probe's group/tree; True if a survivor is suspected.
+
+    A help/version probe has nothing to flush, so POSIX goes straight to
+    SIGKILL rather than `_terminate_group`'s 10s SIGTERM grace.
+    """
+    if sys.platform == "win32":
+        from . import wingroup
+
+        if job is not None:
+            survivor = wingroup.terminate(job, grace_seconds=_PROBE_KILL_TIMEOUT_S)
+            wingroup.close(job)
+        else:
+            # Job setup failed: the weaker documented fallback. A tree whose
+            # root already exited cannot be found by taskkill /T.
+            survivor = wingroup.taskkill_tree(process.pid, timeout=_PROBE_KILL_TIMEOUT_S)
+        with contextlib.suppress(OSError):
+            process.kill()
+        # Bounded: TerminateProcess only initiates termination, and an EDR
+        # refusing it must not hang assess_all.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=_PROBE_KILL_TIMEOUT_S)
+        return survivor or process.returncode is None
+    from . import procgroup
+
+    pgid = process.pid
+    outcome = procgroup._signal_group(pgid, signal.SIGKILL)
+    if outcome == procgroup.GONE:
+        return procgroup._reap_direct_child(process)
+    if outcome == procgroup.DENIED:
+        procgroup._reap_direct_child(process)
+        return True
+    procgroup._reap_after_signal(process, pgid, _PROBE_KILL_TIMEOUT_S)
+    still_alive = procgroup._group_alive(pgid)
+    return procgroup._reap_direct_child(process) or still_alive
+
+
+def _drain_probe_pumps(pumps: list[threading.Thread], stop: threading.Event) -> bool:
+    """Join the output pumps; False if one is still blocked after the sweep."""
+    for pump in pumps:
+        pump.join(_PROBE_DRAIN_JOIN_S)
+    drained = not any(pump.is_alive() for pump in pumps)
+    stop.set()
+    for pump in pumps:
+        pump.join(_PROBE_DRAIN_JOIN_S + _DRAIN_JOIN_S)
+    return drained
+
+
 def probe_deny_argv(
     adapter: Adapter, executable: str, *, timeout_s: float = DENY_PROBE_TIMEOUT_S
 ) -> DenyProbeResult:
@@ -88,12 +220,8 @@ def probe_deny_argv(
         _DENY_PROBE_CACHE[key] = result
         return result
     try:
-        process = subprocess.Popen(
+        process, job = _launch_probe(
             [executable, *adapter.deny_external_tools_probe_argv],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
             env=childenv.build(adapter.env_pass),
         )
     except OSError as exc:
@@ -119,64 +247,31 @@ def probe_deny_argv(
     for pump in pumps:
         pump.start()
     timed_out = False
-    survivor_suspected = False
+    survivor_suspected = True
+    drained = False
     try:
-        process.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        if sys.platform == "win32":
-            # Not a full Job Object -- it is never OS-confined and never a
-            # friend dispatch, so that containment is not warranted here.
-            # But process.kill() alone reaches only this one process, and
-            # `executable` is routinely shutil.which()'s resolved PATHEXT
-            # shim (a .cmd/.bat), which spawns the real CLI as a child --
-            # exactly the case this port's binary-resolution fix exists for.
-            # taskkill_tree reaches that child too; process.kill() stays as
-            # a belt-and-braces fallback in case taskkill itself cannot run
-            # (a code review found it previously ran unguarded here, unlike
-            # its POSIX sibling below, so a PermissionError from an already-
-            # gone process could escape assess_all as a raw traceback
-            # instead of a plain "policy-blocked" row). Given its own small
-            # fixed budget rather than `timeout_s`: this probe's own bound
-            # already elapsed to get here, and its stated total should not
-            # silently double just because the kill path needed its own wait.
-            from . import wingroup
-
-            survivor_suspected = wingroup.taskkill_tree(process.pid, timeout=_PROBE_KILL_TIMEOUT_S)
-            with contextlib.suppress(OSError):
-                process.kill()
-        else:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                process.kill()
-        if sys.platform == "win32":
-            # Bounded, unlike the plain `process.wait()` this used to share
-            # with the POSIX branch: TerminateProcess/taskkill on Windows
-            # only initiates termination, and a review found this wait had
-            # no timeout at all -- an EDR refusing TerminateProcess on an
-            # already-taskkill'd shim would otherwise hang assess_all (and
-            # therefore `afriend run`'s whole readiness pass) indefinitely.
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=_PROBE_KILL_TIMEOUT_S)
-            if process.returncode is None:
-                survivor_suspected = True
-        else:
-            # A SIGKILL'd group member cannot decline to die, so this one
-            # stays a plain, unbounded wait -- unlike the Windows branch
-            # above, there is no rundown-outlives-the-timeout case here to
-            # guard against.
-            process.wait()
+        timed_out = _await_probe(process, timeout_s)
     finally:
-        stop.set()
-        for pump in pumps:
-            pump.join(3.0)
+        # Always, not only on timeout: a provider that exits 0 can leave an
+        # updater or MCP helper alive in its group, and reporting it ready
+        # while that descendant runs on is the leak this sweep closes.
+        survivor_suspected = _sweep_probe(process, job)
+        drained = _drain_probe_pumps(pumps, stop)
     output = "".join(stdout_chunks + stderr_chunks)
     if timed_out:
         detail = f"deny-argv capability probe timed out after {timeout_s:g}s"
-        if survivor_suspected:
+        if survivor_suspected or not drained:
             detail += "; the process tree may have survived cleanup"
         result = DenyProbeResult(False, detail)
+    elif survivor_suspected or not drained:
+        # A pump still blocked after the sweep means something outside the
+        # group (a setsid() escapee) holds the probe's pipe open.
+        where = "outside its process group" if not drained else "after cleanup"
+        result = DenyProbeResult(
+            False,
+            f"deny-argv capability probe left a descendant running {where}; "
+            "refusing to report the provider ready",
+        )
     elif overflow.is_set():
         result = DenyProbeResult(False, "deny-argv capability probe output exceeded 65536 bytes")
     elif process.returncode != 0:
@@ -219,25 +314,48 @@ class FriendReadiness:
         return self.state is ReadinessState.READY
 
 
-def detect_host(env: Mapping[str, str], *, host_provider: str | None = None) -> str | None:
+def detect_host(
+    env: Mapping[str, str],
+    *,
+    host_provider: str | None = None,
+    ancestry: Callable[[], str | None] | None = None,
+) -> str | None:
+    """The host harness: `--host-provider`, else an environment marker, else
+    a marker-less host found among this process's ancestors (hostprocess).
+
+    `ancestry` defaults to the real process chain only when `env` IS the live
+    environment; a caller passing any other mapping is asking about that
+    mapping alone, and the chain of the process answering would not match it.
+    """
     if host_provider:
         return host_provider
     for marker, provider in HOST_ENV_MARKERS.items():
         if env.get(marker):
             return provider
-    return None
+    if ancestry is None and env is os.environ:
+        ancestry = hostprocess.detect
+    return ancestry() if ancestry is not None else None
 
 
 def effective_host_inclusion(host: str | None, requested: bool | None = None) -> bool:
-    """Apply the normal run default while preserving an explicit override."""
-    return requested if requested is not None else host == "codex"
+    """Apply the normal run default while preserving an explicit override.
+
+    One rule for every host: the invoking harness is excluded from its own
+    roster unless `--include-self` asks for it as an advisory friend. No host
+    is special -- Codex used to be included by default and every other host
+    excluded, which made afriend behave differently depending on which agent
+    happened to be driving it. `host` stays in the signature so callers keep
+    stating whose inclusion they are deciding.
+    """
+    del host
+    return requested is True
 
 
 def can_be_host_provider(provider: object) -> bool:
     """Whether the host-detection contract can identify this real provider.
 
     Explicit host selection deliberately supports every provider in the
-    registry, including providers such as Agy that have no automatic
+    registry, including providers such as Kimi that have no automatic
     environment marker. ``fake`` is test-only and cannot be selected through
     the validated ``--host-provider`` path.
     """

@@ -1,7 +1,7 @@
-"""End-to-end `--mode loop` (spec §7.3).
+"""End-to-end `--mode loop`.
 
 A loop is repeated crossexam iterations over the same artifact. **The runner
-never edits an artifact** (§7.5), so what a loop actually buys is two things:
+never edits an artifact**, so what a loop actually buys is two things:
 convergence detection -- proving a roster keeps finding the same things and
 nothing more -- and picking up a revision if something outside the run made
 one between iterations.
@@ -218,7 +218,7 @@ def test_terminal_metadata_has_one_exact_lifecycle_and_checkpoint_state(tmp_path
 
 
 def test_the_call_ceiling_stops_a_loop(tmp_path):
-    """§7.4's budget is a whole-run total, not a per-iteration allowance --
+    """The budget is a whole-run total, not a per-iteration allowance --
     a loop is exactly where a per-iteration budget would run away."""
     result = _loop(
         tmp_path,
@@ -248,7 +248,7 @@ def test_report_mode_is_still_unaffected(tmp_path):
 
 
 def test_a_deterministically_broken_friend_stops_being_dispatched(tmp_path):
-    """§7.2's cost argument, end to end. `crash` fails identically every
+    """The cost argument, end to end. `crash` fails identically every
     time; a loop at its defaults would otherwise redispatch it five
     iterations x three rounds, every call guaranteed useless."""
     result = _loop(
@@ -353,7 +353,7 @@ def test_a_friend_that_recovers_is_not_disabled(tmp_path):
 
 @pytest.mark.slow
 def test_a_superseded_claim_is_not_re_judged_every_iteration(tmp_path):
-    """Terminal is terminal (§7.2), across iterations too. Each iteration
+    """Terminal is terminal, across iterations too. Each iteration
     used to re-seed every claim `contested`, so a claim the last iteration
     had already superseded was judged and amended again -- and since
     `bump_claim_id` counts versions rather than records, every iteration
@@ -375,8 +375,8 @@ def test_a_claim_no_friend_can_judge_does_not_hold_the_loop_open(tmp_path):
     """An amended claim's successor inherits both the author's and the
     amenders' origins, which on a two-friend roster is the whole roster: no
     independent judge, `unproven` for good. Waiting for it to turn terminal
-    ran every loop to its iteration ceiling -- the failure §7.3's H4
-    correction exists to prevent, arriving through one more door."""
+    ran every loop to its iteration ceiling -- the failure the
+    termination rule exists to prevent, arriving through one more door."""
     result = _loop(
         tmp_path,
         "fake:judge_amend_a",
@@ -396,7 +396,7 @@ def test_a_claim_no_friend_can_judge_does_not_hold_the_loop_open(tmp_path):
 def test_a_claim_settled_in_an_earlier_iteration_still_quotes_its_judges(tmp_path):
     """Carrying only states meant a claim deadlocked in iteration 1 was
     printed under "Unsettled" with "No verdict was cast on this claim" --
-    while both judges' reasoning sat in the ledger. §7.2 requires both sides
+    while both judges' reasoning sat in the ledger. Both sides must be
     quoted verbatim, and that is the whole reason the section exists."""
     result = _loop(
         tmp_path,
@@ -412,7 +412,7 @@ def test_a_claim_settled_in_an_earlier_iteration_still_quotes_its_judges(tmp_pat
 
 
 def test_a_failure_in_an_earlier_iteration_is_not_forgotten(tmp_path):
-    """§7.2's M12 marks the RUN incomplete, not the iteration. Each block
+    """A required friend's failure marks the RUN incomplete, not the iteration. Each block
     built a fresh outcome, so a friend that failed in iteration 1 and
     recovered in iteration 2 left a run reporting itself complete."""
     _loop(
@@ -452,7 +452,8 @@ def test_a_revised_artifact_reopens_what_the_earlier_text_settled(tmp_path):
     history = meta["snapshot_history"]
     assert len(history) == 2
     assert history[1]["predecessor"] == (history[0]["commit"] or history[0]["artifact_hash"])
-    assert meta["snapshot"] == history[-1]
+    assert [entry["first_round"] for entry in history] == [1, 3]
+    assert meta["snapshot"] == {k: v for k, v in history[-1].items() if k != "first_round"}
 
 
 def test_a_successor_deferred_to_the_next_iteration_says_so(tmp_path):

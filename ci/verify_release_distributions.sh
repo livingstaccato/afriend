@@ -18,9 +18,18 @@ else
     exit 2
 fi
 
-uv build --wheel --sdist --out-dir "$dist" "$repo"
-uv build --wheel --sdist --out-dir "$dist" "$repo/aliases/adversarial-friends"
-uv build --wheel --sdist --out-dir "$dist" "$repo/aliases/afriends"
+# Each wheel is built from its own sdist, as a release does: uv unpacks the
+# sdist into a private temporary directory, so concurrent runs (the test suite
+# under `pytest -n auto`) never share a setuptools build/ directory, and the
+# checkout's build/ is never read or written.
+build_dist() {
+    local project="$1" name="$2"
+    uv build --sdist --out-dir "$dist" "$project"
+    uv build --wheel --out-dir "$dist" "$dist/${name}-${version}.tar.gz"
+}
+build_dist "$repo" afriend
+build_dist "$repo/aliases/adversarial-friends" adversarial_friends
+build_dist "$repo/aliases/afriends" afriends
 
 test -f "$dist/afriend-${version}-py3-none-any.whl"
 test -f "$dist/afriend-${version}.tar.gz"

@@ -31,6 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
+from . import egresshint, guarantees, netpolicy
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -44,6 +45,7 @@ from .reportescape import (
 from .reviewcompleteness import from_friends
 from .reviewstate import ReviewState
 from .snapshots import SnapshotIdentity
+from .usage import summarize as summarize_usage, unavailable_reason
 from .verdicts import CONTESTED, DEADLOCKED, INCOMPLETE, UNPROVEN
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
@@ -51,8 +53,8 @@ _MODEL_SOURCE_LABELS = MODEL_SOURCE_LABELS
 _PROVIDER_DISPLAY_NAMES = PROVIDER_DISPLAY_NAMES
 
 # The states where a reader has to see the argument rather than a label.
-# `deadlocked` is the one §7.2 names explicitly ("both sides quoted
-# verbatim"), but the same applies to a claim still contested when the run
+# `deadlocked` is the one that must show "both sides quoted
+# verbatim", but the same applies to a claim still contested when the run
 # stopped and to one no judge could verify: in all three the tool has
 # declined to decide, and hiding the reasoning behind a one-word state would
 # make that look like a decision.
@@ -142,8 +144,14 @@ def _external_authority_lines(run_meta: dict[str, Any]) -> list[str]:
     elif policy == "scoped-allow":
         status = "scoped-allow"
         grants = run_meta.get("external_tool_grants", [])
+        sources = run_meta.get("external_tool_grant_sources")
+        sources = sources if isinstance(sources, dict) else {}
         rendered_grants = (
-            ", ".join(_escape_cell(str(name)) for name in grants)
+            ", ".join(
+                _escape_cell(str(name))
+                + (f" ({_escape_cell(str(sources[name]))})" if name in sources else "")
+                for name in grants
+            )
             if isinstance(grants, list)
             else ""
         )
@@ -311,7 +319,7 @@ def _render_verdict_sections(
     and -- for anything the judges could not settle -- what each side
     actually said.
 
-    §7.2 requires deadlocks be "reported as deadlocks with both sides quoted
+    Deadlocks must be "reported as deadlocks with both sides quoted
     verbatim, never resolved by majority or orchestrator preference". That is
     the whole reason this section exists rather than a state column alone: a
     reader has to be able to see the disagreement and decide, because nothing
@@ -549,7 +557,7 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
             f"{_escape_cell(write_protected)} | "
             f"{_escape_cell(declared_scope)} | "
             f"{_escape_cell(os_confined)} | "
-            f"{_escape_cell(friend['status'])} |"
+            f"{_escape_cell(_status_with_hint(friend))} |"
         )
     if not run_meta["friends"]:
         lines.append("| _(no friends were spawned)_ |  |  |  |  |  |  |  |  |  |  |")
@@ -585,7 +593,125 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
                 "the declared prompt scope.",
             ]
         )
+    lines.extend(_network_lines(run_meta["friends"]))
     lines.append("")
+    return lines
+
+
+def _status_with_hint(friend: dict[str, Any]) -> str:
+    """The friend's status, plus how to allow a port its error says was blocked."""
+    hint = egresshint.row_hint(friend)
+    return f"{friend['status']}; {hint}" if hint else str(friend["status"])
+
+
+def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
+    """Each OS-confined friend's network egress, and each change to it.
+
+    Recorded per friend because the ports depend on that friend's own proxy
+    and on provider-specific configuration, and the mechanism on the host.
+    A resume re-reads the configured ports and proxy, so a later round can
+    run under a different allowlist (the egress hint's own remedy does just
+    that); the line names the round each one took effect in.
+    """
+    seen: dict[str, list[tuple[object, str]]] = {}
+    for friend in friends:
+        egress = friend.get("network_egress")
+        if not isinstance(egress, str):
+            continue
+        summary = netpolicy.egress_summary(
+            egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", [])
+        )
+        history = seen.setdefault(friend["name"], [])
+        if not history or history[-1][1] != summary:
+            history.append((friend.get("round"), summary))
+    if not seen:
+        return []
+    lines = ["", "**Network egress of OS-confined friends:**", ""]
+    for name, history in seen.items():
+        if len(history) == 1:
+            text = history[0][1]
+        else:
+            # The non-TCP caveat holds for every round alike: say it once.
+            note = netpolicy.NON_TCP_NOTE
+            shared = all(summary.endswith(note) for _, summary in history)
+            text = "; ".join(
+                f"{'round' if index == 0 else 'from round'} {round_no}: "
+                f"{summary.removesuffix(note) if shared else summary}"
+                for index, (round_no, summary) in enumerate(history)
+            ) + (note if shared else "")
+        lines.append(
+            f"- {_escape_cell(_sanitize_display(name, single_line=True))}: "
+            f"{_escape_cell(_sanitize_display(text, single_line=True))}"
+        )
+    return lines
+
+
+def _tokens(value: object) -> str:
+    return f"{value:,}" if type(value) is int else "unknown"
+
+
+def _optional_tokens(value: object) -> str:
+    """A reasoning or turn count, or a dash where the CLI does not report one."""
+    return f"{value:,}" if type(value) is int else "-"
+
+
+def _token_usage_lines(run_meta: dict[str, Any]) -> list[str]:
+    """Per-friend, per-round token usage as each CLI reported it (#6).
+
+    Cache read is a part of input, not an addition to it. A friend whose CLI
+    reported nothing says why instead of showing a zero, and any such friend
+    turns the total into a lower bound.
+    """
+    rows = [
+        row for row in run_meta["friends"] if not str(row.get("status", "")).startswith("skipped: ")
+    ]
+    # A run written before usage was recorded has no usage fields at all;
+    # a table of "not recorded" rows would say nothing it does not.
+    if not any("usage" in row for row in rows):
+        return []
+    lines = [
+        "## Token usage",
+        "",
+        "As reported by each friend's CLI. Cache read is part of input, and reasoning "
+        "is part of output, not added to them. A dash means the CLI does not report "
+        "that figure. Turns are model calls.",
+        "",
+        "| friend | round | input | cache read (of input) | output | "
+        "reasoning (of output) | turns | total |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        name = _escape_cell(_sanitize_display(str(row["name"]), single_line=True))
+        found = row.get("usage")
+        if isinstance(found, dict):
+            cells = " | ".join(
+                [
+                    *(
+                        _tokens(found.get(field))
+                        for field in ("input_tokens", "cache_read_tokens", "output_tokens")
+                    ),
+                    _optional_tokens(found.get("reasoning_tokens")),
+                    _optional_tokens(found.get("turns")),
+                    _tokens(found.get("total_tokens")),
+                ]
+            )
+        else:
+            reason = _sanitize_display(unavailable_reason(row), single_line=True)
+            cells = f"unavailable: {_escape_cell(reason)} |  |  |  |  | "
+        lines.append(f"| {name} | {_escape_cell(row.get('round', '?'))} | {cells} |")
+    totals = summarize_usage(rows)
+    total = totals["total_tokens"]
+    runs = totals["reported"] + totals["unreported"]
+    if total is None:
+        summary = f"no friend run reported token usage (0 of {runs})."
+    elif totals["complete"]:
+        summary = f"{_tokens(total)} tokens across {runs} friend runs."
+    else:
+        summary = (
+            f"at least {_tokens(total)} tokens: {totals['reported']} of {runs} friend runs "
+            "reported usage, so the rest are not counted."
+        )
+    lines.extend(["", f"**Total:** {summary}", ""])
     return lines
 
 
@@ -695,6 +821,8 @@ def render(
     lines.extend(_qualification_lines(run_meta))
     lines.extend(_review_completeness_lines(run_meta))
     lines.extend(_friends_section_lines(run_meta))
+    lines.extend(guarantees.report_lines(run_meta))
+    lines.extend(_token_usage_lines(run_meta))
     lines.extend(_workspace_asset_lines(run_meta))
     lines.extend(_downgrades_lines(run_meta))
     if states is not None:

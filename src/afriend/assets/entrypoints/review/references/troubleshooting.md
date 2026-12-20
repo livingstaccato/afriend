@@ -10,10 +10,16 @@ with no failed friends listed is a real "nothing found"; an empty report where
 the friend table shows failures is not — read the friend table before trusting
 an empty findings section.
 
-The host is the orchestrator. A Codex host is included as a friend by default
-but labeled `host-self-review (advisory)`, `independent=false`; non-Codex hosts
-are `host-excluded` by default. `--include-self` and `--exclude-self` are
-mutually exclusive overrides. Disabled providers are not probed at all; use
+The host is the orchestrator. Every host is `host-excluded` by default;
+`--include-self` adds it labeled `host-self-review (advisory)`,
+`independent=false`, and `--include-self` and `--exclude-self` are mutually
+exclusive overrides. If the host's provider is the only one ready, `doctor`
+reports `host_only_fallback` and exits 0, `report` runs a fresh worker of it as
+a recorded downgrade, and judging modes refuse naming the ways out. A
+user-level roster file is a deliberate selection and is kept: if it names no
+entry for the host's provider, there is no fallback, `doctor` reports
+`host_only_fallback_blocked` and exits 3, and the run's refusal names
+`--friend HOST:LENS --fresh-host-worker` and the roster file to fix. Disabled providers are not probed at all; use
 `afriend providers list`, `afriend providers enable NAME`, or a one-run
 `--enable-provider NAME` override when that exclusion was intentional but is
 no longer wanted. A reachable Ollama server without a configured model is
@@ -28,6 +34,20 @@ provider diagnostic. Authentication refusal, quota, timeout and invalid output
 are distinct failures; none counts as a usable critique or judging verdict.
 An active run can retain heartbeats while other friends are still working.
 
+A status that starts `failed: no answer:` means the friend produced no answer
+at all, as opposed to an answer in the wrong shape. The rest says why:
+
+| status says | What happened |
+|---|---|
+| `no answer: the friend printed nothing` | empty output; read `.err` |
+| `...its last turn stopped on 'length' (the model hit its output or context-length limit)` | pi or omp ran out of room, usually by thinking or reading until the context overflowed; review a smaller artifact or use doc scope |
+| `...its last turn stopped on 'aborted'` | the CLI abandoned the turn |
+| `no answer: the endpoint returned an empty response (done_reason='length')` | ollama hit its generation limit |
+
+A status such as `payload has no 'verdicts' array` is the other kind: the
+friend answered, but not in the shape asked for. That can only happen to a
+friend whose schema is `prompt-only` (see "Which guarantees a friend had").
+
 For a model-specific allowance, inspect `afriend providers models NAME` before
 suggesting another listed model. An account-wide or individual spend-limit
 refusal needs restored allowance or a friend with separate credentials/allowance;
@@ -36,7 +56,8 @@ billing, logins or persistent provider defaults to conceal the failure.
 
 Offer a concrete feasible replacement while preserving the requested worker
 count, lenses, mode and round limit. A fresh host-provider worker can use
-`--friend codex:security --host-provider codex --fresh-host-worker`; disclose
+`--friend HOST:security --host-provider HOST --fresh-host-worker` (for example
+`claude` under Claude Code, `codex` under Codex); disclose
 its host-family correlation. Use a replacement already authorized by the user,
 or obtain their roster choice first. A different provider may require its own
 external-tool grant; the old provider's grant does not transfer automatically.
@@ -63,13 +84,33 @@ cannot enforce that strategy, readiness is
 `policy-blocked` and the process is not launched. `afriend doctor` names the
 denial limitation.
 
+How each provider denies them: claude, codex, pi and omp by argv
+(`external_tools=deny-argv`); opencode and kimi by launching on a private
+configuration that carries none of the user's or the repository's MCP
+servers, plugins, hooks or tools (`external_tools=isolated-config`; the
+measurements are in each adapter file); Ollama has none. Only Antigravity
+(`agy`) stays `external_tools=uncontrolled`, because a reviewed repository's
+`.agents/mcp_config.json` starts MCP servers that nothing can turn off.
+
 `--allow-external-tools=PROVIDER` is a required-value, repeatable per-run
-opt-in, not a persistent setting. `--allow-external-tools=*` is the explicit
-global form. Unknown, duplicate, mixed `*` plus provider, or valueless grants fail before
-dispatch. The grant may expose
+opt-in. `--allow-external-tools=*` is the explicit global form. Unknown,
+duplicate, mixed `*` plus provider, or valueless grants fail before dispatch.
+A standing grant lives only in the user's own configuration, never in the
+reviewed repository: `afriend providers allow-external-tools NAME` (withdraw
+with `deny-external-tools NAME`), or `allow_external_tools` in a custom review
+profile (`afriend profiles create trusted --base balanced
+--allow-external-tools agy`), so a "trusted" profile can grant what the
+default does not. Grants are unioned; `afriend doctor`, `afriend providers
+list`, run.json (`external_tool_grant_sources`) and report.md name the source
+of each. The host never grants on the user's behalf. A grant may expose
 provider-managed integrations that the runner cannot inventory completely,
-and it does not change provider defaults. A resume never restores authority:
-repeat the same normalized grant set exactly on the resume command line.
+and grants do not change provider defaults. A resume uses exactly the grants
+the run recorded, whatever their source, and says so on stderr: repeat the
+same normalized `--allow-external-tools` set exactly on the resume command
+line; a recorded user-configuration or profile grant is kept only while that
+source still grants it (otherwise the resume is refused and names the
+grant); a grant made after the run started is not applied to it. run.json is
+the record, never the authority.
 
 `--unsafe-extra-args` requires `--i-accept-unsandboxed` and the global `*`
 grant; a provider-scoped grant is insufficient because arbitrary extra flags
@@ -160,8 +201,7 @@ genuinely takes minutes — a short default would kill real reviews before they
 finish. Where a CLI has its own internal timeout (`agy --print-timeout`,
 which defaults to 5 minutes), the adapter sets it explicitly to the friend's
 configured `--timeout`, and the runner's own kill deadline is `--timeout +
-60s` — strictly *greater* than the CLI's own timeout, not equal to it (spec
-§11.3). That gap exists so a CLI with its own internal timeout gets the
+60s` — strictly *greater* than the CLI's own timeout, not equal to it. That gap exists so a CLI with its own internal timeout gets the
 chance to report its own timeout cleanly and exit, rather than being killed
 by the runner at the exact instant it was trying to write that out.
 
@@ -223,7 +263,7 @@ opencode-ops-0  failed: refused: opencode has no read-only mode, and no OS
                 to confine it.
 ```
 
-Spec §12.2. A CLI that does not restrain itself enforces nothing on what it
+A CLI that does not restrain itself enforces nothing on what it
 reads, and running it in a scratch directory is not containment: changing the
 working directory removes no authority, and agent tools take absolute paths.
 "Does not restrain itself" covers two cases: no read-only mode at all
@@ -289,26 +329,192 @@ If that startup access still fails, afriend records the affected claims as
 **not assessed — judge access failure** and leaves the review incomplete; it
 never treats that failure as evidence against the claims.
 
-**What the sandbox does not protect against** (§12.3): a friend needs network
+**What the sandbox removes**: the rest of the filesystem — other
+repositories, SSH and cloud key *files*, the rest of your home directory —
+and every environment variable not on the friend's allowlist.
+
+**Network egress is a port allowlist.** A confined friend may open TCP
+connections only to its allowed ports: 443 and 53 by default, plus the port of
+any `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` in its own environment (a proxy
+variable reaches a friend only through its adapter or `--pass-env`), plus the
+ports you configure. That blocks cloud instance metadata
+(`169.254.169.254:80`, which hands out temporary cloud credentials) and host
+loopback services on any other port.
+
+- **macOS:** the Seatbelt profile allows `(remote ip "*:PORT")` per port and
+  then denies `localhost:*`, so loopback stays closed on 443 and 53. It is
+  re-opened only for a proxy the friend's environment names on loopback and
+  for each port you allow yourself (`--allow-port`, `providers set-ports`),
+  so a local model server such as ollama on 11434 works once allowed.
+  OpenCode's private server listens on a random loopback port, which this
+  profile cannot admit, so a confined OpenCode friend cannot reach it on
+  macOS (not yet verified on a macOS host).
+- **Linux:** bwrap shares the host network, so afriend applies a Landlock
+  ruleset before starting bwrap. With Landlock ABI 4 or later, TCP connect is
+  limited to the allowed ports; with ABI 6 or later, host abstract UNIX
+  sockets (the X server's `@/tmp/.X11-unix/X0`, through which a friend with a
+  shell could type into your terminal, and similar local IPC) and signals to
+  host processes are blocked too. Landlock filters by port only, so a host
+  loopback service *on* an allowed port is still reachable. OpenCode is the
+  one exception to the default set: `opencode run --standalone` talks to a
+  private server it starts on a random loopback port, so its adapter admits
+  the kernel's ephemeral range (usually 32768–60999) on Linux, and the run
+  records that range. Landlock cannot limit the range to loopback, so an
+  OpenCode friend can reach any host -- this machine's loopback services and
+  the LAN included -- on a port in that range. opencode 2.5.1 starts that
+  server with `--port 0` and offers no flag or variable to fix the port.
+  Exfiltration gains nothing (any host on 443 is reachable already); what it
+  adds is reach to services listening in that range.
+  Landlock also filters TCP only: UDP and other non-TCP traffic is not
+  checked on Linux, and each friend's egress line in report.md says so.
+- **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
+  a setuid-root bwrap: the friend still runs — its network was never filtered
+  before — and the run records a `network:` downgrade naming what stays
+  reachable. `afriend doctor` prints `network: egress=...` for this host, and
+  each friend's `network_egress` and `allowed_ports` are in run.json and in
+  report.md's friends section.
+
+If a friend's model endpoint uses another port (a self-hosted server on 8080,
+a proxy the friend does not see through its environment), allow it (a failed
+friend whose error names the port says so in its status; see
+[A friend fails because a port was blocked](#a-friend-fails-because-a-port-was-blocked)):
+
+```bash
+afriend providers set-ports pi 8080        # persistent, for one provider
+afriend providers set-default-ports 3128   # persistent, for every provider
+afriend run spec.md --allow-port 8080      # this run only (repeatable)
+afriend providers clear-ports pi
+afriend providers clear-default-ports
+```
+
+Ports must be integers from 1 to 65535. They are stored in your user-level
+afriend configuration beside the provider defaults; nothing in the reviewed
+repository (including a `--roster` file) can widen the set. A resumed run
+must repeat the original `--allow-port` flags exactly. Avoid allowing 80: it
+re-admits cloud metadata, and the report says so when it is allowed.
+
+**What the sandbox does not protect against:** a friend needs network
 access to reach its model and its own credentials to authenticate, so both
-are inside the sandbox. A successfully injected friend can still exfiltrate
-the artifact and its own credentials. What is removed is everything else —
-other repositories, SSH and cloud keys, the rest of your home directory.
+are inside the sandbox. Any host on an allowed port is reachable — the model
+provider included — so a successfully injected friend can still exfiltrate
+the artifact and its own credentials.
 
-## opencode has no separate effort control through afriend
+## A friend fails because a port was blocked
 
-OpenCode 2.1.4 rejects the old `--variant` flag. The adapter therefore declares
-`effort=none`; `cheap` and `thorough` leave its configured model/variant alone
-and record that no effort levels are available. Explicit separate `--effort`
-requests are rejected rather than sent as unsupported flags. Although the
-native CLI documents a `provider/model#variant` form, afriend's model grammar
-currently excludes `#`, so that form is not an afriend override workaround.
+When an OS-confined friend fails and its own error names a TCP connect refused
+by permission (`connect EACCES 10.0.0.5:8080` from Node,
+`tcp connect error: Permission denied (os error 13)` from a Rust client, and
+the `EPERM` / `Operation not permitted` spellings on macOS) on a port outside
+its allowlist, afriend records the port on the friend (`blocked_ports` in
+run.json) and adds to its status in report.md and `afriend status`:
 
-Pi reports `effort=unverified`: an invalid `--thinking` level warns and still
-runs. Kimi Code reports `effort=none`: kimi 2.5.0 has no per-invocation
-effort flag (thinking effort lives in `config.toml`'s `[thinking]` table or a
-model's `default_effort`). The `claude`, `codex`, `agy`, and `omp` adapters report
-`effort=native`; Ollama reports `effort=none`.
+```text
+network: a connection to port 8080 was blocked by the egress policy; allow it with --allow-port 8080 (this run) or afriend providers set-ports pi 8080 (kept)
+```
+
+When the port is 80 the line adds that allowing it re-admits the cloud
+metadata service (169.254.169.254).
+
+This is advice, never an action. Nothing widens a friend's network on its own:
+the allowlist still comes only from your user configuration and the run's
+flags. For a host agent recovering the run:
+
+1. Name the port and the provider and ask the user. Do not add the port or
+   rerun with it unasked.
+2. Offer both scopes: `--allow-port N` for one run, or the printed
+   `afriend providers set-ports <provider> ...` to keep it. `set-ports`
+   replaces that provider's extra ports, so the printed command already lists
+   the ones configured when the friend ran, merged with the blocked port
+   (for example `set-ports pi 8080,11434` when 11434 was set).
+3. Say where the port came from: the friend's own error output, which the
+   artifact under review can influence. A port the user does not recognise
+   as the provider's endpoint or proxy is a reason to decline.
+4. Warn before allowing 80: it re-admits cloud metadata.
+5. On a yes, start a new run with the same roster and the added flag. A
+   changed flag set is a new run; `--resume` requires the original
+   `--allow-port` flags exactly.
+
+The detector is deliberately conservative: it reports only digits taken from
+an address beside a permission-denied connect in a format a real client
+prints, never a hostname, and never a port that was already allowed.
+
+Some clients print no port at all: codex (`Connection failed: error sending
+request`), opencode (`EACCES: Was there a typo in the url or port?`) and kimi
+(`APIConnectionError`, "Connection error."). For those three afriend falls
+back to the friend's own configuration -- kimi's `models.<model>.provider`
+and that provider's `base_url`, opencode's `provider.<id>.options.baseURL`
+for the model's provider prefix, codex's `model_provider` and its
+`base_url` -- and, when that endpoint's port is outside the allowlist, records
+it with `blocked_ports_source: "config"`. The hint then says the port was
+inferred, not seen refused:
+
+```text
+network: the friend failed to connect, and the endpoint its configuration names uses port 8000, which the egress policy does not allow; allow it with --allow-port 8000 (this run) or afriend providers set-ports kimi 8000 (kept)
+```
+
+Python's bare `socket`, httpx and curl without `-v` still produce no hint; an
+`EACCES` with no port next to it, on a confined friend, is most likely the
+egress policy all the same: compare the friend's configured endpoint with
+`allowed_ports` in run.json.
+
+## Which guarantees a friend had
+
+`afriend doctor` shows, for each provider, `schema=`, `effort=` and `usage=`;
+`report.md` has an **Output guarantees** table with what each friend actually
+had in each round, and `run.json` records it per friend row as `guarantees`.
+
+| provider | output schema | effort | token usage |
+|---|---|---|---|
+| claude | enforced (`--json-schema`) | native (`--effort`) | reported |
+| codex | enforced (`--output-schema`) | native | reported |
+| omp | enforced (`--output-schema`) | native (`--thinking`) | reported |
+| agy | enforced (`--json-schema`) | native (`--effort`) | reported |
+| ollama | enforced (request `format`) | native (request `think`), explicit only | reported |
+| pi | prompt-only | reported (`--thinking`, then checked) | reported |
+| opencode | prompt-only | native (`provider/model#variant`), explicit only | reported |
+| kimi | prompt-only | none | reported (from its session log) |
+
+**Output schema.** `enforced` means the CLI or endpoint was handed the JSON
+schema and constrains the answer to it. `prompt-only` means the schema reached
+the friend only as text in its prompt, so its answer can be misshaped: pi
+1.4.0, kimi 2.5.0 and `opencode run` 2.5.1 have no option for one. (opencode's
+server API has a JSON-schema output format, but `opencode run` does not expose
+it.)
+
+**Effort**, per friend and round in `report.md`:
+
+- `native (LEVEL)`: the level went to the CLI's own control, which refuses a
+  value it does not take.
+- `verified (LEVEL)`: pi accepts any `--thinking` value with a warning, but
+  writes the level each turn ran at into its output; afriend read it back and
+  it matched.
+- `mismatch: asked X, ran at Y`: pi ran at a different level. pi clamps the
+  level to what its model catalog says the model supports, so a model listed
+  with `thinking no` in `pi --list-models` runs at `off` whatever you ask for.
+  Pick a model pi lists with thinking, or drop the effort.
+- `unconfirmed (LEVEL)`: pi printed no level, usually because it failed first.
+- `cli-default`: no level was asked for.
+
+`cheap` and `thorough` leave opencode and ollama alone: opencode's variants
+and ollama's thinking support depend on the model, and a wrong guess fails the
+friend. Give them an explicit effort instead. opencode needs an explicit model
+for it, because the variant attaches to the model:
+
+```bash
+afriend run spec.md --friend opencode:security --model verda/glm-5-4 --effort high
+```
+
+opencode refuses a variant the model does not have (`Variant unavailable for
+verda/glm-5-4: xhigh`) before any model call. ollama refuses a thinking level
+for a model without thinking (`"qwen2.5:1.5b" does not support thinking`);
+`--effort off` works with every model. kimi has no per-invocation effort
+control (its thinking effort lives in `config.toml`), so `--effort` is refused
+for it.
+
+**Token usage.** kimi prints no token counts on stdout; afriend reads them
+from the `usage.record` events in the session log the run's
+`session.resume_hint` names, before a confined friend's private home is
+removed. A row whose usage is `unavailable` says why in `usage_unavailable`.
 
 ## kimi fails before the model is called
 
@@ -351,10 +557,29 @@ Pass one in the third `--friend` slot:
 afriend run spec.md --friend ollama:security:qwen3:0.6b
 ```
 
-An ollama friend reports `schema=False readonly=False`. That is accurate, not
-a downgrade: a bare model behind an endpoint has no filesystem access to
-constrain, so no read-only flag was emitted and nothing was enforced.
-Containment comes from doc scope — it is handed only the artifact text.
+An ollama friend reports `schema=enforced readonly=False`. The schema is
+sent as the request's `format`, which ollama enforces. `readonly=False` is
+accurate, not a downgrade: a bare model behind an endpoint has no filesystem
+access to constrain, so no read-only flag was emitted and nothing was
+enforced. Containment comes from doc scope — it is handed only the artifact
+text.
+
+**A prompt longer than the model's context is cut, silently.** ollama keeps
+about half the context window and says so only in its own server log; the
+reply carries no flag. afriend compares the reply's `prompt_eval_count` with
+the prompt's length, and a prompt that read at more than six characters a
+token (English reads at about three) is recorded as a run downgrade naming
+the friend: it reviewed only part of the artifact. Raise the model's context
+(`PARAMETER num_ctx` in a Modelfile, or `OLLAMA_CONTEXT_LENGTH` for the
+server) and run again.
+
+The check is a heuristic, calibrated on English only, and **no downgrade does
+not mean the whole prompt was read**. Text that tokenizes densely (Chinese,
+Japanese or Korean prose, symbol-heavy code) reads at well under three
+characters a token, so even half of it can stay under six and the cut goes
+unreported; so can a cut that kept most of the prompt. Very repetitive text can
+trip it the other way. When it matters, set `num_ctx` above the prompt's size,
+or check the ollama server log for `truncating input prompt`.
 
 ## Using Antigravity
 

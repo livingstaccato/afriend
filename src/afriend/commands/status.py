@@ -2,26 +2,34 @@
 
 import argparse
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 import json
 from pathlib import Path
 import sys
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
+from .. import egresshint
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
 from ..ids import FRIEND_NAME_RE
 from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
-from ..ledger import Alias, Claim, Resolution, record_from_dict
+from ..ledger import Alias, Claim, Record, Resolution, record_from_dict
 from ..reviewcompleteness import from_friends
-from ..runstore import default_root
+from ..runstore import default_root, run_lock_is_held
 from ..secureio import secure_read_bytes, secure_regular_exists, secure_validate_directory
 from ..verdicts import CONTESTED, INCOMPLETE, SETTLED_REFUTED, TERMINAL_STATES, UNPROVEN
+from .checkpoint import interrupted_next_step, is_resumable
 
 STATUS_SCHEMA_VERSION = 4
 _POLL_S = 0.25
+
+
+class WatchInterrupted(Exception):
+    """The run's writer released its lock without a terminal event."""
+
+
 _MAX_LEDGER_BYTES = 128 * 1024 * 1024
 _CLAIM_STATES = TERMINAL_STATES | {CONTESTED, UNPROVEN, INCOMPLETE}
 
@@ -112,11 +120,11 @@ def _read_events(path: Path, *, root: Path) -> list[EventRecord]:
         raise UsageError(f"cannot read lifecycle events {path}: {exc}") from exc
 
 
-def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
-    """Read the ledger records status needs without constructing a Ledger.
+def read_ledger_records(path: Path, *, root: Path) -> list[Record]:
+    """Read every ledger record without constructing a Ledger.
 
     ``Ledger`` deliberately initializes its parent for writers, which is the
-    wrong abstraction here: a status command must not chmod or create any
+    wrong abstraction here: a read-only command must not chmod or create any
     caller-owned run artifact merely to inspect it.
     """
     try:
@@ -125,18 +133,25 @@ def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
         return []
     except OSError as exc:
         raise UsageError(f"cannot read ledger {path}: {exc}") from exc
-    records: list[Claim | Alias | Resolution] = []
+    records: list[Record] = []
     for line_no, raw in enumerate(payload.splitlines(), start=1):
         if not raw.strip():
             continue
         try:
             parsed = json.loads(raw)
-            record = record_from_dict(parsed)
+            records.append(record_from_dict(parsed))
         except (json.JSONDecodeError, UsageError, TypeError, ValueError) as exc:
             raise UsageError(f"{path}:{line_no}: invalid ledger record: {exc}") from exc
-        if isinstance(record, (Claim, Alias, Resolution)):
-            records.append(record)
     return records
+
+
+def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
+    """The ledger records status needs: verdicts play no part in it."""
+    return [
+        record
+        for record in read_ledger_records(path, root=root)
+        if isinstance(record, (Claim, Alias, Resolution))
+    ]
 
 
 def _claim_counts(records: Iterable[Claim | Alias | Resolution]) -> dict[str, object]:
@@ -178,6 +193,56 @@ def _claim_states(meta: dict[str, Any]) -> dict[str, str]:
     return dict(value)
 
 
+class RosterIdentity(NamedTuple):
+    """A validated roster entry and the ledger identity its claims carry."""
+
+    name: str
+    cli: str
+    lens: str
+    identity: str
+    entry: dict[str, Any]
+
+
+def roster_identities(meta: dict[str, Any]) -> list[RosterIdentity]:
+    """Validated roster entries, each with its ``cli/lens@model+effort`` identity.
+
+    A ledger ``origin`` names a friend by that identity or, in older ledgers,
+    by its roster name; both are matched against these. Entries whose name,
+    cli or lens fail the path-name validation are dropped, so a name taken
+    from here is safe to put in a path.
+    """
+    roster = meta.get("roster")
+    if not isinstance(roster, list):
+        return []
+    identities: list[RosterIdentity] = []
+    for entry in roster:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        cli = entry.get("cli")
+        lens = entry.get("lens")
+        model = entry.get("model")
+        effort = entry.get("effort")
+        if (
+            not isinstance(name, str)
+            or FRIEND_NAME_RE.fullmatch(name) is None
+            or not isinstance(cli, str)
+            or FRIEND_NAME_RE.fullmatch(cli) is None
+            or not isinstance(lens, str)
+            or FRIEND_NAME_RE.fullmatch(lens) is None
+            or (model is not None and not isinstance(model, str))
+            or (effort is not None and not isinstance(effort, str))
+        ):
+            continue
+        identity = f"{cli}/{lens}"
+        if model:
+            identity += f"@{model}"
+        if effort:
+            identity += f"+{effort}"
+        identities.append(RosterIdentity(name, cli, lens, identity, entry))
+    return identities
+
+
 def _evidence_paths(
     meta: dict[str, Any], claims: Iterable[Claim], *, run_dir: Path, root: Path
 ) -> list[str]:
@@ -188,41 +253,18 @@ def _evidence_paths(
     us map a ledger identity back to the corresponding parsed ``.json``
     artifact, if it exists, without opening any result content.
     """
-    roster = meta.get("roster")
-    if not isinstance(roster, list):
-        return []
+    friends = roster_identities(meta)
     paths: list[str] = []
     for claim in claims:
-        for entry in roster:
-            if not isinstance(entry, dict):
-                continue
-            name = entry.get("name")
-            cli = entry.get("cli")
-            lens = entry.get("lens")
-            model = entry.get("model")
-            effort = entry.get("effort")
-            if (
-                not isinstance(name, str)
-                or FRIEND_NAME_RE.fullmatch(name) is None
-                or not isinstance(cli, str)
-                or FRIEND_NAME_RE.fullmatch(cli) is None
-                or not isinstance(lens, str)
-                or FRIEND_NAME_RE.fullmatch(lens) is None
-                or (model is not None and not isinstance(model, str))
-                or (effort is not None and not isinstance(effort, str))
-            ):
-                continue
-            identity = f"{cli}/{lens}"
-            if model:
-                identity += f"@{model}"
-            if effort:
-                identity += f"+{effort}"
+        for friend in friends:
             # Older ledgers recorded the roster name rather than the current
             # cli/lens identity. Both are safe only after the roster name itself
-            # has passed the path-name validation above.
-            if identity not in claim.origin and name not in claim.origin:
+            # has passed the path-name validation in roster_identities.
+            if friend.identity not in claim.origin and friend.name not in claim.origin:
                 continue
-            path = _safe_regular_path(run_dir / f"round-{claim.round}" / f"{name}.json", root=root)
+            path = _safe_regular_path(
+                run_dir / f"round-{claim.round}" / f"{friend.name}.json", root=root
+            )
             if path is not None and path not in paths:
                 paths.append(path)
     return paths
@@ -259,6 +301,17 @@ def _contributing_claims(
     return [claim for claim_id, claim in claims.items() if claim_id in contributing_ids]
 
 
+def final_claims(claims: dict[str, Claim], aliased_ids: Iterable[str]) -> list[Claim]:
+    """The claims a reader acts on, in id order.
+
+    An aliased duplicate has folded into its canonical claim, and a superseded
+    claim has been replaced by its amended successor; neither is final.
+    """
+    excluded = set(aliased_ids)
+    excluded.update(claim.supersedes for claim in claims.values() if claim.supersedes is not None)
+    return [claims[claim_id] for claim_id in sorted(claims) if claim_id not in excluded]
+
+
 def _triage(
     records: Iterable[Claim | Alias | Resolution],
     meta: dict[str, Any],
@@ -268,31 +321,22 @@ def _triage(
 ) -> dict[str, object]:
     """Build a transcript-safe final-findings projection from ledger metadata."""
     claims: dict[str, Claim] = {}
-    aliased_ids: set[str] = set()
     aliases: list[Alias] = []
-    superseded: set[str] = set()
     resolutions: dict[str, Resolution] = {}
     claim_states = _claim_states(meta)
     for record in records:
         if isinstance(record, Claim):
             claims[record.id] = record
-            if record.supersedes is not None:
-                superseded.add(record.supersedes)
         elif isinstance(record, Alias):
-            aliased_ids.add(record.duplicate)
             aliases.append(record)
         else:
             resolutions[record.claim_id] = record
 
-    final_claims = [
-        claims[claim_id]
-        for claim_id in sorted(claims)
-        if claim_id not in aliased_ids and claim_id not in superseded
-    ]
+    final = final_claims(claims, (alias.duplicate for alias in aliases))
     findings: list[dict[str, object]] = []
     evidence_paths: list[str] = []
     unresolved_ids: list[str] = []
-    for claim in final_claims:
+    for claim in final:
         resolution = resolutions.get(claim.id)
         finding_paths = _evidence_paths(
             meta,
@@ -318,7 +362,7 @@ def _triage(
             if path not in evidence_paths:
                 evidence_paths.append(path)
     return {
-        "final_claim_ids": [claim.id for claim in final_claims],
+        "final_claim_ids": [claim.id for claim in final],
         "final_findings": findings,
         "unresolved_claim_ids": unresolved_ids,
         "unresolved_count": len(unresolved_ids),
@@ -411,6 +455,13 @@ def _metadata_rows(meta: dict[str, Any], rows: dict[str, dict[str, object]]) -> 
             "round": round_no,
             "status": status,
         }
+        # Validated digits only; a hand-edited value is dropped, not shown.
+        blocked = egresshint.recorded(entry)
+        if blocked:
+            rows[name]["blocked_ports"] = list(blocked)
+            rows[name]["provider_ports"] = list(egresshint.recorded_provider_ports(entry))
+            if entry.get("blocked_ports_source") == egresshint.FROM_CONFIG:
+                rows[name]["blocked_ports_source"] = egresshint.FROM_CONFIG
 
 
 def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, object]:
@@ -440,6 +491,10 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
         )
         prior_round = row["round"]
         assert isinstance(prior_round, int)
+        if round_no > prior_round or event_status != "failed":
+            row.pop("blocked_ports", None)  # describes an earlier attempt
+            row.pop("provider_ports", None)
+            row.pop("blocked_ports_source", None)
         row["round"] = max(prior_round, round_no)
         row["status"] = event_status
     ordered = [rows[name] for name in sorted(rows)]
@@ -533,6 +588,14 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(started.payload.get("profile"), str):
             profile = started.payload["profile"]
     state, outcome, reported_action = _state(meta, events)
+    if state == "live" and not _writer_alive(run_dir, root=root):
+        # The writer holds .lock for its whole lifetime and the OS drops it on
+        # any exit, SIGKILL included: unfinished events without a holder mean
+        # the run died mid-flight and will never write run_finished.
+        state = "interrupted"
+        # Resume refuses anything but a halt or a response being applied, so
+        # a writer that died mid-round is run again, not resumed.
+        reported_action = "resume" if is_resumable(meta) else "retry"
     downgrades = meta.get("downgrades")
     raw_qualification = meta.get("qualification")
     qualification: dict[str, object] | None = None
@@ -575,6 +638,13 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
     }
 
 
+def _writer_alive(run_dir: Path, *, root: Path) -> bool:
+    try:
+        return run_lock_is_held(run_dir, root=root)
+    except OSError as exc:
+        raise UsageError(f"cannot probe the run lock in {run_dir}: {exc}") from exc
+
+
 def watch_events(
     path: Path,
     *,
@@ -582,8 +652,14 @@ def watch_events(
     poll_s: float = _POLL_S,
     snapshots: Iterable[str] | None = None,
     start_at_end: bool = False,
+    writer_alive: Callable[[], bool] | None = None,
 ) -> Iterator[EventRecord]:
     """Yield each complete event once and stop at ``run_finished``.
+
+    ``writer_alive`` is probed every poll BEFORE the log is reread: the writer
+    appends run_finished before it releases its lock, so a log read after a
+    "gone" probe is final. If it still lacks run_finished, the run was killed
+    and ``WatchInterrupted`` is raised instead of polling forever.
 
     The optional snapshots seam is solely for deterministic tests of a writer
     completing a torn tail. Production always rereads the bounded event log.
@@ -594,6 +670,7 @@ def watch_events(
     initial = True
     source = iter(snapshots) if snapshots is not None else None
     while True:
+        alive = writer_alive() if writer_alive is not None else True
         if source is None:
             events = _read_events(path, root=root)
         else:
@@ -624,6 +701,8 @@ def watch_events(
             if event.type == "run_finished":
                 return
         emitted = max(emitted, len(events))
+        if not alive:
+            raise WatchInterrupted(f"{path.parent.name}: writer exited without run_finished")
         time.sleep(poll_s)
 
 
@@ -677,6 +756,14 @@ def _render(summary: dict[str, object]) -> str:
                     f"friend: {row['name']} {row['status']} "
                     f"scope={row['scope']} round={row['round']}"
                 )
+                blocked = row.get("blocked_ports")
+                if isinstance(blocked, list) and blocked:
+                    configured = row.get("provider_ports")
+                    kept = configured if isinstance(configured, list) else []
+                    note = egresshint.hint(
+                        blocked, row.get("provider"), kept, source=row.get("blocked_ports_source")
+                    )
+                    lines.append(f"  {note}")
         total = friends.get("total")
         finished = friends.get("finished")
         if isinstance(total, int) and isinstance(finished, int) and finished != total:
@@ -703,9 +790,26 @@ def cmd_status(args: argparse.Namespace) -> int:
     events_path = run_dir / "events.jsonl"
     if getattr(args, "watch", False) and not secure_regular_exists(events_path, root=root):
         print("afriend: live events unavailable; status cannot watch this run.", file=sys.stderr)
+    elif getattr(args, "watch", False) and summary["state"] == "interrupted":
+        print(_interrupted_note(run_dir.name, summary), file=sys.stderr)
+        return 1
     elif getattr(args, "watch", False) and summary["state"] == "live":
-        for event in watch_events(events_path, root=root, start_at_end=True):
-            safe_type = sanitize_display(event.type)
-            safe_payload = sanitize_display(str(dict(event.payload)))
-            print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
+        try:
+            for event in watch_events(
+                events_path,
+                root=root,
+                start_at_end=True,
+                writer_alive=lambda: _writer_alive(run_dir, root=root),
+            ):
+                safe_type = sanitize_display(event.type)
+                safe_payload = sanitize_display(str(dict(event.payload)))
+                print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
+        except WatchInterrupted:
+            print(_interrupted_note(run_dir.name, summarize(run_dir, root=root)), file=sys.stderr)
+            return 1
     return 0
+
+
+def _interrupted_note(run_id: str, summary: dict[str, object]) -> str:
+    step = interrupted_next_step(run_id, summary["next_action"] == "resume")
+    return f"afriend: {run_id} interrupted: its writer exited without run_finished; {step}"

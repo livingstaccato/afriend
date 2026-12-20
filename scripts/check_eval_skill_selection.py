@@ -8,14 +8,14 @@ and a narrow prompt that wrongly chose `status` over `review` passes.
 
 This reads the run's `aggregate-result.json`, which maps each case name to the
 `tracePath` of every run it launched, and checks the qualified skill name in
-those transcripts against `evals/expectations.json`. The mapping comes from
+those transcripts against `evals/skill-selection/expectations.json`. The mapping comes from
 the result file rather than from guessing at directory names: a kept temp dir
 is `/tmp/claude-eval-<random>`, one per run, and carries no case name at all.
 
 Run it after an eval run, pointing at the results directory:
 
-    claude plugin eval plugins/afriend --ablation none --keep-temp
-    scripts/check_eval_skill_selection.py plugins/afriend/evals/results
+    scripts/run_claude_skill_eval.py --runs 2 --ablation none --keep-temp
+    scripts/check_eval_skill_selection.py evals/skill-selection/results/claude
 
 Exit codes: 0 every expected case ran, kept every trace, and selected the
 expected skill in every run; 1 a run selected the wrong skill; 2 the run
@@ -32,7 +32,7 @@ import sys
 from typing import TypeVar
 
 REPO = Path(__file__).resolve().parents[1]
-EXPECTATIONS = REPO / "plugins" / "afriend" / "evals" / "expectations.json"
+EXPECTATIONS = REPO / "evals" / "skill-selection" / "expectations.json"
 
 _T = TypeVar("_T")
 
@@ -189,8 +189,8 @@ def check(target: Path, expected: dict[str, str] | None = None) -> int:
             print(
                 f"error: {result_file} records no plugin under test, so no afriend skill "
                 "could have fired and every case would fail for the wrong reason. The "
-                "eval target must be the plugin directory (plugins/afriend), not the "
-                "suite directory below it.",
+                "eval target must be the plugin directory scripts/run_claude_skill_eval.py "
+                "stages, not the suite directory below it.",
                 file=sys.stderr,
             )
             return 2

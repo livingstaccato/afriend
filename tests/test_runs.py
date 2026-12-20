@@ -151,7 +151,7 @@ def test_list_keeps_reportless_and_event_only_runs(tmp_path, capsys):
         "path": str(event_only),
         "report_path": None,
         "scope": "doc",
-        "state": "live",
+        "state": "interrupted",  # no writer holds .lock
         "timestamp": None,
     }
 

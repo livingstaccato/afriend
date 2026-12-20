@@ -10,14 +10,17 @@ definition of the persisted metadata contract.
 from collections.abc import Mapping
 from typing import Any
 
+from . import egresshint
 from .adapters import MODEL_SOURCES
 from .cliargs import MERGE_CHOICES, RUN_MODES
 from .dispatch import STDERR_TAIL_CHARS, _stderr_tail, failure_summary
 from .errors import UsageError
+from .guarantees import row_error as guarantees_row_error
 from .outcomes import MAX_JSON_SAFE_INTEGER
 from .presets import PRESETS
 from .readiness import can_be_host_provider
 from .trust import validate_roster_entry
+from .usage import row_usage_error
 from .workspaceassets import normalize_workspace_asset_audits
 
 # 5, not 4: `successful_friend_ids` changed meaning in this release. It
@@ -66,6 +69,7 @@ _SECURITY_GRANTS: dict[str, tuple[type, object]] = {
     "unsafe_extra_args": (str, None),
     "i_accept_unsandboxed": (bool, False),
     "pass_env": (list, []),
+    "allow_port": (list, []),
 }
 
 _OPTIONAL_STRINGS = {
@@ -97,6 +101,7 @@ _SUCCESS_STATUSES = frozenset({"ok", "ok [orphans suspected]"})
 _OPTIONAL_FRIEND_STRINGS = frozenset(
     {
         "transport",
+        "network_egress",
         "declared_scope",
         "scope",
         "external_tool_policy",
@@ -157,6 +162,10 @@ def _validate_saved_grant(name: str, value: object, expected_type: type) -> None
         valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
     elif name == "unsafe_extra_args":
         valid = value is None or isinstance(value, str)
+    elif name == "allow_port":
+        valid = isinstance(value, list) and all(
+            type(item) is int and 1 <= item <= 65535 for item in value
+        )
     elif name == "allow_external_tools":
         valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
     if not valid:
@@ -198,6 +207,10 @@ def _frozen_host_context(
     explicit_host = saved.get("host_provider")
     if isinstance(explicit_host, str) and explicit_host:
         requested = saved.get("include_self")
+        # Legacy metadata from before `effective_include_self` was recorded.
+        # Those runs were made when a Codex host was included by default, so
+        # replaying history must use that rule -- not today's, which excludes
+        # every host alike unless --include-self was given.
         effective = requested if type(requested) is bool else explicit_host == "codex"
         return True, explicit_host, effective
     return False, None, None
@@ -451,10 +464,31 @@ def normalize_friend_rows(
         for field in _OPTIONAL_FRIEND_BOOLS:
             if field in row and type(row[field]) is not bool:
                 raise _friend_error(index, f"{field} must be a boolean")
+        ports = row.get("allowed_ports", [])
+        if type(ports) is not list or any(
+            type(port) is not int or not 1 <= port <= 65535 for port in ports
+        ):
+            raise _friend_error(index, "allowed_ports must be a list of ports")
+        spans = row.get("allowed_port_ranges", [])
+        if type(spans) is not list or any(
+            type(span) is not list
+            or len(span) != 2
+            or any(type(port) is not int or not 1 <= port <= 65535 for port in span)
+            or span[0] > span[1]
+            for span in spans
+        ):
+            raise _friend_error(index, "allowed_port_ranges must be a list of [low, high]")
+        blocked_error = egresshint.check_recorded(row)
+        if blocked_error is not None:
+            raise _friend_error(index, blocked_error)
         for field in _OPTIONAL_FRIEND_STRING_LISTS:
             item = row.get(field, [])
             if type(item) is not list or any(type(entry) is not str for entry in item):
                 raise _friend_error(index, f"{field} must be a list of strings")
+        # Optional: rows written before #6 recorded no usage, and must load.
+        usage_error = row_usage_error(row) or guarantees_row_error(row)
+        if usage_error is not None:
+            raise _friend_error(index, usage_error)
         if "workspace_assets" in row:
             try:
                 row["workspace_assets"] = normalize_workspace_asset_audits(row["workspace_assets"])

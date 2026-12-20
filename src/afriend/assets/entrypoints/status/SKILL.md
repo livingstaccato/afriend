@@ -1,6 +1,6 @@
 ---
 name: status
-description: 'Use only through direct qualified selection ($afriend:status) or an explicit afriend request to report on provider readiness or on a named existing run. This is read-only: it never starts, resumes, or changes a run, so "afriend resume <run-id>" is not a status request and belongs to afriend:review.'
+description: 'Use only through direct qualified selection (/afriend:status in Claude Code, $afriend:status in Codex) or an explicit afriend request to report on provider readiness or on a named existing run. This is read-only: it never starts, resumes, or changes a run, so "afriend resume <run-id>" is not a status request and belongs to afriend:review.'
 ---
 
 # afriend status
@@ -11,9 +11,9 @@ Check provider readiness with the stable command:
 afriend doctor
 ```
 
-Explain effective provider states such as `ready`, `reachable-unconfigured`,
-`unavailable`, `disabled`, and `policy-blocked`. Disabled providers are not
-probed. `afriend doctor` is readiness only, not run inspection; doctor is
+Explain effective provider states: `ready`, `reachable-unconfigured`,
+`unavailable`, `disabled`, `host-excluded`, and `policy-blocked`. Disabled
+providers are not probed. `afriend doctor` is not run inspection: doctor is
 readiness only. When the user supplies a named run ID or path, inspect it with:
 
 ```bash
@@ -27,13 +27,32 @@ The default run root is
 `--out` for a run written elsewhere. Status reports lifecycle state, mode,
 scope, profile, per-friend completion/failure, current round, claims,
 downgrades, and a next action. `--watch` renders only new lifecycle events
-until the terminal event and tolerates a partially written final event. It
+until the terminal event and tolerates a partially written final event.
+A run whose writer died before its terminal event (nothing holds its
+`.lock`) is reported `interrupted`, and `--watch` on it exits 1 instead of
+waiting forever. Its next action is `resume` only when its `run.json` holds a
+checkpoint `afriend run --resume` accepts (a halt, or a response being
+applied); a run that died mid-round has none, so its next action is `retry`:
+run the review again (`afriend doctor --gc` removes the abandoned run). It
 falls back to `run.json` and `claims.jsonl` for what can still be
 summarized when a run has no events; it never invents a run identity or
 reads a report as lifecycle evidence.
 
+When the user is looking at a finished run in the context of a pull or merge
+request (they referenced one, or the reviewed branch has an open one that your
+own tools, such as `gh pr view` or `glab mr view`, find), you may offer to post
+its findings there: ask once, name the PR/MR and how many comments go where,
+and post only on an explicit yes for that PR/MR and that run. `afriend export
+<run-id-or-path>` prints the findings and the Markdown to post; it only reads
+the run, and the posting itself is your own tooling's work, not this skill's.
+Outside a PR/MR context, never raise it. The rules, the schema and the
+base-commit check before placing line comments are in the review skill's
+`references/code-review-export.md`.
+
 This skill is read-only: it never dispatches friends and never changes
-configuration. Codex remains an advisory host orchestrator. A past run's
-authority record is descriptive only: external tools are denied for a new
-`afriend run --resume` invocation unless the same normalized grant is supplied
-again on that command line.
+configuration. The host, whichever harness it is, remains an advisory
+orchestrator. A past run's
+authority record is a record, not a grant: `afriend run --resume` uses exactly
+the external-tool grants the run recorded, and only while each still holds --
+a run-flag grant must be supplied again on that command line, and a standing
+grant must still be in the user configuration or profile it came from.

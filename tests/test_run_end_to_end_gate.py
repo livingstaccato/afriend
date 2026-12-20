@@ -1,8 +1,8 @@
-"""End-to-end `--mode gate` and `afriend resolve` (spec §6.4, §7.5).
+"""End-to-end `--mode gate` and `afriend resolve`.
 
 The gate is the mode with teeth: it is the one that fails a build. These
 check that it fails for the right reasons, clears for the right reasons, and
-that a resolution is recorded as the attestation §6.4 says it is rather than
+that a resolution is recorded as the attestation it is rather than
 as proof of anything.
 
 Two fixture details matter and are easy to get wrong:
@@ -102,13 +102,94 @@ def test_a_refuted_claim_does_not_block(tmp_path):
     judges agreed the claim was wrong, so there is nothing to fix.
 
     Three friends, because a claim needs two independent judges to settle:
-    with only one judge, §7.1's single-judge branch requires agreement with
+    with only one judge, the single-judge branch requires agreement with
     the author, so a lone refutation deadlocks instead."""
     repo = _repo(tmp_path)
     result = _gate(tmp_path, repo, "judge_refute_a", "judge_refute_b", "judge_refute_c")
     assert _run_json(tmp_path)["gate_blocking_claims"] == []
     assert _run_json(tmp_path)["gate_decision"] == "clear"
     assert result.returncode == 0, result.stderr
+
+
+def test_a_failed_friend_with_no_claims_does_not_clear_the_gate(tmp_path):
+    """One friend answering `no_findings` while another fails is not a clean
+    review: with no claims, no judging round runs, so the failure used to be
+    visible only to loop streaks and the gate cleared with exit 0."""
+    repo = _repo(tmp_path)
+    result = _gate(tmp_path, repo, "no_findings", "crash")
+    meta = _run_json(tmp_path)
+    assert result.returncode == 1, result.stderr
+    assert meta["gate_decision"] == "blocked"
+    assert meta["stop_reason"] == "incomplete"
+    assert meta["exit_code"] == 1
+
+
+def test_two_clean_no_findings_friends_still_clear_the_gate(tmp_path):
+    repo = _repo(tmp_path)
+    result = _gate(tmp_path, repo, "no_findings", "prose_wrapped")
+    meta = _run_json(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert meta["gate_decision"] == "clear"
+    assert meta["stop_reason"] == "completed"
+
+
+def test_a_failed_friend_with_no_claims_leaves_crossexam_incomplete(tmp_path):
+    repo = _repo(tmp_path)
+    result = run_af(
+        tmp_path,
+        repo / "spec.md",
+        "--friend",
+        "fake:no_findings:repo",
+        "--friend",
+        "fake:crash:repo",
+        mode="crossexam",
+    )
+    meta = _run_json(tmp_path)
+    assert result.returncode == 1, result.stderr
+    assert meta["stop_reason"] == "incomplete"
+
+
+def test_advisory_only_success_with_no_claims_cannot_clear_gate(monkeypatch, tmp_path):
+    """Every independent friend failed and only the advisory host answered:
+    `any_success` is true, but nothing qualified reviewed the artifact."""
+    from afriend import cli
+    from afriend.commands import friends as friends_module
+
+    repo = _repo(tmp_path)
+    for name, value in _env().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    original = friends_module._specs_from_flags
+
+    def marked_specs(*args, **kwargs):
+        specs = original(*args, **kwargs)
+        specs[0] = replace(specs[0], independent=False, host_self_review=True)
+        return specs
+
+    monkeypatch.setattr(friends_module, "_specs_from_flags", marked_specs)
+    parsed = cli.build_parser().parse_args(
+        [
+            "run",
+            str(repo / "spec.md"),
+            "--qualification-policy",
+            "distinct-sessions",
+            "--mode",
+            "gate",
+            "--out",
+            str(tmp_path / "runs"),
+            "--friend",
+            "fake:no_findings:repo",
+            "--friend",
+            "fake:crash:repo",
+            "--friend",
+            "fake:offtopic:repo",
+        ]
+    )
+
+    assert cli.cmd_run(parsed) == 1
+    meta = _run_json(tmp_path)
+    assert meta["gate_decision"] == "blocked"
+    assert meta["stop_reason"] == "incomplete"
 
 
 def test_advisory_host_refutation_cannot_clear_gate(monkeypatch, tmp_path):
@@ -213,7 +294,7 @@ def test_resolving_every_claim_clears_the_gate(tmp_path):
     blocking = _run_json(tmp_path)["gate_blocking_claims"]
     assert blocking
 
-    # Something actually changed, which is what §6.4 verifies.
+    # Something actually changed, which is what the runner verifies.
     (repo / "auth.py").write_text("fixed\n")
     last = None
     for cid in blocking:
@@ -262,7 +343,7 @@ def test_fixed_naming_an_unchanged_location_is_refused(tmp_path):
 
 
 def test_a_fix_that_landed_outside_the_artifact_is_accepted(tmp_path):
-    """§6.4 is explicit: a resolution is never rejected merely because the
+    """A resolution is never rejected merely because the
     reviewed artifact is unchanged. A valid fix for a claim about a design
     doc frequently lands in source, and requiring the artifact to change
     would force dummy edits to clear a gate."""
@@ -287,7 +368,7 @@ def test_accepted_risk_does_not_require_a_change(tmp_path):
 
 
 def test_evidence_with_no_location_is_refused(tmp_path):
-    """§6.4: evidence must name a location. Prose alone leaves nothing to
+    """Evidence must name a location. Prose alone leaves nothing to
     verify, and recording it would make every resolution look equally
     well-supported."""
     repo = _repo(tmp_path)

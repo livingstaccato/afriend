@@ -6,7 +6,7 @@ deciding which claims it is allowed to rule on, capping a dispatch to the
 run's remaining wall clock, and assembling the prior verdicts a judge is
 shown.
 
-Every one of these enforces something §5.1 or §7.1 states and none of them
+Every one of these enforces a blind-judging or quorum rule and none of them
 needs the round loop to do it, which is why they are testable on their own.
 
 Split out of crossexam.py, which had grown past the then-current line cap.
@@ -48,7 +48,7 @@ def _parse_verdicts(payload: dict[str, Any], judge: str, round_no: int) -> list[
 
 def _slice_for(spec: FriendSpec, contested: list[Claim]) -> list[Claim]:
     """The claims this friend may judge: everything contested it did not
-    originate (§7.1). An empty slice means this friend wrote every claim
+    originate. An empty slice means this friend wrote every claim
     still open, and it is simply not dispatched this round."""
     key = friend_key(spec)
     return [claim for claim in contested if key not in claim.origin]
@@ -68,7 +68,7 @@ def _prior_verdicts_by_claim(
     """One verdict per judge per claim -- `latest_per_judge`, the same
     reduction `state_for` and `verdict_set_signature` apply.
 
-    §5.1 strips the judge and carries no round, so two verdicts from one
+    Blind rendering strips the judge and carries no round, so two verdicts from one
     judge render as two anonymous reviewers: from round 4 a judge weighing
     "what did the others conclude" reads a consensus that does not exist.
     The file's own comment listed the three sites already fixed; this was
@@ -76,8 +76,8 @@ def _prior_verdicts_by_claim(
 
     `exclude_judge` drops the recipient's own verdicts, and is the fifth. One
     result used to be built per round and handed to every judge, so a judge
-    read its OWN earlier opinion back as an anonymous reviewer -- §5.1 having
-    stripped the name that would have given it away. That is worse than
+    read its OWN earlier opinion back as an anonymous reviewer -- blind rendering
+    having stripped the name that would have given it away. That is worse than
     leaking identity: it manufactures corroboration in the direction each
     judge already leans, which is the consensus blind presentation exists to
     prevent. A claim left with nothing but the recipient's own verdict drops

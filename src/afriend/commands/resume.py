@@ -1,4 +1,4 @@
-"""Continuing a run that halted for the orchestrator -- §4.2.
+"""Continuing a run that halted for the orchestrator.
 
 Round 1 already ran, in the process that exited 10. Its claims are
 reconstructed from the ledger rather than re-dispatched: re-running the
@@ -307,7 +307,7 @@ def _extracted_claim(claim_id: str, finding: dict[str, Any], round_no: int) -> C
         supersedes=None,
         # The friend that produced the unparseable output keeps authorship: an
         # orchestrator read its words, it did not invent them, and judging is
-        # decided by origin (§7.1).
+        # decided by origin.
         origin=[finding.get("friend", "orchestrator")],
         lens="extracted",
         round=round_no,
@@ -509,7 +509,7 @@ def resume_round_one(
             f"cannot resume: round {base_round} is not safely readable: {exc}"
         ) from exc
 
-    # The same handshake serves two questions (§4.2, §14.2), so the answer is
+    # The same handshake serves two questions, so the answer is
     # read according to what was actually asked rather than assumed.
     outstanding = _outstanding_request(store, round_dir, base_round)
     question = outstanding.question

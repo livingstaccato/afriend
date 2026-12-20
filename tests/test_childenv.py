@@ -1,4 +1,4 @@
-"""Tests for executable friend environment filtering (spec §12.2, §12.3).
+"""Tests for executable friend environment filtering.
 
 Found by running this tool against its own sandbox: the filesystem policy was
 careful and the environment was not filtered at all, so a friend inherited
@@ -36,7 +36,7 @@ def test_the_basics_survive():
 
 
 def test_an_adapter_can_declare_what_its_cli_needs():
-    """§12.3 already accepts that a friend can exfiltrate its OWN
+    """A friend that can exfiltrate its OWN credentials is an accepted limit:
     credentials. Passing those and withholding everyone else's is the whole
     distinction this makes."""
     kept = childenv.build(adapter_pass=("OPENAI_API_KEY",), environ=SHELL)

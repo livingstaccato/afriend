@@ -2,7 +2,7 @@
 
 spawn's docstring says a killed friend's truncated output "never enters the
 repair path". That was true of normalize(), and only of normalize():
-commands/critique.py hands `result.stdout` verbatim to §14.2 extraction,
+commands/critique.py hands `result.stdout` verbatim to orchestrator extraction,
 gated on `payload is None` -- which is exactly what a timed-out or
 overflowed SpawnResult carries.
 

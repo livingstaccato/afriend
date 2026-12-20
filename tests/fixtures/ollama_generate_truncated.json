@@ -1,0 +1,1 @@
+{"model": "qwen2.5:1.5b", "created_at": "2026-12-19T23:00:38.05210497Z", "response": "It seems like you've", "done": true, "done_reason": "length", "total_duration": 14802088410, "load_duration": 2453521097, "prompt_eval_count": 2050, "prompt_eval_duration": 12123596000, "eval_count": 5, "eval_duration": 200345000}

@@ -39,7 +39,7 @@ def carried_outcome(review: ReviewState, meta: dict[str, Any]) -> "CrossexamOutc
     """The previous iteration's outcome, rebuilt from what the run recorded.
 
     A `loop` iteration inherits states, verdicts, notes and discard
-    signatures (§7.3). None of that survives in memory across an
+    signatures. None of that survives in memory across an
     orchestrator halt, and all of it survives on disk: states and notes in
     `run.json`, verdicts in the ledger, and signatures are a pure function
     of the verdicts. Rebuilt rather than re-derived by re-judging, which
@@ -102,6 +102,7 @@ def write_halt(
     carry_over: "CrossexamOutcome | None",
     round_dry: bool = False,
     round_failed: bool = False,
+    critique_incomplete: bool = False,
     budget: Budget | None = None,
     tracker: RepeatTracker | None = None,
     rounds_run: int = 0,
@@ -166,6 +167,9 @@ def write_halt(
         meta["repeat_tracker"] = tracker.snapshot()
     meta["iterations_run"] = iteration if iteration_completed else max(0, iteration - 1)
     meta["dry_streak"] = streak
+    # Every mode: crossexam and gate need it to stay incomplete across a
+    # resume when the halted critique round lost an independent friend.
+    meta["halted_critique_incomplete"] = critique_incomplete
     if args.mode == "loop":
         # Whether the critique round that ran just before this halt learned
         # anything. Without these two, the resumed iteration had nothing to

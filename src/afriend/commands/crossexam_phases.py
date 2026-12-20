@@ -20,6 +20,7 @@ from ..ceilings import Budget, within_deadline
 from ..dispatch import argv_size_warning
 from ..errors import UsageError
 from ..failures import RepeatTracker
+from ..guarantees import effort_report_for
 from ..judgebatch import (
     RecoveredJudgeBatch,
     persist_judging_batch,
@@ -40,6 +41,7 @@ from ..rounds import (
     recover_result_audit,
 )
 from ..runstore import RunStore
+from ..usage import spec_for
 from ..verdictschema import VERDICT_CONTRACT
 from .judging import (
     _never_reported,
@@ -488,12 +490,12 @@ def _apply_round_results(
     contested_ids = {c.id: c for c in contested}
 
     # A judge selected for this round but absent from results never
-    # reported -- §7.2's M12, the same as one that failed. Repeat-disabled
+    # reported -- the same as one that failed. Repeat-disabled
     # judges were partitioned and audited before prompts above; this
     # catches a dispatch that was interrupted during setup instead.
     dispatched = {spec.name for spec, _capability, _result, _policy in results}
     withheld = [s for s in judge_specs if s.name not in dispatched]
-    # §7.2's M12, per claim: the judges that never reported on it this round.
+    # Per claim: the judges that never reported on it this round.
     missing: dict[str, set[str]] = {
         claim_id: set(judges) for claim_id, judges in recovery.recovered_missing.items()
     }
@@ -536,10 +538,14 @@ def _apply_round_results(
             result,
             transport,
             provider_policy,
+            usage_spec=spec_for(spec.cli, registry),
+            effort_report=effort_report_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)
+        if result.input_truncated is not None:
+            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.input_truncated}")
         if result.failure_reason is not None:
-            # §7.2's M12: a round in which a required friend fails marks
+            # A round in which a required friend fails marks
             # the RUN incomplete, regardless of per-claim states.
             any_failed = any_failed or spec.independent
             _never_reported(missing, spec, pending_for[spec.name])
@@ -550,8 +556,10 @@ def _apply_round_results(
                         f"{spec.name} had {result.failure_reason}."
                     )
             continue
+        if result.result.salvaged is not None:
+            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.result.salvaged}")
         cast = _parse_verdicts(result.result.payload or {}, friend_key(spec), round_no)
-        # §6.5's rewrite, applied before anything counts the verdict: an
+        # The rewrite, applied before anything counts the verdict: an
         # unverifiable dispositive verdict is not dispositive.
         cast = [vd.downgrade_unverifiable(v) for v in cast]
         shown_order = [c.id for c in pending_for[spec.name]]

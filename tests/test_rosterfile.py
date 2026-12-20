@@ -1,6 +1,6 @@
-"""Tests for roster files (spec §10, §13, §17).
+"""Tests for roster files.
 
-The trust boundary carries most of the weight here. §13 is explicit that a
+The trust boundary carries most of the weight here. A
 repo-local roster is untrusted and a user-level one is not, and the whole
 point of a roster is that it changes who reviews your code and how -- so
 "which paths get picked up without being asked for" is a security property,
@@ -68,7 +68,7 @@ def test_friend_must_be_a_list_of_tables(tmp_path):
         rosterfile.load(write(tmp_path, "friend = 'codex'\n"))
 
 
-# --- §13's trust boundary --------------------------------------------------
+# --- the trust boundary --------------------------------------------------
 
 
 def test_the_trusted_path_is_under_user_config(monkeypatch, tmp_path):
@@ -85,7 +85,7 @@ def test_discovery_finds_the_user_roster(monkeypatch, tmp_path):
 
 
 def test_discovery_never_looks_in_the_repository(monkeypatch, tmp_path):
-    """§13: repo-local `.afriend/` is untrusted. A cloned repo
+    """Repo-local `.afriend/` is untrusted. A cloned repo
     must not be able to choose who reviews it, on what, with what flags.
     Naming one with --roster is an explicit act; finding one is not."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "empty-config"))

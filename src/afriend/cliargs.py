@@ -15,6 +15,7 @@ from .ceilings import (
     DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_WALL_CLOCK_S,
 )
+from .commandhelp import COMMAND_HELP
 from .errors import UsageError
 from .ids import validate_friend_name
 from .presets import PRESETS
@@ -85,6 +86,12 @@ def _nonnegative_days(value: str) -> int:
     return days
 
 
+def _tcp_port(value: str) -> int:
+    if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 65535:
+        raise argparse.ArgumentTypeError("must be an integer from 1 to 65535")
+    return int(value)
+
+
 class _AfArgumentParser(argparse.ArgumentParser):
     """Keep cross-flag CLI contracts as ordinary argparse errors."""
 
@@ -139,7 +146,7 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
         action=_ExplicitProfileSettingAction,
         help="evidence rule for judging modes; defaults to cross-provider",
     )
-    # §10.1: the default depends on the mode (gate defaults to thorough), so
+    # The default depends on the mode (gate defaults to thorough), so
     # it is resolved after parsing rather than baked in here -- None means
     # "the operator did not say".
     run_p.add_argument(
@@ -180,19 +187,19 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="disable a provider for this run (repeatable)",
     )
-    # §4.2. `exact` always reaches a terminal state unaided, which is what
+    # `exact` always reaches a terminal state unaided, which is what
     # makes the documented CLI usable from a plain shell; `orchestrator`
     # halts with exit 10 for judgment the runner cannot make.
     run_p.add_argument("--merge", default="exact", choices=list(MERGE_CHOICES))
-    # §13: an explicitly named roster may live anywhere, including inside the
+    # An explicitly named roster may live anywhere, including inside the
     # repository -- naming it is the operator's act. Only the trusted
     # user-level path is ever picked up automatically.
     run_p.add_argument("--roster", default=None, metavar="FILE")
-    # §10.1's layer 4: invocation flags outrank everything, including a
+    # Invocation flags outrank everything, including a
     # roster entry's own values.
     run_p.add_argument("--model", default=None, help="override every friend's model")
     run_p.add_argument("--effort", default=None, help="override every friend's effort")
-    # §8.1: shape discovery without naming individual friends.
+    # Shape discovery without naming individual friends.
     run_p.add_argument(
         "--lens",
         action=_ExplicitProfileSettingAction,
@@ -222,7 +229,7 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
 
 
 def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
-    # §12.4: worktrees and the run directory are removed at run end unless
+    # Worktrees and the run directory are removed at run end unless
     # asked otherwise. Keeping them is how you inspect what a friend saw.
     run_p.add_argument("--keep", action="store_true", help="keep friend worktrees for inspection")
     run_p.add_argument("--json", action="store_true", help="print run.json instead of the path")
@@ -232,7 +239,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         default="terminal",
         help="where to show a zero-response review summary (default: terminal)",
     )
-    # §13's escape hatch, and the only way arbitrary flags ever reach a
+    # The escape hatch -- and the only way arbitrary flags ever reach a
     # friend. Command line ONLY -- never from any file -- and only together
     # with the acknowledgement below.
     run_p.add_argument(
@@ -247,7 +254,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         "requires --i-accept-unsandboxed",
     )
     run_p.add_argument("--i-accept-unsandboxed", action="store_true")
-    # §12.2: every executable friend gets an allowlisted environment. This is for
+    # Every executable friend gets an allowlisted environment. This is for
     # the operator who knows a variable their CLI needs that its adapter
     # does not declare -- the alternative is a friend that fails to
     # authenticate with no useful error.
@@ -259,12 +266,21 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         help="also pass VAR to every executable friend process (repeatable)",
     )
     run_p.add_argument(
+        "--allow-port",
+        action="append",
+        default=[],
+        type=_tcp_port,
+        metavar="PORT",
+        help="also let friends under an OS sandbox connect to TCP PORT on any "
+        "host, for this run only (repeatable)",
+    )
+    run_p.add_argument(
         "--resume",
         default=None,
         metavar="RUN_ID",
         help="continue a run that halted for the orchestrator (exit 10)",
     )
-    # §12.2. A friend with no read-only mode of its own is refused when the
+    # A friend with no read-only mode of its own is refused when the
     # OS offers no way to confine it; this accepts that risk explicitly and
     # stamps every affected friend in the report.
     run_p.add_argument(
@@ -305,12 +321,12 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
     run_p.add_argument(
         "--attributed",
         action="store_true",
-        help="show judges who wrote each claim (§5 defaults to blind)",
+        help="show judges who wrote each claim (judging is blind by default)",
     )
-    # §7.4's ceilings. --max-calls defaults to None rather than a number
+    # Run ceilings. --max-calls defaults to None rather than a number
     # because its default is DERIVED from the roster size (see
-    # ceilings.derive_max_calls): a constant here is exactly the bug §7.4
-    # calls out, where the shipped default tripped its own ceiling mid-run.
+    # ceilings.derive_max_calls): a constant here is exactly the bug of
+    # a shipped default that trips its own ceiling mid-run.
     run_p.add_argument(
         "--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS, action=_ExplicitProfileSettingAction
     )
@@ -335,7 +351,7 @@ def _configure_run_parser(run_p: argparse.ArgumentParser) -> None:
 
 
 def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
-    # §7.5. Appends a Resolution to a finished run's ledger and re-reports
+    # Appends a Resolution to a finished run's ledger and re-reports
     # the gate. Separate from `run` because resolving happens after a human
     # has gone and changed something, which may be days later.
     resolve_p.add_argument("run_id", help="run directory name, or a path to one")
@@ -349,14 +365,14 @@ def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
     resolve_p.add_argument(
         "--evidence",
         default=None,
-        help="a location the fix touched, e.g. src/auth.py:38 -- §6.4 requires one",
+        help="a location the fix touched, e.g. src/auth.py:38 (required)",
     )
     resolve_p.add_argument("--author", default=None, help="defaults to $USER")
     resolve_p.add_argument("--out", default=None, help="run root, if not the default")
 
 
 def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
-    # §17. Writes a roster from what is actually installed; asks nothing.
+    # Writes a roster from what is actually installed; asks nothing.
     init_p.add_argument("--force", action="store_true", help="overwrite an existing roster")
     init_p.add_argument("--out", default=None, help="write somewhere other than the default")
     init_p.add_argument(
@@ -451,9 +467,27 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
 def _configure_doctor_parser(doctor_p: argparse.ArgumentParser) -> None:
     doctor_p.add_argument("--json", action="store_true", help="machine-readable output")
     doctor_p.add_argument(
-        "--gc", action="store_true", help="remove run directories left by abandoned runs"
+        "--gc",
+        action="store_true",
+        help=(
+            "remove run directories left by abandoned runs and release the git "
+            "worktrees runs left registered (including --keep ones of finished runs)"
+        ),
     )
     doctor_p.add_argument("--out", default=None, help="run root, if not the default")
+    # The run doctor answers for: `afriend run --profile NAME --mode MODE`.
+    doctor_p.add_argument(
+        "--profile",
+        default=None,
+        metavar="NAME",
+        help="answer for a run with this review profile (default: your default profile)",
+    )
+    doctor_p.add_argument(
+        "--mode",
+        default=None,
+        choices=list(RUN_MODES),
+        help="answer for a run in this mode (default: the profile's mode)",
+    )
 
 
 def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
@@ -468,6 +502,18 @@ def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
 def _configure_plan_parser(plan_p: argparse.ArgumentParser) -> None:
     plan_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
     plan_p.add_argument("--out", default=None, help="run root, if not the default")
+
+
+def _configure_export_parser(export_p: argparse.ArgumentParser) -> None:
+    export_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
+    export_p.add_argument("--out", default=None, help="run root, if not the default")
+    export_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="write the JSON to a new FILE instead of stdout; refuses an existing file "
+        "or a path inside the run directory",
+    )
 
 
 def _configure_runs_parser(runs_p: argparse.ArgumentParser) -> None:
@@ -491,12 +537,27 @@ def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     for action in ("enable", "disable", "clear-model"):
         action_p = provider_sub.add_parser(action)
         action_p.add_argument("name", metavar="NAME")
+    for action, verb in (("allow-external-tools", "grant"), ("deny-external-tools", "withdraw")):
+        grant_p = provider_sub.add_parser(
+            action,
+            help=f"{verb} NAME's standing access to its own MCP servers, plugins and tools "
+            "(user configuration only; `run --allow-external-tools` grants one run)",
+        )
+        grant_p.add_argument("name", metavar="NAME")
     models_p = provider_sub.add_parser("models")
     models_p.add_argument("name", metavar="NAME", nargs="?")
     models_p.add_argument("--json", action="store_true", help="machine-readable output")
     set_model_p = provider_sub.add_parser("set-model")
     set_model_p.add_argument("name", metavar="NAME")
     set_model_p.add_argument("model", metavar="MODEL")
+    set_ports_p = provider_sub.add_parser("set-ports")
+    set_ports_p.add_argument("name", metavar="NAME")
+    set_ports_p.add_argument("ports", metavar="PORTS", help="comma-separated, e.g. 443,8080")
+    clear_ports_p = provider_sub.add_parser("clear-ports")
+    clear_ports_p.add_argument("name", metavar="NAME")
+    set_default_ports_p = provider_sub.add_parser("set-default-ports")
+    set_default_ports_p.add_argument("ports", metavar="PORTS", help="comma-separated")
+    provider_sub.add_parser("clear-default-ports")
 
 
 def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
@@ -523,6 +584,20 @@ def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
         profile_p.add_argument("--max-calls", type=int, default=None, metavar="N")
         profile_p.add_argument("--max-wall-clock", type=int, default=None, metavar="SECONDS")
         profile_p.add_argument("--max-loop-iterations", type=int, default=None, metavar="N")
+        grant_group = profile_p.add_mutually_exclusive_group()
+        grant_group.add_argument(
+            "--allow-external-tools",
+            action="append",
+            default=None,
+            metavar="PROVIDER",
+            help="runs using this profile let PROVIDER use its own MCP servers, plugins "
+            "and tools (repeatable; replaces the profile's list)",
+        )
+        grant_group.add_argument(
+            "--no-external-tools",
+            action="store_true",
+            help="this profile grants no provider external tools (overrides its base)",
+        )
     profiles_sub.choices["create"].set_defaults(base_required=True)
     profiles_sub.add_parser("delete").add_argument("name", metavar="NAME")
     profiles_sub.add_parser("set-default").add_argument("name", metavar="NAME")
@@ -561,21 +636,30 @@ def _configure_context_parser(context_p: argparse.ArgumentParser) -> None:
     context_compose.add_argument("--json", action="store_true", help="machine-readable output")
 
 
+def _command(sub: Any, name: str) -> argparse.ArgumentParser:
+    parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
+    return parser
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _AfArgumentParser(prog="afriend")
     parser.add_argument("--version", action="version", version=f"afriend {__version__}")
-    sub = parser.add_subparsers(dest="command")
+    parser.add_argument(
+        "--json", dest="home_json", action="store_true", help="bare `afriend` overview as JSON"
+    )
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    _configure_run_parser(sub.add_parser("run"))
-    _configure_resolve_parser(sub.add_parser("resolve"))
-    _configure_init_parser(sub.add_parser("init"))
-    _configure_doctor_parser(sub.add_parser("doctor"))
-    _configure_status_parser(sub.add_parser("status"))
-    _configure_plan_parser(sub.add_parser("plan"))
-    _configure_runs_parser(sub.add_parser("runs"))
-    _configure_providers_parser(sub.add_parser("providers"))
-    _configure_profiles_parser(sub.add_parser("profiles"))
-    _configure_context_parser(sub.add_parser("context"))
+    _configure_run_parser(_command(sub, "run"))
+    _configure_resolve_parser(_command(sub, "resolve"))
+    _configure_init_parser(_command(sub, "init"))
+    _configure_doctor_parser(_command(sub, "doctor"))
+    _configure_status_parser(_command(sub, "status"))
+    _configure_plan_parser(_command(sub, "plan"))
+    _configure_export_parser(_command(sub, "export"))
+    _configure_runs_parser(_command(sub, "runs"))
+    _configure_providers_parser(_command(sub, "providers"))
+    _configure_profiles_parser(_command(sub, "profiles"))
+    _configure_context_parser(_command(sub, "context"))
     return parser
 
 
@@ -644,7 +728,7 @@ def _specs_from_flags(
             if adapter is None:
                 raise UsageError(f"unknown cli: {cli!r} (known: {sorted(registry) or 'none'})")
             # An optional third slot names the model: `cli:lens:model`. The
-            # spec defines a friend as (cli, model, effort, lens) -- §8.1 --
+            # design defines a friend as (cli, model, effort, lens)
             # and without this the only way to set one is a roster file,
             # which has no flag to load it yet. That made the whole HTTP
             # transport unreachable from the CLI, since ollama has no

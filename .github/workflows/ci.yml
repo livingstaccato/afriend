@@ -105,7 +105,7 @@ jobs:
       - name: install wheel and run it
         run: ci/verify_wheel_install.sh
 
-      # Install the Linux OS-confinement mechanism (§12.2). Without it the
+      # Install the Linux OS-confinement mechanism. Without it the
       # real containment tests skip, and a skip looks exactly like a pass.
       - name: install sandbox mechanism
         run: ci/install_sandbox.sh
@@ -113,23 +113,6 @@ jobs:
       # Tests
       - name: pytest
         run: uv run pytest -n 4
-
-      - name: friend-eval provenance
-        if: matrix.python-version == '3.13'
-        run: |
-          uv run pytest tests/test_friend_eval.py::test_the_artifact_is_rebuilt_from_git_with_its_recorded_digest tests/test_friend_eval.py::test_an_artifact_that_no_longer_matches_its_digest_is_refused --junitxml="$RUNNER_TEMP/friend-eval-provenance.xml"
-          uv run python - "$RUNNER_TEMP/friend-eval-provenance.xml" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-          cases = ET.parse(sys.argv[1]).findall(".//testcase")
-          expected = {
-              "test_the_artifact_is_rebuilt_from_git_with_its_recorded_digest",
-              "test_an_artifact_that_no_longer_matches_its_digest_is_refused",
-          }
-          assert len(cases) == 2 and {case.get("name") for case in cases} == expected
-          assert not any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error"))
-          print("Both historical provenance tests passed; no missing/skipped/failed cases.")
-          PY
 
       # Run source-mutating probes only after pytest has finished in this
       # checkout, once on the newest supported Python rather than in parallel.

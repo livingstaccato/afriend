@@ -1,0 +1,4 @@
+{"type":"llm.request","agentId":"main","kind":"loop","provider":"openai","model":"kimi-k3-1-pro","modelAlias":"kimi-k3-1-pro","thinkingEffort":"on","thinkingKeep":"all","toolSelect":false,"systemPromptHash":"c9edd11edcf30d15306bf5234402a0b1d1150ffee79486c91e826c0b559269cc","toolsHash":"67ffcd2da723e1aaf22a62e155240006555373694cebfd6a79a32a83f2720a5b","messageCount":3,"turnStep":"0.1","time":1797716122063}
+{"type":"usage.record","agentId":"main","model":"kimi-k3-1-pro","usage":{"inputOther":40319,"output":40,"inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn","time":1797716124841}
+{"type":"token_counting.measured","agentId":"main","length":4,"tokens":40359,"time":1797716124842}
+{"type":"token_counting.turn_recorded","agentId":"main","turnId":0,"length":4,"tokens":40359,"time":1797716124858}

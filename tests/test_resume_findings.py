@@ -101,7 +101,7 @@ def test_a_round_that_learned_something_resets_the_streak():
 
 
 def test_a_failed_halted_round_resets_the_streak():
-    """§7.3: a round that did not complete is not evidence of convergence."""
+    """A round that did not complete is not evidence of convergence."""
     from afriend.commands.haltstate import resumed_streak
 
     assert resumed_streak(_args(halted_round_dry=True, halted_round_failed=True), 1) == 0

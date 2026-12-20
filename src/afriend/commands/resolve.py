@@ -1,6 +1,6 @@
 """`afriend resolve`: attest that a gate-blocking claim has been dealt with.
 
-Spec §7.5. Appends one Resolution to a finished run's ledger and re-reports
+Appends one Resolution to a finished run's ledger and re-reports
 the gate, so the workflow is a loop the shell can drive:
 
     afriend run spec.md --mode gate            # exit 1, names what blocks
@@ -11,7 +11,7 @@ the gate, so the workflow is a loop the shell can drive:
 
 **It never edits an artifact**, and it does not pretend to verify that a
 defect is gone. What it verifies is narrower and honest: whether the location
-the author named actually changed since the run started (§6.4). See
+the author named actually changed since the run started. See
 resolutions.py for why a whole-artifact hash would be worthless here, and
 why unverifiable evidence can record risk or rejection but cannot support
 `fixed`.
@@ -73,7 +73,7 @@ def _find_run(run_id: str, out: str | None) -> tuple[Path, Path]:
     """Accept either a run id or a path to a run directory, confined to a root.
 
     A path is what `afriend run` actually prints, so pasting its output
-    straight back in has to work; the bare id is what §7.5's usage line
+    straight back in has to work; the bare id is what the usage line
     shows. Symlinked run directories and paths escaping the selected root are
     refused.
     """
@@ -186,7 +186,7 @@ def _read_discovery_records(path: Path, *, run_dir: Path) -> list[Record]:
         if os.fstat(descriptor).st_size > MAX_LEDGER_BYTES:
             raise UsageError(f"ledger {path} file exceeds the {MAX_LEDGER_BYTES}-byte limit")
         records: list[Record] = []
-        for line_no, raw in enumerate(_bounded_lines(descriptor, path), start=1):
+        for line_no, (raw, terminated) in enumerate(_bounded_lines(descriptor, path), start=1):
             if not raw.strip():
                 continue
             try:
@@ -200,10 +200,15 @@ def _read_discovery_records(path: Path, *, run_dir: Path) -> list[Record]:
                 RecursionError,
                 TypeError,
                 ValueError,
+                UsageError,
             ) as exc:
+                if not terminated:
+                    # The torn tail of an append that died part-way, which
+                    # Ledger.records() skips too: the prefix is intact.
+                    break
+                if isinstance(exc, UsageError):
+                    raise UsageError(f"{path}:{line_no}: {exc}") from exc
                 raise UsageError(f"{path}:{line_no}: invalid ledger record: {exc}") from exc
-            except UsageError as exc:
-                raise UsageError(f"{path}:{line_no}: {exc}") from exc
         return records
     except OSError as exc:
         raise UsageError(f"cannot read ledger {path}: {exc}") from exc
@@ -338,12 +343,12 @@ def cmd_resolve(args: argparse.Namespace) -> int:
 
         location = parse_location(args.evidence)
         if location is None:
-            # §6.4: evidence must name a location. Prose alone leaves nothing to
+            # Evidence must name a location. Prose alone leaves nothing to
             # verify, and recording it would make every resolution look equally
             # well-supported.
             raise UsageError(
                 f"--evidence must name a location (e.g. src/auth.py:38), got "
-                f"{args.evidence!r}. §6.4 requires one: a resolution with no "
+                f"{args.evidence!r}. A resolution with no "
                 "location is an assertion nothing can check."
             )
 

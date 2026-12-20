@@ -1,4 +1,4 @@
-"""Durable, authenticated judging-result batches for crash replay."""
+"""Durable, digest-bound judging-result batches for crash replay."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -147,12 +147,33 @@ def recover_judging_batch(
     this judge owes, finding one is expected and there is simply nothing to
     recover; otherwise it is a judging round whose batch was never captured,
     and replaying it from an unauthenticated file is refused.
+
+    The exception is a version-1 audit with a parsed batch beside it: the
+    state `persist_judging_batch` leaves when it dies between its two
+    writes. That batch is checked exactly as a version-2 one would be and
+    the version-2 commit is then completed.
+
+    What the checks bind: the audit's prompt/raw/meta/err digests to those
+    files, the parsed batch to the audit (by digest, or, here, by its row),
+    and the verdicts to this judge, round and prompt slice. Nothing
+    re-derives the verdicts from the raw capture, and there is no secret:
+    whoever can write the run directory can write a consistent version-2
+    batch as easily as this one. This detects crashes and stray edits; it is
+    corroboration, not authentication against a hostile writer (see
+    `require_corroborated_verdicts`). A failed judge's row is refused on
+    both paths, since no real run persists a batch for one.
     """
     path = store.friend_audit_path(round_no, spec.name)
     if not store.owned_regular_exists(path):
         return None
     payload = store.read_owned_bytes(path, max_bytes=MAX_JSON_FILE_BYTES)
     data = decode_json_object(payload, path=path, label="persisted friend audit")
+    if _interrupted_commit_shape(data) and store.owned_regular_exists(
+        store.friend_paths(round_no, spec.name)[1]
+    ):
+        return _complete_interrupted_commit(
+            store, round_no, spec, shown_claim_ids, prompt_text, data
+        )
     if data.get("version") == 1:
         if verdicts_already_durable:
             return None
@@ -185,10 +206,86 @@ def recover_judging_batch(
         )
     if data.get("version") != 2:
         return None
+    return _authenticate_batch(store, round_no, spec, shown_claim_ids, prompt_text, data)
+
+
+def _interrupted_commit_shape(data: dict[str, Any]) -> bool:
+    """Whether `data` is exactly the version-1 audit `persist_result` writes.
+
+    Only that shape can precede a version-2 upgrade. A version-1 audit that
+    still names a parsed capture is a downgraded version-2 one, not an
+    interrupted commit, and gets no second chance here.
+    """
+    captures = data.get("captures")
+    return (
+        data.get("version") == 1
+        and type(captures) is dict
+        and set(captures) == {"prompt", "raw", "meta", "err"}
+    )
+
+
+def _complete_interrupted_commit(
+    store: RunStore,
+    round_no: int,
+    spec: FriendSpec,
+    shown_claim_ids: Sequence[str],
+    prompt_text: str,
+    data: dict[str, Any],
+) -> RecoveredJudgeBatch:
+    """Finish a `persist_judging_batch` that died after its parsed write.
+
+    The version-2 audit it would have written is rebuilt from the version-1
+    audit and the parsed batch, put through the same authentication a
+    version-2 audit gets -- identity, prompt slice, verdict identities, the
+    prompt/raw/meta/err capture digests the version-1 audit binds -- and
+    only then written.
+    """
+    if set(data) != {"version", "round", "name", "row", "captures"}:
+        raise UsageError("persisted judging audit has an invalid shape")
+    parsed_path = store.friend_paths(round_no, spec.name)[1]
+    parsed_payload = store.read_owned_bytes(parsed_path, max_bytes=MAX_JSON_FILE_BYTES)
+    parsed = decode_json_object(
+        parsed_payload, path=parsed_path, label="persisted normalized judging batch"
+    )
+    if set(parsed) != {"row", "judging"} or parsed["row"] != data["row"]:
+        raise UsageError("persisted judging audit disagrees with its parsed batch")
+    captures = data["captures"]
+    if type(captures) is not dict:
+        raise UsageError("persisted friend audit has invalid capture bindings")
+    upgraded = {
+        **data,
+        "version": 2,
+        "captures": {
+            **captures,
+            "parsed": "sha256:" + hashlib.sha256(parsed_payload).hexdigest(),
+        },
+        "judging": parsed["judging"],
+    }
+    recovered = _authenticate_batch(store, round_no, spec, shown_claim_ids, prompt_text, upgraded)
+    store.write_sensitive_atomic(
+        store.friend_audit_path(round_no, spec.name), json.dumps(upgraded, sort_keys=True)
+    )
+    return recovered
+
+
+def _authenticate_batch(
+    store: RunStore,
+    round_no: int,
+    spec: FriendSpec,
+    shown_claim_ids: Sequence[str],
+    prompt_text: str,
+    data: dict[str, Any],
+) -> RecoveredJudgeBatch:
     if set(data) != {"version", "round", "name", "row", "captures", "judging"}:
         raise UsageError("persisted judging audit has an invalid shape")
     if data["round"] != round_no or data["name"] != spec.name:
         raise UsageError("persisted judging audit has the wrong identity")
+    raw_row = data["row"]
+    if type(raw_row) is not dict or str(raw_row.get("status", "")).startswith("failed: "):
+        # crossexam persists a batch only for a judge that answered; a failed
+        # one gets its slice reported unjudged. A batch beside a failed row
+        # (or a downgraded audit rebuilt as one) is no state a run reaches.
+        raise UsageError("persisted judging audit is a failed judge with a verdict batch")
     judging = data["judging"]
     keys = {"complete", "judge", "shown_claim_ids", "omitted_claim_ids", "verdicts"}
     if type(judging) is not dict or set(judging) != keys or judging.get("complete") is not True:

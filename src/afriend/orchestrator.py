@@ -1,4 +1,4 @@
-"""The halt/resume handshake for judgment the runner cannot make -- §4.2.
+"""The halt/resume handshake for judgment the runner cannot make.
 
 Deduplication is judgment. `--merge=exact` under-merges on purpose, because
 guessing at equivalence corrupts termination arithmetic; but it means two
@@ -39,17 +39,17 @@ if TYPE_CHECKING:
 REQUEST_NAME = "REQUEST.json"
 RESPONSE_NAME = "RESPONSE.json"
 
-# §7.6's exit code for "needs orchestrator".
+# The exit code for "needs orchestrator".
 NEEDS_ORCHESTRATOR_EXIT = 10
 
 SCHEMA_VERSION = 1
 
 # What the orchestrator is being asked to decide. Only merge adjudication is
-# implemented; §14.2's parse-halt extraction is the other user of this same
+# implemented; the parse-halt extraction is the other user of this same
 # handshake and would arrive as a second question kind rather than a second
 # mechanism.
 QUESTION_MERGE = "merge"
-# §14.2's other use of this same handshake: a friend whose output could not
+# The other use of this same handshake: a friend whose output could not
 # be repaired by pure transformation. Repair is deliberately not a model call
 # (re-prompting reaches a fresh process that never produced the broken
 # output), so when it fails the only thing left that can read the raw text is
@@ -83,6 +83,7 @@ class NeedsOrchestrator(AfError):
         succeeded_friends: int = 0,
         theme_proposals: list[ThemeProposal] | None = None,
         produced_new_themes: bool = False,
+        critique_incomplete: bool = False,
     ) -> None:
         super().__init__(message)
         # Extraction halts are raised from inside run_critique after the
@@ -95,6 +96,7 @@ class NeedsOrchestrator(AfError):
         self.succeeded_friends = succeeded_friends
         self.theme_proposals = list(theme_proposals or [])
         self.produced_new_themes = produced_new_themes
+        self.critique_incomplete = critique_incomplete
 
 
 @dataclass(frozen=True)
@@ -270,7 +272,7 @@ def apply_merges(
 
 _EXTRACT_INSTRUCTIONS = (
     "This friend produced output that could not be parsed into claims, and "
-    "repair is a pure transformation with no model call (§14.2) -- so it "
+    "repair is a pure transformation with no model call -- so it "
     "stopped here rather than guessing. Read `raw` and fill in `findings` "
     "with what the friend actually claimed, using the same shape a friend "
     "returns: severity, claim, location, evidence, failure_scenario, "

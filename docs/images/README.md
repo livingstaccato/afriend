@@ -27,7 +27,7 @@ difference at display size. Re-quantize after regenerating either one.
 `https://raw.githubusercontent.com/...` URL, never a relative path.** A
 relative path resolves only when the README is rendered inside the repository
 tree — it breaks on PyPI, in package registries, and anywhere the README is
-mirrored or embedded. `test_readme_image_links_are_absolute_github_urls`
+mirrored or embedded. `tests/test_docs.py`
 enforces this.
 
 ## Regenerating

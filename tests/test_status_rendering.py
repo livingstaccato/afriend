@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from test_status import _args, _event, _run
+from test_status import _args, _event, _hold_lock_in_child, _run
 
 from afriend.commands import status
 
@@ -25,7 +25,11 @@ def test_status_and_watch_use_only_the_latest_lifecycle_invocation(tmp_path, cap
     (run / "events.jsonl").write_text(
         first_start + "\n" + first_finish + "\n" + resumed_start + "\n", encoding="utf-8"
     )
-    assert status.cmd_status(_args("run-status", out=root, json_output=True)) == 0
+    child = _hold_lock_in_child(run)  # the resumed invocation's live writer
+    try:
+        assert status.cmd_status(_args("run-status", out=root, json_output=True)) == 0
+    finally:
+        child.communicate(input="", timeout=10)
     summary = json.loads(capsys.readouterr().out)
     assert (summary["state"], summary["mode"], summary["profile"], summary["scope"]) == (
         "live",

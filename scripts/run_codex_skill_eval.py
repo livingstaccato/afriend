@@ -11,7 +11,7 @@ reads `.../plugins/cache/afriend-local/afriend/<version>/skills/<name>/SKILL.md`
 so the first afriend skill file a run reads is the skill it selected, and a
 `no-activation` case must read none.
 
-Codex runs in a container built from evals/codex/Dockerfile:
+Codex runs in a container built from evals/skill-selection/codex/Dockerfile:
 
     scripts/run_codex_skill_eval.py build           # refresh the latest Codex
     scripts/run_codex_skill_eval.py login           # once: the eval's own Codex login
@@ -64,9 +64,10 @@ from types import FrameType
 import uuid
 
 REPO = Path(__file__).resolve().parents[1]
-EVALS = REPO / "plugins" / "afriend" / "evals"
-EXPECTATIONS = EVALS / "expectations.json"
-IMAGE_DIR = REPO / "evals" / "codex"
+SUITE = REPO / "evals" / "skill-selection"
+EVALS = SUITE / "cases"
+EXPECTATIONS = SUITE / "expectations.json"
+IMAGE_DIR = SUITE / "codex"
 CODEX_VERSION = "latest"
 IMAGE = f"afriend-codex-eval:{CODEX_VERSION}"
 VOLUME = "afriend-codex-eval-home"
@@ -91,6 +92,9 @@ OUT_PREFIX = "codex-skill-eval-"
 MODEL_CLI_PRESENT = 97
 MODEL_CLI_APPEARED = 98
 NEGATIVE_TAG = "no-activation"
+# The case files are in `claude plugin eval`'s format and name a skill the way
+# Claude Code does, `/afriend:<skill>`. Codex selects one as `$afriend:<skill>`.
+CLAUDE_SELECTOR = re.compile(r"(?<![\w/])/(afriend:[a-z][a-z-]*)")
 HIDDEN = ("afriend", "agy", "claude", "opencode")
 MODEL_CLIS = frozenset({*HIDDEN, "codex"})
 PERMITTED_ITEMS = frozenset({"agent_message", "reasoning", "command_execution", "todo_list"})
@@ -195,6 +199,11 @@ def _front_matter(text: str) -> tuple[str, str]:
     return text[4:end], text[end + 5 :]
 
 
+def codex_prompt(prompt: str) -> str:
+    """The case's prompt with a direct skill selector in Codex's `$` form."""
+    return CLAUDE_SELECTOR.sub(r"$\1", prompt)
+
+
 def load_cases(
     evals_dir: Path = EVALS, expectations: Mapping[str, str] | None = None
 ) -> list[Case]:
@@ -222,7 +231,9 @@ def load_cases(
                 f"case `{name}` is not tagged `{NEGATIVE_TAG}` and {EXPECTATIONS.name} "
                 "names no skill for it"
             )
-        cases.append(Case(name, body.strip(), tuple(tag for tag in tags if tag), expected))
+        cases.append(
+            Case(name, codex_prompt(body.strip()), tuple(tag for tag in tags if tag), expected)
+        )
     unknown = sorted(set(expectations) - {case.name for case in cases if case.expected})
     if unknown:
         raise Unreadable(

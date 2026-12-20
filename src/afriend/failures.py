@@ -1,29 +1,28 @@
 """Classifying why a friend failed, and noticing when it will keep failing.
 
-Spec §14's table gives auth its own row because auth is **deterministic**: a
+Auth gets its own failure class because auth is **deterministic**: a
 friend that cannot authenticate now cannot authenticate on the next round
-either. §7.2 therefore aborts the run rather than "burning the remaining
+either. The run therefore aborts rather than "burning the remaining
 rounds and iterations" -- with `--mode loop` at its defaults that is up to
 five iterations of three rounds each, every one of them a dispatch that
 cannot possibly succeed.
 
 Two mechanisms here, and the difference between them matters:
 
-**Classification (§14) is by adapter-declared marker, never by inference.**
-The spec's reason is concrete: gemini emits extension-loader errors, a
+**Classification is by adapter-declared marker, never by inference.**
+The reason is concrete: gemini emits extension-loader errors, a
 true-color warning and a ripgrep notice to stderr on *every* invocation, so
 matching "auth" or "unauthorized" against stderr has a real false-positive
 rate. A false auth classification is expensive -- it aborts the whole run.
 
-The spec went one step further and forbade stderr entirely, requiring the
-marker in the CLI's structured output. That was relaxed (recorded in the
-spec's divergences) when the first real capture arrived and lived nowhere
-else: agy on a lapsed login exits 1 -- a status it shares with unrelated
+The original design went one step further and forbade stderr entirely,
+requiring the marker in the CLI's structured output. That was relaxed when
+the first real capture arrived and lived nowhere else: agy on a lapsed login exits 1 -- a status it shares with unrelated
 errors -- prints nothing to stdout, and says on stderr exactly
 
     Error: authentication required. Run 'agy' to log in, then retry.
 
-So a stderr marker is allowed, on the condition that keeps the spec's
+So a stderr marker is allowed, on the condition that keeps that
 reasoning intact: it must be that CLI's own sentence, captured verbatim
 from a real failure, not a word the CLI might plausibly use. Anything
 unrecognised is still `UNKNOWN` rather than guessed at.
@@ -39,7 +38,7 @@ rather than declared, and inference should cost less when it is wrong.
 agy is the only adapter with a populated marker, captured from a real
 failure during a crossexam whose other two friends broke for unrelated
 reasons. The others stay empty until someone captures theirs; inventing one
-would be exactly the guessing the spec rejects.
+would be exactly the guessing this module rejects.
 
 One trap, found while probing whether the CLIs honor HTTPS_PROXY: with the
 network unreachable, agy prints
@@ -88,7 +87,7 @@ def classify(outcome: SpawnResult, adapter: Adapter | None) -> str:
     """`AUTH` or `UNKNOWN` -- never a guess.
 
     A timeout is deliberately never classified as auth even if a marker
-    somehow matched: §14 gives timeout precedence over output inspection,
+    somehow matched: timeout takes precedence over output inspection,
     because a killed friend's truncated output must not enter any
     interpretation path.
     """
@@ -251,7 +250,7 @@ def quota_downgrade(friend: str, adapter: Adapter | None, alternatives: "list[st
 
 
 def auth_abort_message(friend: str, adapter: Adapter | None) -> str:
-    """§14: remediation is a message, not a command.
+    """Remediation is a message, not a command.
 
     gemini's is a product migration behind a URL, not `gemini login` -- so
     the field carries whatever prose that CLI's adapter declared, and says

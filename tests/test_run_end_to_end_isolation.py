@@ -147,16 +147,16 @@ def test_snapshot_refuses_if_symlink_target_changes_during_capture(
     frozen = tmp_path / "frozen.md"
     frozen.write_bytes(inside.read_bytes())
     digest = "sha256:" + hashlib.sha256(frozen.read_bytes()).hexdigest()
-    real_snapshot = isolation.snapshot_commit
+    real_snapshot = isolation.snapshot_commit_with_base
 
-    def change_source_after_snapshot(root):
+    def change_source_after_snapshot(root, **_kw):
         commit = real_snapshot(root)
         source.unlink()
         if source_change == "retarget":
             source.symlink_to(outside)
         return commit
 
-    monkeypatch.setattr(isolation, "snapshot_commit", change_source_after_snapshot)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", change_source_after_snapshot)
     with pytest.raises(UsageError, match=r"repository artifact.*(changed|unavailable)"):
         SnapshotIdentity.create(repo, frozen, digest, source_artifact=source)
 
@@ -200,10 +200,10 @@ def test_in_repo_symlink_to_outside_skips_creating_a_throwaway_git_snapshot(monk
     monkeypatch.setenv("AF_FAKE_FRIEND", f"{sys.executable} {FAKE}")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
 
-    def must_not_snapshot(_root):
+    def must_not_snapshot(_root, **_kw):
         raise AssertionError("doc-scope symlink must not create a Git snapshot")
 
-    monkeypatch.setattr(isolation, "snapshot_commit", must_not_snapshot)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", must_not_snapshot)
     parsed = cli.build_parser().parse_args(
         ["run", str(link), "--out", str(tmp_path / "runs"), "--friend", "fake:good"]
     )
@@ -250,11 +250,11 @@ def test_loop_successor_reconciles_scope_when_symlink_retargets_outside(monkeypa
     monkeypatch.setenv("AF_FAKE_FRIEND", f"{sys.executable} {FAKE}")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
     real_freeze = run_module.freeze_revision
-    real_snapshot = isolation.snapshot_commit
+    real_snapshot = isolation.snapshot_commit_with_base
     snapshot_calls = 0
     retargeted = False
 
-    def count_snapshot(root):
+    def count_snapshot(root, **_kw):
         nonlocal snapshot_calls
         snapshot_calls += 1
         return real_snapshot(root)
@@ -268,7 +268,7 @@ def test_loop_successor_reconciles_scope_when_symlink_retargets_outside(monkeypa
         return real_freeze(*args, **kwargs)
 
     monkeypatch.setattr(run_module, "freeze_revision", retarget_then_freeze)
-    monkeypatch.setattr(isolation, "snapshot_commit", count_snapshot)
+    monkeypatch.setattr(isolation, "snapshot_commit_with_base", count_snapshot)
     parsed = cli.build_parser().parse_args(
         [
             "run",
@@ -299,7 +299,9 @@ def test_loop_successor_reconciles_scope_when_symlink_retargets_outside(monkeypa
     assert successor["repo_root"] is None
     assert successor["commit"] is None
     assert successor["tree"] is None
-    assert meta["snapshot"] == successor
+    # A history entry also records the first round that reviewed it.
+    assert first["first_round"] == 1
+    assert meta["snapshot"] == {k: v for k, v in successor.items() if k != "first_round"}
     assert meta["snapshot"]["commit"] is None
     assert {friend["declared_scope"] for friend in meta["friends"]} == {"doc"}
     assert {spec["scope"] for spec in meta["roster"]} == {"doc"}

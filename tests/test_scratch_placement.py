@@ -1,4 +1,4 @@
-"""Where a confined friend's scratch and state live (spec §12.2, §12.3).
+"""Where a confined friend's scratch and state live.
 
 The runner takes a snapshot of the repository and gives each repo-scope
 friend its own `git worktree` of it, so every friend reviews the same

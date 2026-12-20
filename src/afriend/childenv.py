@@ -1,4 +1,4 @@
-"""What an executable friend process may see in its environment -- §12.2.
+"""What an executable friend process may see in its environment.
 
 Found by running this tool against its own sandbox: the filesystem policy
 was careful and the environment was not filtered at all, so a friend
@@ -13,7 +13,7 @@ environment. HTTP friends have no child process and therefore no child
 environment to filter.
 
 **An allowlist, like everything else here.** A denylist of "things that look
-like secrets" is direction-blind in the same way §13's rejected flag
+like secrets" is direction-blind in the same way the rejected flag
 denylist was: it misses every variable nobody thought of, and those are
 exactly the ones worth protecting.
 

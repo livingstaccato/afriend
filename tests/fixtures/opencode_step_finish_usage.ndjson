@@ -1,0 +1,2 @@
+{"type":"step_finish","part":{"type":"step-finish","reason":"tool-calls","tokens":{"input":13772,"output":63,"reasoning":3756,"cache":{"read":6016,"write":0}},"cost":0}}
+{"type":"step_finish","part":{"type":"step-finish","reason":"tool-calls","tokens":{"input":3330,"output":97,"reasoning":3182,"cache":{"read":23552,"write":0}},"cost":0}}

@@ -1,4 +1,4 @@
-"""codex's auth markers, checked against its real captured failure (§14).
+"""codex's auth markers, checked against its real captured failure.
 
 Captured 2026-08-28 from codex 0.150.1 by pointing CODEX_HOME at an empty
 directory -- the CLI then finds no credentials of its own while the real
@@ -68,7 +68,7 @@ def test_exit_one_alone_is_not_an_auth_failure():
 
 
 def test_a_timeout_is_never_auth_even_carrying_the_marker():
-    """§14 gives a timeout precedence: a killed friend's truncated output
+    """A timeout takes precedence: a killed friend's truncated output
     must not enter any interpretation path."""
     outcome = _outcome(CAPTURED)
     outcome.timed_out = True

@@ -2,8 +2,8 @@
 
 Round 1 is a critique round and belongs to commands/run.py, which calls
 `run_rounds` once it has claims. From here on every round is a judging
-round: each friend receives the still-contested claims it did not write
-(§7.1), rendered blind (§5.1), and returns one verdict each.
+round: each friend receives the still-contested claims it did not write,
+rendered blind, and returns one verdict each.
 
 The decisions this file makes are all IO and bookkeeping. Every rule that
 decides an outcome -- who may judge, what settles, what deadlocks, what is
@@ -66,14 +66,14 @@ class CrossexamOutcome:
     rounds_run: int = 1
     ceiling_hit: str | None = None
     incomplete: bool = False
-    # Per-claim discard fingerprints (§7.2), on the outcome rather than
+    # Per-claim discard fingerprints, on the outcome rather than
     # local to `run_rounds` so a loop's next block can go on comparing
     # against the last round that actually happened.
     signatures: dict[str, "vd._Signature"] = field(default_factory=dict)
     # Friends already announced as disabled. On the outcome rather than local
     # to `run_rounds` for the same reason `signatures` is: a loop calls
     # run_rounds once per iteration, so a per-call set re-announced the same
-    # friend every iteration, when the spec asks for it once per run.
+    # friend every iteration, when it should be announced once per run.
     dropped: set[str] = field(default_factory=set)
     # Set when a judging round hit a deterministic auth failure. The round
     # that found it is still settled and its verdicts kept -- only further
@@ -122,7 +122,7 @@ def run_rounds(
     `prior` is the previous block's outcome, and carries what an earlier
     loop iteration decided AND what it heard -- states, verdicts, notes and
     discard signatures (see `CrossexamOutcome`).
-    Terminal is terminal (§7.2): without it every iteration re-seeded every
+    Terminal is terminal: without it every iteration re-seeded every
     claim `contested` and re-judged claims it had already settled -- and a
     claim re-amended each iteration produced a successor with the SAME id
     each time, since `bump_claim_id` counts versions rather than records.
@@ -279,7 +279,7 @@ def _settle_round(
         )
 
         if state == vd.UNPROVEN:
-            # §7.2's discard rule. A claim whose evidence names a path that
+            # The discard rule. A claim whose evidence names a path that
             # does not exist draws the same non-dispositive verdicts every
             # round, identically, at full cost until max_rounds.
             signature = vd.verdict_set_signature(

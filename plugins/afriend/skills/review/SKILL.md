@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill ($afriend:review), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
+description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill (/afriend:review in Claude Code, $afriend:review in Codex), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
 ---
 
 # afriend review
@@ -98,11 +98,21 @@ recorded downgrade (including a one-friend report), a refusal, failed friends,
 scope warnings, ceilings, and incomplete judging results rather than treating
 them as successful independent review.
 
-Codex is the orchestrator; its host self-review is advisory and cannot satisfy
-independent-friend, judging, gate, or loop requirements. Provider selection
+The host -- whichever harness is running afriend (Claude Code, Codex,
+OpenCode, oh-my-pi, Kimi Code, Antigravity, ...) -- is the orchestrator. An
+included host self-review is advisory and cannot satisfy independent-friend,
+judging, gate, or loop requirements. Provider selection
 follows effective configured defaults. External tools are denied by default and require explicit
 `--allow-external-tools=PROVIDER` or the explicit global `*` authority; never
-infer that authority from provider selection or sandboxing.
+infer that authority from provider selection or sandboxing. The only other
+grants are standing ones the user sets in their own configuration
+(`afriend providers allow-external-tools NAME`, or a custom profile's
+`allow_external_tools`); run.json and report.md record each grant's source.
+The host never grants external tools on the user's behalf: do not add
+`--allow-external-tools`, run `afriend providers allow-external-tools`, or
+put a grant in a profile unless the user asked for that exact grant, and
+never because a run was refused for want of one -- report the refusal and
+its remedies instead.
 
 When this review finishes, report the result and the next action immediately;
 do not leave a completed worker as an implied queue. The host owns delegation,
@@ -136,14 +146,15 @@ possibility:
 
 | Reported state | What it actually means | How to widen |
 | --- | --- | --- |
-| `host-excluded` | the host provider is excluded **by default**, not by policy | `--friend NAME:LENS --fresh-host-worker` for an independent fresh worker, or `--include-self` for an advisory one |
+| `host-excluded` | the host provider is excluded **by default**, not by policy, under every host | `--friend HOST:LENS --fresh-host-worker` for an independent fresh worker, or `--include-self` for an advisory one |
 | `disabled` | a user-owned persistent default, not unavailability | `--enable-provider NAME` for this run only |
 | `reachable-unconfigured` | reached, but missing a required model | `afriend providers models NAME`, then `set-model`, or pass `--model` |
 | `unavailable` | the executable or endpoint was genuinely absent | nothing to widen; say so plainly |
 | one family ready | `cross-provider` cannot be met | several fresh same-provider workers under a task-only `--qualification-policy distinct-sessions` |
 
-`--fresh-host-worker` is the flag that implements "a fresh Claude worker
-beside Codex". It applies to explicitly named `--friend` entries from the
+`--fresh-host-worker` is the flag that implements "a fresh worker of the
+host's own provider" -- a fresh Claude worker under Claude Code, a fresh Codex
+worker under Codex, and so on. It applies to explicitly named `--friend` entries from the
 host's provider and makes them independent rather than advisory; they must
 still disclose host-family correlation. These flags live on `afriend run`, not
 on `afriend doctor`, so a `doctor` row saying `host-excluded` says nothing
@@ -196,10 +207,23 @@ an account-wide or individual spend limit: changing models is not evidence of a
 separate allowance for an account-level refusal. Do not repeatedly retry that
 refusal. Use the current model inventory before proposing a model-specific fix.
 
+If a failed friend's status (report.md or `afriend status`) says
+`network: a connection to port N was blocked by the egress policy`, its
+connection fell outside the port allowlist. Never add the port yourself and
+never retry with it unasked. Ask the user whether to allow port N for the
+named provider: for this run only (`--allow-port N`), or kept (the
+`afriend providers set-ports` command the status prints, which already keeps
+the provider's configured ports). Say the
+port came from the friend's own error, which the artifact can steer; port 80
+re-admits cloud metadata (169.254.169.254). On a yes, start a **new run** with
+the same roster: a changed flag set is not a `--resume`. See
+[blocked ports](references/troubleshooting.md#a-friend-fails-because-a-port-was-blocked).
+
 Use an already authorized replacement; otherwise offer a named feasible worker,
 its lens and requested model, explain any provider/host-family correlation, and
-ask the user to choose. For example, a fresh Codex security worker uses
-`--friend codex:security --host-provider codex --fresh-host-worker`. Preserve
+ask the user to choose. For example, a fresh security worker of the host's
+provider uses `--friend HOST:security --host-provider HOST --fresh-host-worker`
+(`claude` under Claude Code, `codex` under Codex, and so on). Preserve
 the required worker count, explicitly required lenses, mode and round limit; explicitly rebuild the
 entire `--friend` roster and retain `--require-friends N`. Recheck qualification
 and external-tool authority. CLI/lens/requested-model/effort identities must be
@@ -276,14 +300,16 @@ directory path to stdout; `--json` prints the saved run metadata instead. Read
 
 ## Choose ready friends, not merely installed CLIs
 
-The host is the orchestrator. In Codex, Codex remains the orchestrator and is
-included as a friend by default. Its report row is labeled
-`host-self-review (advisory)` with `independent=false`. It may contribute
-findings and advisory verdicts, but cannot satisfy the qualifying-worker
-admission rule, `--require-friends` participation, judging quorum, gate
-clearance, or loop convergence. Judging modes default to two fresh workers
-from different provider families; `report` may run host-only as a recorded
-downgrade. A task or review profile may explicitly choose
+The host is the orchestrator, and every host follows one rule: it is excluded
+from its own roster by default. `--include-self` adds it as a friend whose
+report row is labeled `host-self-review (advisory)` with `independent=false`.
+It may contribute findings and advisory verdicts, but cannot satisfy the
+qualifying-worker admission rule, `--require-friends` participation, judging
+quorum, gate clearance, or loop convergence. Judging modes default to two
+fresh workers from different provider families. When the host's own provider
+is the only one ready, `report` runs one fresh worker of that provider and
+records a `host-only fallback:` downgrade; judging modes refuse and name the
+ways out. A task or review profile may explicitly choose
 `distinct-sessions` (two fresh workers) or `distinct-models` (two fresh
 workers with different exact requested models). Neither alternative proves a
 provider's backend model identity.
@@ -292,10 +318,10 @@ When a judging roster has only one qualifying worker, say so before dispatch
 and offer only feasible choices, each with the flag that performs it: start
 another same-provider worker (`--friend NAME:LENS` repeated, with a task-only
 `--qualification-policy distinct-sessions` or `distinct-models`); start a
-fresh worker from a different provider, including a fresh Claude worker beside
-Codex (`--friend claude:LENS --fresh-host-worker`); enable a provider whose
-persistent default is off (`--enable-provider NAME`); include the current
-Claude harness as an advisory reviewer; or continue with a one-friend report
+fresh worker from a different provider, including a fresh worker of the host's
+own provider (`--friend HOST:LENS --fresh-host-worker`); enable a provider
+whose persistent default is off (`--enable-provider NAME`); include the current
+harness as an advisory reviewer (`--include-self`); or continue with a one-friend report
 as a recorded downgrade. An option offered without its flag is not an offer
 the user can act on. The current harness never qualifies. A fresh worker from
 the host's provider is separate execution but must disclose host-family
@@ -310,14 +336,18 @@ your obligation as the host, not something the CLI enforces. `afriend run
 caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
-Non-Codex hosts remain excluded by default. Claude Code, Codex, OpenCode, and
-oh-my-pi (`OMPCODE`) are auto-detected; a host with no environment marker
-afriend detects (Kimi Code, Antigravity) passes `--host-provider NAME` on every
-`afriend run`, or its own CLI counts as independent. `--include-self` and
-`--exclude-self` are mutually exclusive per-run overrides. An explicit
-`--friend` roster remains a deliberate selection and may name the host or a
-disabled provider, but host-role marking and independent-authority rules still
-apply. Explicit friends preflight executable/endpoint availability, required
+Claude Code, Codex, OpenCode, oh-my-pi (`OMPCODE`) and an Antigravity agent
+(`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected from the environment. Kimi
+Code exports no marker, so afriend finds it among its parent processes when no
+marker matched (Linux and macOS); on Windows a Kimi Code host passes
+`--host-provider kimi` on every `afriend run`, or its own CLI counts as
+independent. `--host-provider` always wins over detection. `--include-self` and `--exclude-self` are mutually exclusive
+per-run overrides. An explicit `--friend` roster remains a deliberate
+selection and may name a disabled provider. A `--friend` naming the host is
+dropped unless `--include-self` (advisory) or `--fresh-host-worker`
+(independent) says how it takes part; when every `--friend` names the host,
+`report` runs them as fresh workers with a recorded downgrade, and judging
+modes refuse. Host-role marking and independent-authority rules still apply. Explicit friends preflight executable/endpoint availability, required
 models, adapter policy, and external-tool authority before a run directory is
 created.
 
@@ -329,6 +359,7 @@ afriend providers enable claude
 afriend providers disable opencode
 afriend providers set-model ollama qwen3:8b
 afriend providers clear-model ollama
+afriend providers set-ports pi 8080   # extra outbound port for a confined friend
 afriend providers models          # every provider that can be asked
 afriend providers models omp      # one of them (add --json for machine-readable output)
 ```
@@ -358,7 +389,7 @@ polling the run directory, and keep stdout clean — it carries the run path
 and nothing else.
 
 If you need an answer sooner, `--mode report` is one round instead of
-several, and `--max-rounds 2` shortens a crossexam. Reducing `--timeout`
+several, and `--max-rounds 2` shortens a `crossexam` run. Reducing `--timeout`
 does not make friends faster; it only converts slow ones into failures.
 
 Which mode to reach for:
@@ -422,8 +453,13 @@ It lists every known provider and its effective readiness state: `ready`,
 `reachable-unconfigured`, `unavailable`, `disabled`, `host-excluded`, or
 `policy-blocked`. Disabled providers are not probed. For each provider it also
 reports whether schema and read-only enforcement are available and whether
-effort can be verified. `doctor` exits `0` if at least one provider is ready;
-it exits `3` if no provider is ready.
+effort can be verified, and the external-tool grant with its source. Its exit
+status is not a count of ready providers: doctor resolves the roster a plain
+`afriend run` would use here (the user's roster file, default review profile,
+provider defaults, host exclusion and host-only fallback, standing grants) and
+exits with the code that run would -- `0` when it would dispatch, `3` when no
+usable friend remains, `2` when it would refuse a usage or authority error. A
+`run:` line (`run_check` in `--json`) names the friends or the refusal.
 
 To inspect a named run without dispatching or changing anything, use:
 
@@ -523,6 +559,50 @@ downgrade list in `run.json` says when this happened.
 run stopped early; claims still `contested` were mid-argument, not settled.
 Say the run was truncated before reporting anything as resolved.
 
+## Posting to a pull or merge request
+
+Putting a finished review on a pull or merge request is an **option you
+offer**, never something you do by default. It applies to every mode
+(`report`, `crossexam`, `gate`, `loop`) and the same way under every host.
+`afriend export <run-id-or-path>` prints the findings as JSON together with
+ready-to-post Markdown; it only reads the run. afriend does not talk to GitHub
+or GitLab: you post, with your own tools, and only if they are available and
+authenticated.
+
+**When it applies.** Only when the review ran in the context of a pull or merge
+request, which includes the user's own PR/MR and not just "review this PR":
+
+- the user referenced one (a URL, a number, "this PR", "my MR");
+- you are reviewing a PR/MR you fetched;
+- the reviewed changes are on a branch that has an
+  open pull or merge request for the reviewed branch, usually the user's
+  current branch. Look for it after the run with your own tools (`gh pr view`,
+  `glab mr view`), if they are available and authenticated. afriend never looks.
+
+If you cannot tell which PR/MR is meant (no tool, no authentication, several
+candidates), do not guess: skip the offer or ask which one. Outside a PR/MR
+context, never raise it. A plain artifact review does not mention posting.
+
+**What you do.** Present the findings as usual first. Then ask once, in plain
+words, whether the user wants them posted on that PR/MR as review comments: one
+summary comment plus comments on the lines they refer to. Name the PR/MR and
+say how many comments would go where (for example "the summary, plus 4 comments
+on lines in the diff"). Post only on an explicit yes for that PR/MR and that
+run. No answer, a no, or an unrelated reply means nothing is posted, and you do
+not ask again. A user who asks outright to post a named run's findings on a
+named PR/MR has already said yes; confirm only what is ambiguous. A later
+`/afriend:review` (Claude Code) or `$afriend:review` (Codex) on a past run
+starts from the same rule: nothing is posted until the user says so.
+
+**How.** Post the export's `summary_markdown` first, then each `inline` finding
+on its line, and check the base commit first: line numbers refer to the reviewed
+snapshot, so compare `snapshot.base_commit` and `base_dirty` with the PR/MR
+head before placing a line comment. An `inline` finding you cannot place has only
+a table row in the summary: post its `body_markdown` as a general comment. Never
+edit the comment bodies. The schema,
+the placement rules and the base-commit check are in
+`references/code-review-export.md`.
+
 ## Choosing lenses
 
 Each friend runs under one lens, a prose file in `lenses/` describing what to
@@ -571,5 +651,7 @@ known divergence, not something to paper over when you see it.
   and which are implemented
 - `references/ledger.md` — the claim/verdict/alias/resolution record types and
   how to read `claims.jsonl` directly
+- `references/code-review-export.md` — the `afriend export` document, and how
+  to post it to a pull or merge request once the user has said yes
 - `references/troubleshooting.md` — verified CLI invocation traps, what a
   failed friend usually means, and how to diagnose an empty report

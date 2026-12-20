@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-EVALS = REPO / "plugins" / "afriend" / "evals"
+SUITE = REPO / "evals" / "skill-selection"
+EVALS = SUITE / "cases"
 
 
 def _module():
@@ -78,7 +79,7 @@ def _expected_for(*cases: str) -> dict[str, str]:
     fixture exercising one case must say it expects one case -- otherwise the
     other twelve are correctly reported missing and every test measures that.
     """
-    real = json.loads((EVALS / "expectations.json").read_text(encoding="utf-8"))["cases"]
+    real = json.loads((SUITE / "expectations.json").read_text(encoding="utf-8"))["cases"]
     return {case: real[case] for case in cases}
 
 
@@ -89,7 +90,7 @@ def _check(target: Path, *cases: str) -> int:
 def test_the_expected_skill_map_covers_every_positive_case():
     """A case absent from the map is silently unchecked, which is the state
     this script exists to leave behind."""
-    expected = json.loads((EVALS / "expectations.json").read_text(encoding="utf-8"))["cases"]
+    expected = json.loads((SUITE / "expectations.json").read_text(encoding="utf-8"))["cases"]
     positives = {
         path.name for path in EVALS.iterdir() if path.is_dir() and path.name.startswith("pos-")
     }
@@ -192,7 +193,7 @@ def test_extra_skills_alongside_the_right_one_still_pass(tmp_path):
 
 @pytest.mark.parametrize("case", ["pos-afriend-configure", "pos-afriend-resolve"])
 def test_each_family_is_checked_against_its_own_expectation(tmp_path, case):
-    expected = json.loads((EVALS / "expectations.json").read_text(encoding="utf-8"))["cases"]
+    expected = json.loads((SUITE / "expectations.json").read_text(encoding="utf-8"))["cases"]
     assert _check(_run(tmp_path / "ok", {case: (expected[case],)}), case) == 0
     other = "afriend:review" if expected[case] != "afriend:review" else "afriend:status"
     assert _check(_run(tmp_path / "bad", {case: (other,)}), case) == 1

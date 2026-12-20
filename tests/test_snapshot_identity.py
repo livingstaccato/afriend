@@ -68,18 +68,21 @@ def halted_run(tmp_path):
     )
 
 
+def _forbid_new_snapshot(monkeypatch):
+    # SnapshotIdentity.create calls snapshot_commit_with_base; snapshot_commit
+    # wraps it. Patch both so a snapshot created by either route fails the test.
+    for name in ("snapshot_commit", "snapshot_commit_with_base"):
+        monkeypatch.setattr(isolation, name, Mock(side_effect=AssertionError("new snapshot")))
+
+
 def test_resume_uses_recorded_snapshot_without_creating_another(monkeypatch, halted_run):
-    monkeypatch.setattr(
-        isolation, "snapshot_commit", Mock(side_effect=AssertionError("new snapshot"))
-    )
+    _forbid_new_snapshot(monkeypatch)
     identity = SnapshotIdentity.from_meta(halted_run.meta)
     assert identity.verify(halted_run.frozen).commit == halted_run.commit
 
 
 def test_resume_selection_never_creates_a_replacement_snapshot(monkeypatch, halted_run):
-    monkeypatch.setattr(
-        isolation, "snapshot_commit", Mock(side_effect=AssertionError("new snapshot"))
-    )
+    _forbid_new_snapshot(monkeypatch)
     selected = select_snapshot(
         halted_run.repo,
         halted_run.frozen,
@@ -188,7 +191,7 @@ def test_unusable_nested_snapshot_is_contextual():
 )
 def test_invalid_commit_is_rejected_before_any_git_subprocess(monkeypatch, halted_run, commit):
     git = Mock(side_effect=AssertionError("git invoked"))
-    monkeypatch.setattr("afriend.snapshots.subprocess.run", git)
+    monkeypatch.setattr("afriend.gitproc.subprocess.Popen", git)
     with pytest.raises(UsageError, match="40 hexadecimal"):
         SnapshotIdentity.from_meta(
             {**halted_run.meta, "snapshot": {**halted_run.snapshot, "commit": commit}}
@@ -198,7 +201,7 @@ def test_invalid_commit_is_rejected_before_any_git_subprocess(monkeypatch, halte
 
 def test_artifact_hash_mismatch_fails_before_git(monkeypatch, halted_run):
     git = Mock(side_effect=AssertionError("git invoked"))
-    monkeypatch.setattr("afriend.snapshots.subprocess.run", git)
+    monkeypatch.setattr("afriend.gitproc.subprocess.Popen", git)
     identity = SnapshotIdentity.from_meta(
         {
             **halted_run.meta,
@@ -236,7 +239,7 @@ def test_repository_filesystem_error_is_translated(monkeypatch, halted_run):
 def test_git_launch_filesystem_error_is_translated(monkeypatch, halted_run):
     identity = SnapshotIdentity.from_meta(halted_run.meta)
     monkeypatch.setattr(
-        "afriend.snapshots.subprocess.run",
+        "afriend.gitproc.subprocess.Popen",
         Mock(side_effect=OSError("argument list too long")),
     )
     with pytest.raises(UsageError, match=r"saved snapshot.*unavailable.*argument list"):
@@ -434,6 +437,8 @@ def test_snapshot_fields_and_history_have_deterministic_order(halted_run):
         "predecessor",
         "source_path",
         "artifact_bound_to_snapshot",
+        "base_commit",
+        "base_dirty",
     ]
     assert meta["snapshot_history"] == [identity.to_dict()]
 

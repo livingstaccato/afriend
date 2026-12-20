@@ -1,4 +1,4 @@
-"""Tests for the judge output contract (spec §6.2, §6.5).
+"""Tests for the judge output contract.
 
 Weighted toward the conditional requirements, because those are the ones a
 judge can satisfy the *shape* of while saying nothing useful: a refutation
@@ -55,7 +55,7 @@ def test_an_unknown_verdict_word_is_rejected():
     assert any("not in" in e and "probably-fine" in e for e in errors)
 
 
-# --- §6.5 evidence symmetry ------------------------------------------------
+# --- evidence symmetry ------------------------------------------------
 
 
 @pytest.mark.parametrize("kind", sorted(verdictschema.DISPOSITIVE))
@@ -114,7 +114,7 @@ def test_unverifiable_is_accepted_by_the_schema():
     )
 
 
-# --- §6.2 amendments -------------------------------------------------------
+# --- amendments -------------------------------------------------------
 
 
 def test_amended_requires_the_successor_wording():
@@ -201,8 +201,8 @@ def test_no_enum_anywhere_contains_null():
 
 
 def test_a_nullable_field_is_still_nullable():
-    """The fix must not make evidence_assessment required-by-type: §6.5 only
-    requires it for dispositive verdicts, and validate_payload enforces
+    """The fix must not make evidence_assessment required-by-type: only
+    dispositive verdicts require it for dispositive verdicts, and validate_payload enforces
     that. Dropping null from the ENUM is the whole change."""
     field = verdictschema.VERDICT_OUTPUT_SCHEMA["properties"]["verdicts"]["items"]["properties"][
         "evidence_assessment"

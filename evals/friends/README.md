@@ -1,14 +1,14 @@
 # Friend eval
 
-The activation evals in `plugins/afriend/evals/` ask whether a host selects
+The skill-selection evals in `evals/skill-selection/` ask whether a host selects
 the right afriend skill. This one asks whether the friends find real defects.
 
-It replays a review that already happened. Revision 2 of the design spec, now
-`docs/design-spec.md`, was reviewed by independent friends, and revision 3's
-section 19 records every finding and how it was settled. Revision 2 is read from
-git history at the commit and former path `provenance.json` records. `ground-truth.json` is that record: 21 review findings, and
-13 items of v2's own backlog that v3 folded in. `provenance.json` names the
-commit and digest of revision 2.
+It replays a review that already happened. Revision 2 of the project's design
+spec was reviewed by independent friends, and revision 3's section 19 recorded
+every finding and how it was settled. `spec-v2.md` is revision 2, byte for byte;
+`provenance.json` records its digest, its line count and where it came from.
+`ground-truth.json` is the settled record: 21 review findings, and 13 items of
+v2's own backlog that v3 folded in.
 
 ## Running it
 
@@ -18,11 +18,11 @@ scripts/friend_eval.py artifact --out /tmp/friend-eval/spec-v2.md
 scripts/friend_eval.py score /tmp/friend-eval/runs --method 3
 ```
 
-The artifact is rebuilt from git history and checked against the recorded
-digest, so a shallow clone cannot produce it (`git fetch --unshallow`). It must
-be written outside any git repository: inside this checkout the friends get
-repository scope, and the repository holds revision 3 -- the answers. The
-command refuses a path inside a worktree.
+`artifact` copies `spec-v2.md` to `--out` and refuses it unless it still
+hashes to the recorded digest. The copy must be written outside any git
+repository: inside this checkout the friends get repository scope, and the
+repository holds `ground-truth.json` -- the answers. The command refuses a path
+inside a worktree.
 
 A friend that is not OS-confined can still read outside its declared scope.
 After a run, check its transcripts for reads of this repository before trusting

@@ -8,6 +8,11 @@ from ..ledger import Claim
 from ..outcomes import RunOutcome, terminal_outcome
 from ..verdicts import TERMINAL_STATES, judges_for
 
+# Modes whose terminal outcome claims a complete independent review. Loop is
+# excluded: its streak already resets on a failed round, so it cannot converge
+# on one, and its last iteration -- not its first -- is what counts.
+_CRITIQUE_COMPLETENESS_MODES = frozenset({"crossexam", "gate"})
+
 
 def finalize_meta(
     meta: dict[str, Any],
@@ -70,6 +75,7 @@ def build_terminal_outcome(
     require_friends: int | None,
     succeeded_friends: int | None,
     blocking_ids: list[str],
+    critique_incomplete: bool = False,
     started_at: str,
     finished_at: str,
     active_elapsed_s: float,
@@ -85,7 +91,7 @@ def build_terminal_outcome(
     unresolved = bool(
         cross is not None
         and (cross.incomplete or any(state not in TERMINAL_STATES for state in eligible_states))
-    )
+    ) or (critique_incomplete and mode in _CRITIQUE_COMPLETENESS_MODES)
     quorum_failed = bool(
         require_friends is not None
         and succeeded_friends is not None

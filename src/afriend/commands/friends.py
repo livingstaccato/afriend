@@ -1,8 +1,8 @@
-"""Deciding who a run's friends are -- spec §10.1, §13.
+"""Deciding who a run's friends are.
 
 Split out of commands/run.py for the line cap. It is also a genuinely
-separate decision from running them: four sources can contribute, and §10.1
-orders them strongest-last.
+separate decision from running them: four sources can contribute, and
+they are ordered strongest-last.
 
     1. the friend's own config   <- default: emit no model/effort flags
     2. --preset
@@ -19,11 +19,19 @@ from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 
-from .. import execresolve, providerconfig, rosterfile
+from .. import execresolve, grants, providerconfig, rosterfile
 from ..adapters import Adapter, FriendSpec, ModelSource, validate_roster_uniqueness
 from ..authority import DENY_ALL, AuthorityPolicy, enforce
 from ..cliargs import _specs_from_flags
 from ..errors import NoFriendsError, UsageError
+from ..hostonly import (
+    HostOnlyError,
+    fallback_note,
+    host_provider_ready,
+    judging_refusal,
+    promote_to_fresh_workers,
+    selection_remedy,
+)
 from ..ids import validate_friend_name
 from ..presets import default_preset, effort_for, no_effort_note, unverifiable_note
 from ..prompt import available_lenses
@@ -270,6 +278,7 @@ def _select_explicit_specs(
     host: str | None,
     include_host: bool,
     downgrades: list[str],
+    lenses: list[str],
 ) -> list[FriendSpec]:
     """Build specs from explicit `--friend` flags, applying host-worker rules."""
     specs = _specs_from_flags(args.friend, args.timeout, registry, bool(fake_cmd))
@@ -285,11 +294,19 @@ def _select_explicit_specs(
         # This filter exists to drop the *advisory* host, so it must not
         # reach a worker that was just marked fresh: that spec is a
         # separately launched execution, not the invoking harness.
-        specs = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
+        kept = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
+        if not kept and specs and getattr(args, "include_self", None) is None:
+            # Every named friend was the host: the explicit form of the
+            # host-only machine, handled by the same rule under every host.
+            if args.mode not in DEGRADED_MODES:
+                raise NoFriendsError(judging_refusal(host, args.mode, lenses, named=True))
+            kept = promote_to_fresh_workers(specs, host)
+            downgrades.append(fallback_note(host, named=True))
+        specs = kept
     if args.roster:
         downgrades.append(
             "both --friend and --roster were given; --friend replaces the "
-            "roster entirely (§10.1), so the roster file was not read."
+            "roster entirely, so the roster file was not read."
         )
     if _lens_was_passed(args):
         # --lens restricts what DISCOVERY assigns; --friend names each
@@ -315,7 +332,7 @@ def _select_roster_or_discovered_specs(
     downgrades: list[str],
 ) -> tuple[list[FriendSpec], str | None]:
     """Resolve specs from a roster file if present, otherwise via provider discovery."""
-    # §13: an explicitly named roster may live anywhere. Only the trusted
+    # An explicitly named roster may live anywhere. Only the trusted
     # user-level path is ever picked up on its own -- a cloned repo must
     # not be able to choose who reviews it.
     roster_path = Path(args.roster) if args.roster else rosterfile.discover()
@@ -482,7 +499,7 @@ def _apply_roster_overrides(
         )
     # The preset fills effort only where nothing stronger set it, so a roster
     # entry's own `effort` wins -- that is what makes preset weaker than
-    # roster in §10.1's order rather than merely different.
+    # roster rather than merely different.
     if preset != "inherit":
         filled = []
         for spec in specs:
@@ -498,7 +515,7 @@ def _apply_roster_overrides(
                     downgrades.append(note)
             filled.append(replace(spec, effort=effort_for(preset, adapter)))
         specs = filled
-    # §10.1 layer 4: invocation flags outrank the roster and the preset.
+    # Invocation flags outrank the roster and the preset.
     model = getattr(args, "model", None)
     effort = getattr(args, "effort", None)
     if model is not None or effort is not None:
@@ -514,6 +531,72 @@ def _apply_roster_overrides(
     return specs
 
 
+def _host_only_report(
+    exc: HostOnlyError,
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    provider_policy: providerconfig.ProviderPolicy,
+    host_provider: str | None,
+    authority_policy: AuthorityPolicy,
+    lenses: list[str],
+    invocation_model: str | None,
+    downgrades: list[str],
+) -> tuple[list[FriendSpec], str | None]:
+    """Report on a host-only machine: fresh host-provider workers, recorded.
+
+    Report applies no evidence rule, so the machine still gets a review: the
+    same selection with the host admitted, then promoted to fresh workers --
+    separate executions, never the invoking session -- and recorded as the
+    downgrade it is. Judging modes refuse, naming the ways out.
+    """
+    if args.mode not in DEGRADED_MODES:
+        raise NoFriendsError(judging_refusal(exc.host, args.mode, lenses)) from exc
+    admitted = argparse.Namespace(**{**vars(args), "include_self": True})
+    specs, roster_source = _select_roster_or_discovered_specs(
+        admitted,
+        registry,
+        provider_policy,
+        host_provider,
+        authority_policy,
+        lenses,
+        invocation_model,
+        downgrades,
+    )
+    downgrades.append(fallback_note(exc.host))
+    return promote_to_fresh_workers(specs, exc.host), roster_source
+
+
+def _with_selection_remedy(
+    exc: NoFriendsError,
+    args: argparse.Namespace,
+    registry: dict[str, Adapter],
+    provider_policy: providerconfig.ProviderPolicy,
+    authority_policy: AuthorityPolicy,
+    host: str | None,
+    lenses: list[str],
+    *,
+    source: str,
+    fix: str,
+) -> NoFriendsError:
+    """Name the host's provider when a deliberate selection has nothing ready.
+
+    A roster file or `--friend` list is the operator's choice and is never
+    silently replaced by the host -- but a refusal that does not say the
+    host's own provider would work leaves them guessing on a one-CLI machine.
+    """
+    if host is None or not host_provider_ready(
+        registry,
+        host,
+        provider_policy,
+        env=os.environ,
+        which=execresolve.safe_which,
+        authority_policy=authority_policy,
+    ):
+        return exc
+    remedy = selection_remedy(host, args.mode, lenses, source=source, fix=fix)
+    return NoFriendsError(f"{exc}. {remedy}")
+
+
 def resolve_friends(
     args: argparse.Namespace,
     registry: dict[str, Adapter],
@@ -521,12 +604,10 @@ def resolve_friends(
     downgrades: list[str],
     authority_policy: AuthorityPolicy | None = None,
 ) -> ResolvedRoster:
-    """Apply §10.1's precedence and return the roster a run will use."""
+    """Apply the precedence and return the roster a run will use."""
     if authority_policy is None:
-        authority_policy = AuthorityPolicy.from_grants(
-            getattr(args, "allow_external_tools", []), registry
-        )
-    # §10.1's precedence, strongest last: adapter defaults, then --preset,
+        authority_policy = grants.effective_policy(args, registry)
+    # The precedence, strongest last: adapter defaults, then --preset,
     # then a roster file, then --friend. Each layer only fills what the one
     # above it left unset, so an operator can keep a roster and still
     # override one run from the command line.
@@ -539,7 +620,7 @@ def resolve_friends(
     provider_policy = _effective_provider_policy(registry, enabled, disabled)
     invocation_model = getattr(args, "model", None)
 
-    # §8.1: --lens restricts which lenses discovery assigns. Unknown names
+    # --lens restricts which lenses discovery assigns. Unknown names
     # are refused rather than silently ignored -- a typo would otherwise
     # quietly shrink the run to whichever lenses happened to match.
     explicit = bool(args.friend)
@@ -556,24 +637,71 @@ def resolve_friends(
             "discovery nor a roster file selects one."
         )
     if explicit:
-        specs = _select_explicit_specs(args, registry, fake_cmd, host, include_host, downgrades)
-    else:
-        specs, roster_source = _select_roster_or_discovered_specs(
-            args,
-            registry,
-            provider_policy,
-            host_provider,
-            authority_policy,
-            lenses,
-            invocation_model,
-            downgrades,
+        specs = _select_explicit_specs(
+            args, registry, fake_cmd, host, include_host, downgrades, lenses
         )
+    else:
+        try:
+            specs, roster_source = _select_roster_or_discovered_specs(
+                args,
+                registry,
+                provider_policy,
+                host_provider,
+                authority_policy,
+                lenses,
+                invocation_model,
+                downgrades,
+            )
+        except HostOnlyError as exc:
+            if requested_self is not None:
+                # --exclude-self asked for strict exclusion; honour it and
+                # refuse with the host-only detail rather than fall back.
+                raise
+            specs, roster_source = _host_only_report(
+                exc,
+                args,
+                registry,
+                provider_policy,
+                host_provider,
+                authority_policy,
+                lenses,
+                invocation_model,
+                downgrades,
+            )
+        except NoFriendsError as exc:
+            roster_path = Path(args.roster) if args.roster else rosterfile.discover()
+            if roster_path is None:
+                raise
+            raise _with_selection_remedy(
+                exc,
+                args,
+                registry,
+                provider_policy,
+                authority_policy,
+                host,
+                lenses,
+                source=f"the roster file {roster_path}",
+                fix=f"edit or remove {roster_path} so it names a ready provider",
+            ) from exc
     if not specs:
         raise NoFriendsError(f"no usable friends for mode {args.mode!r}")
     if explicit:
-        specs = _preflight_explicit_specs(
-            specs, registry, provider_policy, authority_policy, invocation_model, downgrades
-        )
+        try:
+            specs = _preflight_explicit_specs(
+                specs, registry, provider_policy, authority_policy, invocation_model, downgrades
+            )
+        except NoFriendsError as exc:
+            raise _with_selection_remedy(
+                exc,
+                args,
+                registry,
+                provider_policy,
+                authority_policy,
+                host,
+                lenses,
+                source="the --friend list",
+                fix="name a ready provider with --friend",
+            ) from exc
     specs = _apply_roster_overrides(specs, args, registry, preset, downgrades)
 
     # Explicit --friend values bypass discovery, but not host-role audit.
@@ -672,8 +800,8 @@ def roster_for_run(
 
     Separated from `cmd_run` when it crossed the then-current line cap. It
     is also one concern: which friends run, decided in one place, including
-    the two rules that can stop a run before anything is spent -- §8.3's
-    minimum and a resumed run's recorded roster.
+    the two rules that can stop a run before anything is spent -- the
+    two-friend minimum and a resumed run's recorded roster.
     """
     # A resumed run judges with the roster its ledger was written against.
     resume_roster = getattr(args, "_resume_roster", None)
@@ -721,7 +849,7 @@ def roster_for_run(
     # it speaks about the roster that will actually run.
     _note_same_provider_quorum(specs, downgrades, qualification.policy)
     if not qualification.qualified:
-        # §8.3. --friend REPLACES the roster rather than augmenting
+        # --friend REPLACES the roster rather than augmenting
         # discovery (see cliargs._specs_from_flags), so a single --friend
         # flag -- or discovery itself resolving to one friend -- produces a
         # run that cannot cross-examine anything.

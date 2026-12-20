@@ -108,11 +108,13 @@ def test_agy_error_fixture_falls_back_and_reports_legibly():
     reports "found nothing" (an empty string is not a usable answer), so
     normalize() falls back to scanning the raw envelope object directly --
     which DOES parse as JSON (it's the whole wrapper) but has no findings
-    key, so the structured_output hint applies."""
+    key. That is a friend that did not answer, and the failure says so
+    rather than describing what the wrapper lacks (#8)."""
     result = _normalize_fixture("agy", "agy_error.ndjson")
     assert result.succeeded is False
-    assert result.payload is not None  # the raw envelope itself parsed as JSON
-    assert any("envelope path" in e for e in result.errors)
+    assert result.payload is not None  # the raw envelope stays, for auth markers
+    assert result.errors[-1].startswith("no answer: ")
+    assert not any("findings" in e for e in result.errors)
 
 
 def test_findings_beside_prose_are_recovered_by_a_declared_rule():
@@ -194,7 +196,7 @@ def test_opencode_error_ndjson_fixture_unwraps_the_real_error_message():
     assert result.payload is not None
     assert "the CLI reported an error in place of an answer:" in result.errors[0]
     assert "CLOUDFLARE_GATEWAY_ID missing" in result.errors[0]
-    assert any("envelope path" in e for e in result.errors)
+    assert result.errors[-1].startswith("no answer: ")
 
 
 def test_opencode_step_finish_only_fixture_falls_back_and_reports_legibly():
@@ -202,14 +204,14 @@ def test_opencode_step_finish_only_fixture_falls_back_and_reports_legibly():
     declared rules match neither (step_finish is not a rule type), so ndjson
     unwrapping finds nothing and normalize() falls back to scanning the raw
     NDJSON text. That scan finds the step_finish event object itself (a bare
-    JSON object with no findings key), so the structured_output hint applies --
-    same mechanism as the agy error fixture above, exercised on the OTHER
-    known real shape. A stream that DID carry a text event would be extracted
-    by the text rule (see the test below)."""
+    JSON object with no findings key), so the friend gave no answer -- same
+    mechanism as the agy error fixture above, exercised on the OTHER known
+    real shape. A stream that DID carry a text event would be extracted by
+    the text rule (see the test below)."""
     result = _normalize_fixture("opencode", "opencode_step_finish_only.ndjson")
     assert result.succeeded is False
     assert result.payload is not None
-    assert any("envelope path" in e for e in result.errors)
+    assert result.errors == ["no answer: the friend's output held no answer event"]
 
 
 def test_opencode_text_event_extracts_findings():
@@ -259,13 +261,13 @@ def test_claude_pre_schema_stdout_fails_legibly():
     adapter always passes a schema now, and the envelope targets the object
     claude validated (`structured_output`, see the fixture test above), so
     this shape can only mean the CLI ignored the schema -- and the right
-    outcome for that is the legible envelope-path failure, not a silent
-    success on a copy that nothing validated. Kept so that fallback stays
-    legible rather than turning into "no parseable JSON"."""
+    outcome for that is a legible "no answer" failure, not a silent success
+    on a copy that nothing validated. Kept so that fallback stays legible
+    rather than turning into "no parseable JSON"."""
     result = _normalize_fixture("claude", "claude_stdout_captured.json")
     assert result.succeeded is False
     assert result.payload is not None  # the wrapper itself parsed as JSON
-    assert any("envelope path" in e for e in result.errors)
+    assert result.errors[-1].startswith("no answer: ")
 
 
 def test_codex_captured_stdout_normalizes_successfully():

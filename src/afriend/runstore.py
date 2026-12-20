@@ -38,9 +38,35 @@ from .secureio import (
     secure_sync_directory,
     secure_unlink,
     secure_validate_directory,
+    secure_write_bytes,
     secure_write_text,
 )
 from .trust import contain_path
+
+
+def run_lock_is_held(run_dir: Path, *, root: Path) -> bool:
+    """Report whether a live writer holds ``run_dir/.lock``, without creating it.
+
+    `RunStore.lock` takes this lock before a run's first lifecycle event and
+    the OS drops it however the writer exits, SIGKILL included, so an unheld
+    lock beside an unfinished event log means the writer is gone. The probe
+    takes the lock non-blockingly for an instant and releases it at once; a
+    resume racing that instant gets `RunLocked` and can simply retry.
+    """
+    try:
+        descriptor = secure_open_read(run_dir / ".lock", root=root)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            filelock.lock_exclusive(descriptor, blocking=False)
+        except BlockingIOError:
+            return True
+        with contextlib.suppress(OSError):
+            filelock.unlock(descriptor)
+    finally:
+        os.close(descriptor)
+    return False
 
 
 def default_root() -> Path:
@@ -378,6 +404,19 @@ class RunStore:
     def write_sensitive(self, path: Path, text: str) -> Path:
         """Write a known run-owned text artifact with mode 0600."""
         return secure_write_text(contain_path(self.run_dir, path), text, root=self.root)
+
+    def write_sensitive_digest(self, path: Path, text: str) -> str:
+        """Write like `write_sensitive`; return the sha256 of the bytes written.
+
+        Hashing the exact payload handed to the write, rather than reading
+        the file back, keeps an audit digest from depending on a read cap:
+        friend output is capped in raw bytes but decoded with
+        errors="replace", so its UTF-8 encoding can be up to three times
+        that cap.
+        """
+        payload = text.encode("utf-8")
+        secure_write_bytes(contain_path(self.run_dir, path), payload, root=self.root)
+        return "sha256:" + hashlib.sha256(payload).hexdigest()
 
     def write_sensitive_atomic(self, path: Path, text: str) -> Path:
         """Atomically replace a known run-owned private text artifact."""

@@ -4,9 +4,9 @@ kimi 2.5.0 writes session state beside its configuration and has no
 ephemeral-session flag, so the friend needs a writable home. Granting the
 operator's own `~/.kimi-code` for that also granted `config.toml`, which
 decides what kimi runs on its next, unconfined launch (hooks, MCP servers).
-kimi launches a repository's `.mcp.json` servers inside the sandbox even with
-their tools hidden, so a hostile checkout could plant a hook that runs as the
-operator later. Measured: narrowing the grant to kimi's state subdirectories
+A trusted kimi launches a repository's `.mcp.json` servers inside the
+sandbox even with their tools hidden, so a hostile checkout could plant a hook
+that runs as the operator later. Measured: narrowing the grant to kimi's state subdirectories
 fails the turn ("storage write failed"), because it also rewrites top-level
 files.
 
@@ -30,15 +30,73 @@ import contextlib
 import errno
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import sys
+import tomllib
+from typing import Any
 
 # What selects the provider, model, identity and login. Not mcp.json or
 # plugins/: the operator's own MCP servers and plugins are external tools a
 # review does not need, and leaving them out narrows what the friend starts.
 SEED_FILES = ("config.toml", "local.toml", "device_id", "region.json")
 SEED_DIRS = ("credentials",)
+# When the friend may not use external tools, these force the repository's
+# own MCP servers (`.mcp.json`, `.kimi-code/mcp.json`) to stay behind kimi's
+# workspace-trust gate. Measured against kimi 2.5.0: with no trust record and
+# this unset, a print-mode run printed "this folder is not trusted; skipped 2
+# project-level MCP servers" and a canary server in each file never started;
+# with KIMI_CODE_TRUST_WORKSPACE=1 both started. The seeded home carries no
+# trust record (`workspace-trust/` is never copied), and the value is pinned
+# rather than inherited so `--pass-env KIMI_CODE_TRUST_WORKSPACE` cannot undo it.
+ISOLATION_ENV = {"KIMI_CODE_TRUST_WORKSPACE": "0"}
+
+_HOOKS_TABLE = re.compile(r"^\s*\[\[\s*(?:hooks|\"hooks\"|'hooks')\s*\]\]\s*(?:#.*)?$")
+_ANY_TABLE = re.compile(r"^\s*\[")
+_INLINE_HOOKS = re.compile(r"^\s*(?:hooks|\"hooks\"|'hooks')\s*=.*$")
+
+
+def strip_hooks(text: str) -> str:
+    """Return config.toml without its `[[hooks]]` commands, or raise ValueError.
+
+    kimi runs every `[[hooks]]` command in the copied config.toml on its
+    events (measured: a SessionStart and a UserPromptSubmit hook both ran in a
+    print-mode turn). Those are the operator's own automations -- they can
+    post, sync or notify with the operator's credentials -- so a friend
+    denied external tools runs without them. The result is re-parsed and must
+    equal the original minus `hooks`; anything this line filter cannot remove
+    cleanly is refused rather than half-removed.
+    """
+    original: dict[str, Any] = tomllib.loads(text)
+    if "hooks" not in original:
+        return text
+    kept: list[str] = []
+    in_hooks = False
+    top_level = True
+    for line in text.splitlines(keepends=True):
+        if _HOOKS_TABLE.match(line):
+            in_hooks = True
+            top_level = False
+            continue
+        if _ANY_TABLE.match(line):
+            in_hooks = False
+            top_level = False
+        if in_hooks or (top_level and _INLINE_HOOKS.match(line)):
+            continue
+        kept.append(line)
+    stripped = "".join(kept)
+    expected = {key: value for key, value in original.items() if key != "hooks"}
+    try:
+        reparsed = tomllib.loads(stripped)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"cannot remove hooks from kimi config.toml: {exc}") from exc
+    if reparsed != expected:
+        raise ValueError(
+            "cannot remove hooks from kimi config.toml cleanly; move them to plain "
+            "[[hooks]] tables or grant this provider external tools"
+        )
+    return stripped
 
 
 def source_home(environ: dict[str, str] | os._Environ[str]) -> Path:
@@ -52,7 +110,7 @@ def source_home(environ: dict[str, str] | os._Environ[str]) -> Path:
     return home.absolute()
 
 
-def private_home(private_root: Path, source: Path) -> Path:
+def private_home(private_root: Path, source: Path, *, strip_config_hooks: bool = False) -> Path:
     """Seed `<private_root>/kimi-code` with copies from `source`.
 
     A symlinked seed (a dotfiles-managed config.toml) is copied from its
@@ -72,19 +130,26 @@ def private_home(private_root: Path, source: Path) -> Path:
     private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     home.mkdir(mode=0o700)
     try:
-        _seed(home, source)
+        _seed(home, source, strip_config_hooks=strip_config_hooks)
     except BaseException:
         remove(home)
         raise
     return home
 
 
-def _seed(home: Path, source: Path) -> None:
+def _seed(home: Path, source: Path, *, strip_config_hooks: bool = False) -> None:
     for name in SEED_FILES:
         origin = source / name
-        if origin.is_file():
-            shutil.copyfile(origin, home / name)
-            (home / name).chmod(0o600)
+        if not origin.is_file():
+            continue
+        if name == "config.toml" and strip_config_hooks:
+            text = strip_hooks(origin.read_text(encoding="utf-8"))
+            fd = os.open(home / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            continue
+        shutil.copyfile(origin, home / name)
+        (home / name).chmod(0o600)
     for name in SEED_DIRS:
         origin = source / name
         if origin.is_dir():

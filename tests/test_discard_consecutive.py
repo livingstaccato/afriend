@@ -1,4 +1,4 @@
-"""§7.2's discard rule fires on two CONSECUTIVE identical non-dispositive
+"""The discard rule fires on two CONSECUTIVE identical non-dispositive
 rounds. This drives `_settle_round` through UNPROVEN -> CONTESTED -> UNPROVEN
 to check that an intervening contested round resets the comparison.
 

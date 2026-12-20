@@ -1,6 +1,6 @@
 {
   "artifact": "spec-v2.md",
-  "source": "design spec \u00a719, v3 entry",
+  "source": "design spec, v3 revision-history entry (v3 itself is not vendored)",
   "note": "agy findings #4 and #6 reproduced claude H4 and H2 and are listed under claude's ids",
   "findings": [
     {
@@ -8,7 +8,7 @@
       "finding": "`settled-refuted` unreachable",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a77.1 originator removed from the dispositive set; quorum and the one-judge branch rewritten",
+      "v3_change": "originator removed from the dispositive set; quorum and the one-judge branch rewritten",
       "category": "review-finding"
     },
     {
@@ -16,7 +16,7 @@
       "finding": "deny list defeated by ordinary flags",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a713 inverted to an allowlist; `extra_args` and `profile` removed from the roster schema",
+      "v3_change": "trust model inverted to an allowlist; `extra_args` and `profile` removed from the roster schema",
       "category": "review-finding"
     },
     {
@@ -24,7 +24,7 @@
       "finding": "`git stash create` omits untracked",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a712.1 explicit temp-index snapshot",
+      "v3_change": "explicit temp-index snapshot",
       "category": "review-finding"
     },
     {
@@ -32,7 +32,7 @@
       "finding": "`loop` cannot terminate past a deadlock",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a77.3 `deadlocked` is terminal for loop purposes",
+      "v3_change": "`deadlocked` is terminal for loop purposes",
       "category": "review-finding"
     },
     {
@@ -40,15 +40,15 @@
       "finding": "doc scope is cwd containment",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a712.2 OS-level sandbox or refusal; \u00a712.3 states the residual risk",
+      "v3_change": "OS-level sandbox or refusal; the residual risk is stated",
       "category": "review-finding"
     },
     {
       "id": "M6",
-      "finding": "repair re-prompt contradicts \u00a74.1",
+      "finding": "repair re-prompt contradicts the artifact-immutability rule",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a714.2 repair is a pure transformation, no model call",
+      "v3_change": "repair is a pure transformation, no model call",
       "category": "review-finding"
     },
     {
@@ -56,7 +56,7 @@
       "finding": "exit-10 halt breaks the standalone CLI",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a74.2 `--merge=exact` default; orchestrator halt opt-in",
+      "v3_change": "`--merge=exact` default; orchestrator halt opt-in",
       "category": "review-finding"
     },
     {
@@ -64,7 +64,7 @@
       "finding": "amendment originator undefined",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a76.1 `origin` is a list; \u00a77.2 final-round amendments downgrade -- the downgrade has since been removed, see the \u00a77.2 M8 note below",
+      "v3_change": "`origin` is a list; final-round amendments downgrade -- the downgrade has since been removed",
       "category": "review-finding"
     },
     {
@@ -72,7 +72,7 @@
       "finding": "`--max-calls 60` below default fan-out",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a77.4 derived from the resolved roster",
+      "v3_change": "ceiling derived from the resolved roster",
       "category": "review-finding"
     },
     {
@@ -80,7 +80,7 @@
       "finding": "dry-round counting contradictory",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a77.3 pseudocode",
+      "v3_change": "loop-termination pseudocode",
       "category": "review-finding"
     },
     {
@@ -88,7 +88,7 @@
       "finding": "hash check satisfied by any edit",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a76.4 per-location verification; resolutions labeled attestations",
+      "v3_change": "per-location verification; resolutions labeled attestations",
       "category": "review-finding"
     },
     {
@@ -96,7 +96,7 @@
       "finding": "`incomplete` per-claim vs run-level",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a77.2 run-level rule; auth failure aborts. Implemented per claim as well -- see the \u00a77.2 M12 note below",
+      "v3_change": "run-level rule; auth failure aborts. Implemented per claim as well",
       "category": "review-finding"
     },
     {
@@ -104,7 +104,7 @@
       "finding": "isolation test vacuous",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a716 positive assertions",
+      "v3_change": "positive assertions in the test plan",
       "category": "review-finding"
     },
     {
@@ -112,7 +112,7 @@
       "finding": "deny list direction-blind",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "subsumed by \u00a713's allowlist",
+      "v3_change": "subsumed by the allowlist",
       "category": "review-finding"
     },
     {
@@ -120,7 +120,7 @@
       "finding": "exit precedence undefined",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a77.6",
+      "v3_change": "exit-code precedence section",
       "category": "review-finding"
     },
     {
@@ -128,7 +128,7 @@
       "finding": "lens leaks attribution",
       "raised_by": "claude",
       "disposition": "upheld",
-      "v3_change": "\u00a75.1 exact blind-slice field set",
+      "v3_change": "exact blind-slice field set",
       "category": "review-finding"
     },
     {
@@ -136,7 +136,7 @@
       "finding": "RCE via `git worktree add` running a cloned repo's hooks",
       "raised_by": "agy",
       "disposition": "refuted",
-      "v3_change": "Refuted \u2014 `git clone` does not transfer `.git/hooks/`. Mitigation adopted anyway for the committed-`.husky/` vector (\u00a712.1).",
+      "v3_change": "Refuted \u2014 `git clone` does not transfer `.git/hooks/`. Mitigation adopted anyway for the committed-`.husky/` vector.",
       "category": "review-finding"
     },
     {
@@ -144,7 +144,7 @@
       "finding": "Shared worktree lets parallel friends corrupt each other",
       "raised_by": "agy",
       "disposition": "upheld",
-      "v3_change": "Upheld, new \u2014 \u00a712.1 now gives every non-`readonly` friend a private worktree per round",
+      "v3_change": "Upheld, new \u2014 now gives every non-`readonly` friend a private worktree per round",
       "category": "review-finding"
     },
     {
@@ -152,7 +152,7 @@
       "finding": "`unproven` claims are relitigated identically every round",
       "raised_by": "agy",
       "disposition": "upheld",
-      "v3_change": "Upheld, new \u2014 \u00a77.2 adds terminal `discarded` after two unchanged rounds",
+      "v3_change": "Upheld, new \u2014 adds terminal `discarded` after two unchanged rounds",
       "category": "review-finding"
     },
     {
@@ -160,7 +160,7 @@
       "finding": "Hash check rejects fixes that land outside the artifact",
       "raised_by": "agy",
       "disposition": "upheld",
-      "v3_change": "Upheld \u2014 \u00a76.4 verifies the named location, never the artifact as a whole",
+      "v3_change": "Upheld \u2014 verifies the named location, never the artifact as a whole",
       "category": "review-finding"
     },
     {
@@ -168,7 +168,7 @@
       "finding": "Repair runs on a timed-out friend's truncated output",
       "raised_by": "agy",
       "disposition": "upheld",
-      "v3_change": "Upheld \u2014 \u00a714 gives timeout precedence over malformed-JSON handling",
+      "v3_change": "Upheld \u2014 timeout takes precedence over malformed-JSON handling",
       "category": "review-finding"
     },
     {
@@ -177,7 +177,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a77.3 defines \"completed successfully\"; \u00a716 smoke tests"
+      "v3_change": "defines \"completed successfully\"; smoke tests"
     },
     {
       "id": "folded-2",
@@ -185,7 +185,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a78.1 `(cli, model, effort, lens)`; \u00a78.2 pair-wise self-exclusion"
+      "v3_change": "a friend is `(cli, model, effort, lens)`; pair-wise self-exclusion"
     },
     {
       "id": "folded-3",
@@ -193,7 +193,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a710, adapter emits `--effort` only until probed"
+      "v3_change": "adapter emits `--effort` only until probed"
     },
     {
       "id": "folded-4",
@@ -201,7 +201,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a714 classified detection"
+      "v3_change": "classified detection"
     },
     {
       "id": "folded-5",
@@ -209,7 +209,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a714"
+      "v3_change": "classified failure detection"
     },
     {
       "id": "folded-6",
@@ -217,7 +217,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a718.1 removed, stub retained"
+      "v3_change": "removed, stub retained"
     },
     {
       "id": "folded-7",
@@ -225,7 +225,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a711.2; read-only is `--tools`"
+      "v3_change": "read-only is `--tools`"
     },
     {
       "id": "folded-8",
@@ -233,7 +233,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a711.2 adapters spell flags long"
+      "v3_change": "adapters spell flags long"
     },
     {
       "id": "folded-9",
@@ -241,7 +241,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a711.3 default 900s, runner deadline strictly greater"
+      "v3_change": "default 900s, runner deadline strictly greater"
     },
     {
       "id": "folded-10",
@@ -249,7 +249,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "Probed and resolved: no precedence, agy errors on conflict; ladders are per-model and derived from `agy models` (\u00a710)"
+      "v3_change": "Probed and resolved: no precedence, agy errors on conflict; ladders are per-model and derived from `agy models`"
     },
     {
       "id": "folded-11",
@@ -257,7 +257,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "Probed: accepts any string silently; effort recorded as `unverified` (\u00a710, \u00a718.8)"
+      "v3_change": "Probed: accepts any string silently; effort recorded as `unverified`"
     },
     {
       "id": "folded-12",
@@ -265,7 +265,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a711.5 \u2014 ollama as a tool-free friend over HTTP, and as a backing provider for codex and opencode; `ollama launch` excluded as TTY-only"
+      "v3_change": "ollama as a tool-free friend over HTTP, and as a backing provider for codex and opencode; `ollama launch` excluded as TTY-only"
     },
     {
       "id": "folded-13",
@@ -273,7 +273,7 @@
       "raised_by": "v2 backlog (\u00a719.1)",
       "disposition": "upheld",
       "category": "folded-in",
-      "v3_change": "\u00a716 \u2014 restriction narrowed to *metered* calls; local end-to-end tests added, paid endpoints must fail closed"
+      "v3_change": "restriction narrowed to *metered* calls; local end-to-end tests added, paid endpoints must fail closed"
     }
   ],
   "note_categories": "review-finding: raised by an independent reviewer against v2; folded-in: v2's own acknowledged backlog, fixed in v3 -- scorers can count it in or out"

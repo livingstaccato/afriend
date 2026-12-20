@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import os
 import signal
@@ -158,6 +159,9 @@ def test_deny_argv_probe_names_a_suspected_survivor_in_its_reason(tmp_path, regi
     "timed out", identical to the ordinary case where cleanup succeeded."""
     from afriend import wingroup
 
+    # The probe now runs in a Job Object and falls back to taskkill_tree only
+    # when job setup fails; either reporting a survivor must reach the reason.
+    monkeypatch.setattr(wingroup, "terminate", lambda *_a, **_k: True)
     monkeypatch.setattr(wingroup, "taskkill_tree", lambda *_a, **_k: True)
     adapter = dataclasses.replace(
         _probe_adapter(registry),
@@ -340,3 +344,74 @@ def test_resume_capability_validation_does_not_rediscover_current_host(monkeypat
         which=lambda _binary: "/bin/codex",
         capability_probe=lambda *_args: DenyProbeResult(True, "verified"),
     )
+
+
+def _wait_until_dead(pid: int, *, within_s: float = 5.0) -> bool:
+    deadline = time.monotonic() + within_s
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.posix_only(
+    reason="starts a #!/bin/sh script as the executable, which Windows cannot run"
+)
+def test_deny_argv_probe_sweeps_a_descendant_left_behind_by_a_clean_exit(tmp_path, registry):
+    """A provider that exits 0 can leave an updater or MCP helper running in
+    its process group; the probe must not report ready while it survives."""
+    adapter = _probe_adapter(registry)
+    pidfile = tmp_path / "child.pid"
+    shim = _shim(
+        tmp_path / "leaky",
+        f'sleep 60 >/dev/null 2>&1 </dev/null &\necho $! > "{pidfile}"\n'
+        'printf "%s\\n" "--deny supported"\nexit 0',
+    )
+
+    result = probe_deny_argv(adapter, str(shim))
+
+    child_pid = int(pidfile.read_text().strip())
+    try:
+        assert _wait_until_dead(child_pid), "probe left its backgrounded child running"
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child_pid, signal.SIGKILL)
+    assert result.supported, result.reason
+
+
+@pytest.mark.posix_only(
+    reason="uses os.setsid to leave the probe's process group, a POSIX-only escape"
+)
+def test_deny_argv_probe_fails_when_an_escaped_descendant_holds_its_output_open(tmp_path, registry):
+    """A setsid() escapee is out of reach of the group sweep; the pipe it still
+    holds keeps a pump thread alive, which must fail the probe, not pass it."""
+    pidfile = tmp_path / "escapee.pid"
+    escapes_with_stdout = (
+        "import os, subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', "
+        "'import os, time; os.setsid(); time.sleep(30)'])\n"
+        f"open(r'{pidfile}', 'w').write(str(p.pid))\n"
+        "while os.getsid(p.pid) == os.getsid(0):\n"
+        "    time.sleep(0.01)\n"
+        "print('--deny supported', flush=True)\n"
+    )
+    adapter = dataclasses.replace(
+        registry["codex"],
+        deny_external_tools_probe_argv=("-c", escapes_with_stdout),
+        deny_external_tools_probe_markers=("--deny",),
+    )
+
+    started = time.monotonic()
+    try:
+        result = probe_deny_argv(adapter, sys.executable, timeout_s=5.0)
+    finally:
+        if pidfile.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pidfile.read_text().strip()), signal.SIGKILL)
+
+    assert not result.supported
+    assert "descendant" in result.reason
+    assert time.monotonic() - started < 10.0

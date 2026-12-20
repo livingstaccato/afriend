@@ -1,9 +1,9 @@
-"""End-to-end `afriend run --mode crossexam` (spec §7).
+"""End-to-end `afriend run --mode crossexam`.
 
 These run the real console script against scripted fake friends, so they
 exercise the wiring the unit tests cannot: prompt files landing in round-2
 directories, verdicts reaching claims.jsonl, states reaching report.md and
-run.json, and the exit codes §7.6 specifies.
+run.json, and the specified exit codes.
 
 See e2e_helpers for why every subprocess here runs under a constructed PATH
 and can never reach a real, metered agent CLI.
@@ -61,6 +61,18 @@ def test_default_denial_decision_reaches_critique_and_judging_dispatches(tmp_pat
     assert {row["round"] for row in rows} >= {1, 2}
     assert {row["external_tool_policy"] for row in rows} == {"deny"}
     assert {row["external_tools"] for row in rows} == {"not-applicable"}
+
+
+def test_a_judge_that_returns_a_bare_list_is_salvaged_and_the_run_says_so(tmp_path):
+    result = _crossexam(tmp_path, "fake:judge_bare_list_a", "fake:judge_bare_list_b")
+    assert result.returncode == 0, result.stderr
+    meta = _run_json(tmp_path)
+    assert set(meta["claim_states"].values()) == {"settled-upheld"}
+    notes = [d for d in meta["downgrades"] if "bare list of verdict objects" in d]
+    assert len(notes) == 2, meta["downgrades"]
+    assert all("judge_bare_list" in note for note in notes)
+    assert not any(row["status"].startswith("failed") for row in meta["friends"])
+    assert "bare list of verdict objects" in (_run_dir(tmp_path) / "report.md").read_text()
 
 
 def test_verdicts_reach_the_ledger(tmp_path):
@@ -166,7 +178,7 @@ def test_advisory_host_omission_does_not_make_judging_incomplete(monkeypatch, tm
 
 
 def test_a_judge_never_judges_its_own_claim(tmp_path):
-    """§7.1's core rule, end to end: every verdict's judge must differ from
+    """The core rule, end to end: every verdict's judge must differ from
     the judged claim's origin."""
     _crossexam(tmp_path, "fake:judge_uphold", "fake:judge_refute")
     records = _ledger(tmp_path)
@@ -187,7 +199,7 @@ def test_the_judge_prompt_is_written_for_inspection(tmp_path):
 
 
 def test_the_slice_a_judge_received_is_blind(tmp_path):
-    """§5.1 end to end. The friend that wrote a claim is `fake/judge_uphold`;
+    """Blind judging, end to end. The friend that wrote a claim is `fake/judge_uphold`;
     that string must not appear in any judge's prompt."""
     _crossexam(tmp_path, "fake:judge_uphold", "fake:judge_refute")
     for prompt in (_run_dir(tmp_path) / "round-2").glob("*.prompt"):
@@ -200,11 +212,11 @@ def test_the_slice_a_judge_received_is_blind(tmp_path):
 
 
 def test_a_disagreement_deadlocks_rather_than_being_decided(tmp_path):
-    """Three friends: one upholds, one refutes. §7.2 forbids resolving that
+    """Three friends: one upholds, one refutes. Resolving that is forbidden
     by majority, so it must end deadlocked with both sides on the record.
 
-    The run still exits 0. `deadlocked` is a terminal state (§7.2) and
-    crossexam does not gate -- §7.6 reserves exit 1 for a blocked gate or an
+    The run still exits 0. `deadlocked` is a terminal state and
+    crossexam does not gate -- exit 1 is reserved for a blocked gate or an
     incomplete run, and a deadlock is neither: it is a completed run whose
     answer happens to be "the friends disagree". Blocking on that is `gate`
     mode's job. What crossexam owes instead is making the disagreement
@@ -225,7 +237,7 @@ def test_both_sides_of_a_deadlock_are_quoted_in_the_report(tmp_path):
     assert "already guards this" in report  # the counter-evidence survived
 
 
-# --- §6.5 evidence symmetry, end to end ------------------------------------
+# --- evidence symmetry, end to end ------------------------------------
 
 
 def test_judges_that_could_not_check_the_evidence_settle_nothing(tmp_path):
@@ -261,16 +273,16 @@ def test_a_unanimous_amendment_supersedes_and_creates_a_successor(tmp_path):
     successor = successors[0]
     assert successor["claim"] == "the guard is weak, not missing"
     assert successor["id"].endswith("@2")
-    # §6.1: origin is the union of the prior version's origin and every
+    # Origin is the union of the prior version's origin and every
     # amender, so none of them may judge the rewrite.
     assert len(successor["origin"]) > 1
 
 
-# --- Ceilings (§7.4, §7.6) -------------------------------------------------
+# --- Ceilings -------------------------------------------------
 
 
 def test_a_call_ceiling_exits_eleven(tmp_path):
-    """§7.6: a ceiling outranks every other outcome, because a truncated run
+    """A ceiling outranks every other outcome, because a truncated run
     has not evaluated anything."""
     result = _crossexam(
         tmp_path, "fake:judge_uphold_a", "fake:judge_uphold_b", extra=("--max-calls", "2")
@@ -305,7 +317,7 @@ def test_a_claim_every_friend_authored_has_nobody_to_judge_it(tmp_path):
     """No judging round can run against a claim whose origin covers the
     roster. That must be reported, not silently look like a clean crossexam.
 
-    This used to be spelled with a single friend, which §8.3 now refuses
+    This used to be spelled with a single friend, which is now refused
     outright (exit 3, see test_one_friend_is_refused_for_every_mode_that_
     judges). The state is still reachable with a full roster: a unanimous
     amendment builds a successor whose origin is the author plus every
@@ -324,7 +336,7 @@ def test_a_claim_every_friend_authored_has_nobody_to_judge_it(tmp_path):
 
 
 def test_a_failed_judge_marks_the_run_incomplete(tmp_path):
-    """§7.2's M12. `judge_nothing` returns a well-formed but empty verdict
+    """A required friend that fails marks the run incomplete. `judge_nothing` returns a well-formed but empty verdict
     set, which is a failure -- a judge is only dispatched when it has claims
     to judge."""
     result = _crossexam(tmp_path, "fake:judge_uphold_a", "fake:judge_nothing")
@@ -450,15 +462,14 @@ def test_a_final_round_amendment_supersedes_and_leaves_the_successor_incomplete(
     assert "superseded" in states.values(), states
     successors = [cid for cid in states if cid.endswith("@2")]
     assert successors and all(states[c] == "incomplete" for c in successors), states
-    # NOT the run-level flag: that means "a required friend failed" (§7.2
-    # M12) and the report says so in those words. No friend failed here.
+    # NOT the run-level flag: that means "a required friend failed" and the report says so in those words. No friend failed here.
     assert meta["incomplete"] is False
     assert any("no round was left to judge" in d for d in meta["downgrades"]), meta
     assert result.returncode == 1
 
 
 def test_an_unverifiable_amendment_is_not_a_rewrite(tmp_path):
-    """The evidence rule turns it into `unproven` (§6.5): a judge that could
+    """The evidence rule turns it into `unproven`: a judge that could
     not check the evidence has not rewritten anything either."""
     _crossexam(
         tmp_path, "fake:judge_shaky_amend_a", "fake:judge_uphold_b", extra=("--max-rounds", "4")

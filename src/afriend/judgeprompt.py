@@ -1,13 +1,13 @@
 """Build a judge's prompt: the blind claim slice plus the verdict contract.
 
-Spec §5 and §5.1. A judge is a fresh process (§4.1) receiving exactly three
+A judge is a fresh process receiving exactly three
 inputs: the frozen artifact, the contested ledger slice rendered blind, and
 its own lens.
 
-**Blindness is a field allowlist, enforced by construction.** §5.1 is
-explicit that the slice contains *exactly* a named set of fields and never
+**Blindness is a field allowlist, enforced by construction.** The slice
+contains *exactly* a named set of fields and never
 `origin`, `lens`, or `judge`. `lens` matters as much as `origin` here: under
-§8.1's round-robin assignment a lens is 1:1 with a friend, so printing "ops"
+Under round-robin assignment a lens is 1:1 with a friend, so printing "ops"
 names the author as surely as printing "codex" would. BLIND_CLAIM_FIELDS and
 BLIND_VERDICT_FIELDS below *are* that allowlist -- rendering reads them and
 nothing else, so a field added to Claim or Verdict later cannot leak into a
@@ -25,7 +25,7 @@ newlines that framing depends on.
 What this does NOT do, and no rendering could: stop a claim from *saying*
 something manipulative inside its own text. The achievable property is that
 untrusted content cannot forge structure, exactly as report.py neutralizes
-Markdown block constructs without pretending to sanitize prose. §12.3's
+Markdown block constructs without pretending to sanitize prose. The sandbox's
 stance applies here too -- state the limit plainly rather than imply a
 guarantee that does not exist.
 """
@@ -36,7 +36,7 @@ from .adapters import FriendSpec
 from .ledger import Claim, Verdict
 from .prompt import _load_lens, frame_artifact, scope_note
 
-# §5.1's exact per-claim field set. `advisory` is rendered as a bare boolean
+# The exact per-claim field set. `advisory` is rendered as a bare boolean
 # precisely so the lens that produced it stays hidden.
 BLIND_CLAIM_FIELDS = (
     "id",
@@ -49,7 +49,7 @@ BLIND_CLAIM_FIELDS = (
     "suggested_fix",
 )
 
-# §5.1's exact per-verdict field set, for prior verdicts shown in round 3+.
+# The exact per-verdict field set, for prior verdicts shown in round 3+.
 # `judge` is absent for the same reason `origin` is: a judge that can see who
 # said what is no longer weighing the argument on its own terms.
 BLIND_VERDICT_FIELDS = ("verdict", "confidence", "reasoning", "counter_evidence")
@@ -95,6 +95,18 @@ JUDGE_HEADER = (
     '"reasoning":"...","counter_evidence":null,"amended_claim":null}]}\n'
 )
 
+# The shape again, after the claims: it is the last thing a judge reads, and a
+# long artifact plus a claims block is where it gets forgotten. Real judges
+# have answered `{"verdict": [...]}` or a bare list; the claims above are JSON
+# data, so this sits outside them and names no claim.
+RESPONSE_FORMAT = (
+    "--- RESPONSE FORMAT ---\n"
+    'Reply with ONE JSON object whose top-level key is "verdicts": '
+    '{"verdicts":[...]}, holding one verdict object for each claim above. '
+    'Not a bare array, not {"verdict":[...]}, and not one object per claim. '
+    "Use the exact field names from the shape given at the start.\n"
+)
+
 # Marks the point past which nothing is an instruction. Stated for the
 # judge's benefit; the structural guarantee comes from JSON encoding, not
 # from this line -- see the module docstring.
@@ -106,14 +118,14 @@ SLICE_PREAMBLE = (
 
 
 def render_claim(claim: Claim, attributed: bool = False) -> dict[str, object]:
-    """One claim as the exact §5.1 field set.
+    """One claim as the exact blind field set.
 
-    `attributed` (the `--attributed` flag) adds `origin` back. §18 records
-    that blind presentation is well-motivated but unmeasured; the flag exists
-    so the comparison can actually be run. It is off by default and the
-    caller must ask for it -- `lens` is never restored, because §5.1's
-    finding was that lens leaks attribution just as origin does, so restoring
-    it would defeat the very comparison the flag exists to enable.
+    `attributed` (the `--attributed` flag) adds `origin` back. Blind presentation is well-motivated but
+    unmeasured; the flag exists so the comparison can actually be run. It is
+    off by default and the caller must ask for it -- `lens` is never
+    restored, because the finding was that lens leaks attribution just as
+    origin does, so restoring it would defeat the very comparison the flag
+    exists to enable.
     """
     rendered: dict[str, object] = {field: getattr(claim, field) for field in BLIND_CLAIM_FIELDS}
     if attributed:
@@ -122,7 +134,7 @@ def render_claim(claim: Claim, attributed: bool = False) -> dict[str, object]:
 
 
 def render_verdict(verdict: Verdict) -> dict[str, object]:
-    """One prior verdict as the exact §5.1 field set."""
+    """One prior verdict as the exact blind field set."""
     return {field: getattr(verdict, field) for field in BLIND_VERDICT_FIELDS}
 
 
@@ -186,6 +198,7 @@ def build_judge_prompt(
         + SLICE_PREAMBLE
         + "\n"
         + render_slice(claims, prior_verdicts, attributed)
-        + "\n"
+        + "\n\n"
+        + RESPONSE_FORMAT
     )
     return prompt, note

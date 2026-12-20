@@ -5,6 +5,7 @@ Split out of cli.py.
 """
 
 import argparse
+import dataclasses
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +19,7 @@ from ..authority import AuthorityPolicy, ExternalToolPolicy
 from ..ceilings import Budget, derive_max_calls, warn_if_unreachable
 from ..claimschema import schema_path
 from ..errors import AfError
+from ..estimate import roster_estimates
 from ..failures import RepeatTracker
 from ..orchestrator import NeedsOrchestrator, write_request
 from ..reviewstate import ReviewState
@@ -121,7 +123,13 @@ def _initialize_store_inputs(
         downgrades = []
         extend_unique(downgrades, [*saved_downgrades, *setup.downgrades])
         specs = list(getattr(args, "_resume_roster", specs))
-        authority_policy = getattr(args, "_resume_authority_policy", authority_policy)
+        # The grants re-validated under the lock, keeping setup's ports.
+        resumed = args._resume_authority_policy
+        authority_policy = dataclasses.replace(
+            authority_policy,
+            allowed_providers=resumed.allowed_providers,
+            standing_grants=resumed.standing_grants,
+        )
         if isinstance(resume_meta.get("started_at"), str):
             invocation_started_at = str(resume_meta["started_at"])
         frozen = resume_frozen_artifact(resume_dir)
@@ -156,6 +164,21 @@ def _initialize_store_inputs(
         digest=digest,
         review_context=review_context,
     )
+
+
+def _announce_estimates(
+    setup: RunSetup, specs: list[FriendSpec], artifact_text: str, store: RunStore
+) -> None:
+    """Print each friend's predicted token usage (#7); informational only.
+
+    Skipped when progress is off, so a quiet run does not scan history.
+    """
+    if setup.reporter.enabled:
+        setup.reporter.token_estimates(
+            roster_estimates(
+                specs, len(artifact_text.encode("utf-8")), store.root, exclude=store.run_dir.name
+            )
+        )
 
 
 def _prepare_run_context(
@@ -207,6 +230,7 @@ def _prepare_run_context(
         init.digest,
         resume_meta,
         source_artifact=artifact if resume_meta is None and not explicit_repo else None,
+        abort_event=setup.abort_event,
     )
     if (
         resume_meta is None
@@ -249,6 +273,7 @@ def _prepare_run_context(
         ),
         qualification=setup.resolved.qualification,
     )
+    _announce_estimates(setup, specs, artifact_text, store)
     setup.reporter.run_started(
         args.mode,
         str(getattr(args, "profile", None) or "none"),
@@ -258,7 +283,7 @@ def _prepare_run_context(
     )
     warning_seen = warn_doc_scope(artifact, downgrades, False)
 
-    # §7.4's ceilings, shared across every iteration of a `loop`.
+    # The ceilings, shared across every iteration of a `loop`.
     max_iterations = args.max_loop_iterations if args.mode == "loop" else 1
     budget = Budget(
         max_calls=(

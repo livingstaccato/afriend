@@ -1,4 +1,4 @@
-"""End-to-end `--roster`, `--preset`, and `afriend init` (spec §10.1, §13, §17).
+"""End-to-end `--roster`, `--preset`, and `afriend init`.
 
 Most tests assert on roster resolution rather than spending a real agent
 call. Roster entries now pass through canonical readiness, so unit-level
@@ -91,7 +91,7 @@ def test_a_roster_file_replaces_discovery(monkeypatch, tmp_path):
 
 
 def test_friend_flags_beat_a_roster(tmp_path):
-    """§10.1's precedence, strongest last: --friend is the invocation flag
+    """The precedence, strongest last: --friend is the invocation flag
     and outranks a roster file."""
     result = run_af(
         tmp_path,
@@ -121,7 +121,7 @@ def test_a_roster_naming_an_unknown_cli_is_refused(tmp_path):
 
 
 def test_a_roster_cannot_smuggle_arbitrary_flags(tmp_path):
-    """§13: a roster supplies values only, for a fixed set of keys. There is
+    """A roster supplies values only, for a fixed set of keys. There is
     no mechanism for a file to inject a flag."""
     bad = _roster(
         tmp_path,
@@ -133,7 +133,7 @@ def test_a_roster_cannot_smuggle_arbitrary_flags(tmp_path):
 
 
 def test_a_repo_local_roster_is_not_picked_up_on_its_own(tmp_path, monkeypatch):
-    """§13: repo-local `.afriend/` is untrusted. A cloned repo
+    """Repo-local `.afriend/` is untrusted. A cloned repo
     must not be able to choose who reviews it."""
     hostile = tmp_path / ".afriend"
     hostile.mkdir()
@@ -150,7 +150,7 @@ def test_a_repo_local_roster_is_not_picked_up_on_its_own(tmp_path, monkeypatch):
 
 
 def test_the_user_config_roster_is_picked_up(monkeypatch, tmp_path):
-    """The trusted half of §13: this is the operator's own machine-wide
+    """The trusted half of the roster rule: this is the operator's own machine-wide
     configuration, and using it is the point of writing one."""
     config = tmp_path / "config" / "afriend"
     config.mkdir(parents=True)
@@ -210,7 +210,7 @@ def test_roster_files_filter_disabled_providers_before_dispatch(monkeypatch, tmp
     assert executable_probes == []
 
 
-def test_codex_host_roster_is_included_by_default_unless_excluded(monkeypatch, tmp_path):
+def test_codex_host_only_roster_runs_a_fresh_worker_unless_excluded(monkeypatch, tmp_path):
     from afriend.cliargs import build_parser
     from afriend.errors import NoFriendsError
     from afriend.readiness import HOST_ENV_MARKERS
@@ -224,9 +224,19 @@ def test_codex_host_roster_is_included_by_default_unless_excluded(monkeypatch, t
     monkeypatch.setenv("CODEX_SESSION_ID", "session")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
 
-    included = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--roster", str(roster)])
-    resolved = friends_module.resolve_friends(included, registry, None, [])
+    default = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--roster", str(roster)])
+    downgrades: list[str] = []
+    resolved = friends_module.resolve_friends(default, registry, None, downgrades)
     assert [spec.name for spec in resolved.specs] == ["codex-ops"]
+    assert resolved.specs[0].fresh_host_worker is True
+    assert resolved.specs[0].host_self_review is False
+    assert resolved.effective_include_self is False
+    assert any(note.startswith("host-only fallback: codex") for note in downgrades)
+
+    included = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--roster", str(roster), "--include-self"]
+    )
+    resolved = friends_module.resolve_friends(included, registry, None, [])
     assert resolved.specs[0].host_self_review is True
     assert resolved.specs[0].independent is False
 
@@ -245,12 +255,36 @@ def test_explicit_host_friend_is_marked_even_though_flags_bypass_discovery(monke
     )
     monkeypatch.setenv("CODEX_SESSION_ID", "session")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
-    args = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--friend", "codex:ops"])
+    args = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--friend", "codex:ops", "--include-self"]
+    )
 
     resolved = friends_module.resolve_friends(args, registry, None, [])
 
     assert resolved.specs[0].host_self_review is True
     assert resolved.specs[0].independent is False
+
+
+@pytest.mark.parametrize(
+    ("host", "marker"), [("codex", "CODEX_SESSION_ID"), ("claude", "CLAUDECODE")]
+)
+def test_naming_only_the_host_runs_a_fresh_worker_in_report(monkeypatch, tmp_path, host, marker):
+    from afriend.cliargs import build_parser
+    from afriend.readiness import HOST_ENV_MARKERS
+
+    registry, friends_module = _selection_fixture(monkeypatch, enabled={host}, executables={host})
+    for name in HOST_ENV_MARKERS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(marker, "session")
+    args = build_parser().parse_args(["run", str(_artifact(tmp_path)), "--friend", f"{host}:ops"])
+    downgrades: list[str] = []
+
+    resolved = friends_module.resolve_friends(args, registry, None, downgrades)
+
+    assert [spec.cli for spec in resolved.specs] == [host]
+    assert resolved.specs[0].fresh_host_worker is True
+    assert resolved.specs[0].host_self_review is False
+    assert any(f"every --friend named {host}" in note for note in downgrades)
 
 
 def test_explicit_exclude_self_overrides_explicit_codex_friend(monkeypatch, tmp_path):
@@ -276,7 +310,7 @@ def test_explicit_exclude_self_overrides_explicit_codex_friend(monkeypatch, tmp_
     assert probes == []
 
 
-def test_non_codex_explicit_host_defaults_excluded_but_include_wins(monkeypatch, tmp_path):
+def test_explicit_host_friend_defaults_to_fresh_worker_but_include_wins(monkeypatch, tmp_path):
     from afriend.cliargs import build_parser
     from afriend.errors import NoFriendsError
 
@@ -287,8 +321,13 @@ def test_non_codex_explicit_host_defaults_excluded_but_include_wins(monkeypatch,
     defaulted = build_parser().parse_args(
         ["run", str(_artifact(tmp_path)), "--friend", "claude:ops"]
     )
-    with pytest.raises(NoFriendsError, match="no usable friends"):
-        friends_module.resolve_friends(defaulted, registry, None, [])
+    assert friends_module.resolve_friends(defaulted, registry, None, []).specs[0].fresh_host_worker
+
+    judging = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--friend", "claude:ops", "--mode", "crossexam"]
+    )
+    with pytest.raises(NoFriendsError, match="every --friend named claude"):
+        friends_module.resolve_friends(judging, registry, None, [])
 
     included = build_parser().parse_args(
         ["run", str(_artifact(tmp_path)), "--friend", "claude:ops", "--include-self"]
@@ -521,7 +560,7 @@ def test_init_includes_detected_codex_host_provider_by_normal_default(monkeypatc
     assert 'cli = "codex"' in target.read_text()
 
 
-def test_init_excludes_detected_non_codex_host_provider_by_normal_default(monkeypatch, tmp_path):
+def test_init_writes_the_host_provider_only_when_it_is_the_only_one(monkeypatch, tmp_path):
     from afriend import providerconfig, readiness as readiness_module
     from afriend.commands import init as init_module
     from afriend.errors import NoFriendsError
@@ -544,12 +583,24 @@ def test_init_excludes_detected_non_codex_host_provider_by_normal_default(monkey
         monkeypatch.delenv(marker, raising=False)
     monkeypatch.setenv("CLAUDECODE", "session")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
+    monkeypatch.setattr(
+        readiness_module,
+        "probe_deny_argv",
+        lambda *_args: readiness_module.DenyProbeResult(True, "verified test shim"),
+    )
     target = tmp_path / "roster.toml"
     args = type("Args", (), {"out": str(target), "force": False})()
 
+    assert init_module.cmd_init(args) == 0
+    text = target.read_text(encoding="utf-8")
+    assert 'cli = "claude"' in text
+    assert "it is the host running afriend" in text
+
+    # Nothing at all ready, host included: still the honest refusal.
+    monkeypatch.setattr(init_module.execresolve, "safe_which", lambda _name: None)
+    target.unlink()
     with pytest.raises(NoFriendsError):
         init_module.cmd_init(args)
-
     assert not target.exists()
 
 
@@ -593,7 +644,7 @@ def test_a_preset_is_recorded_as_used(tmp_path):
 
 
 def test_a_roster_effort_beats_the_preset(monkeypatch, tmp_path):
-    """§10.1: roster outranks preset. The preset fills only what nothing
+    """Roster outranks preset. The preset fills only what nothing
     stronger set, which is what makes it weaker rather than merely
     different."""
     roster = _roster(
@@ -753,5 +804,7 @@ def test_unsupported_effective_effort_is_refused_before_run_creation_or_dispatch
     )
 
     assert code == 2
-    assert "opencode does not support effort 'medium'" in capsys.readouterr().err
+    # opencode takes effort as a model variant; with no model there is
+    # nothing to attach it to, so the run is refused before it exists.
+    assert "opencode selects effort as a model variant" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()

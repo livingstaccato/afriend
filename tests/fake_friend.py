@@ -78,7 +78,49 @@ MODES = {
             }
         )
     ),
+    # One finding per severity, out of order, with one location that names no
+    # file: what an export has to sort and leave off the diff.
+    "severity_mix": lambda: print(
+        json.dumps(
+            {
+                "findings": [
+                    {
+                        "severity": "low",
+                        "claim": "the wording is vague",
+                        "location": "see the design notes",
+                        "evidence": "section 2",
+                        "failure_scenario": "a reader guesses",
+                        "suggested_fix": "be precise",
+                    },
+                    {
+                        "severity": "high",
+                        "claim": "the lock is never released",
+                        "location": "src/mix.py:3",
+                        "evidence": "src/mix.py:3",
+                        "failure_scenario": "a second run deadlocks",
+                        "suggested_fix": "release in finally",
+                    },
+                    {
+                        "severity": "medium",
+                        "claim": "the retry has no ceiling",
+                        "location": "src/mix.py:7-9",
+                        "evidence": "src/mix.py:8",
+                        "failure_scenario": "a flaky call loops forever",
+                        "suggested_fix": "cap the retries",
+                    },
+                ]
+            }
+        )
+    ),
     "empty": lambda: print(json.dumps({"findings": []})),
+    # ~11 MiB of bytes that are never valid UTF-8. Under the 32 MiB raw-byte
+    # ceiling, but the pump decodes with errors="replace", so each byte
+    # becomes U+FFFD -- three bytes once re-encoded -- and the persisted
+    # capture is ~33 MiB, larger than the raw-byte ceiling itself.
+    "invalid_utf8_flood": lambda: (
+        sys.stdout.buffer.write(b"\xff" * (11 * 1024 * 1024)),
+        sys.stdout.buffer.flush(),
+    ),
     "no_findings": lambda: print(json.dumps({"no_findings": True})),
     "offtopic": lambda: print("It looks like you just typed `--mode`."),
     "prose_wrapped": lambda: print(
@@ -180,7 +222,8 @@ def _claims_in_prompt() -> list:
     start = tail.find("[")
     if start < 0:
         return []
-    return json.loads(tail[start:].strip())
+    # The slice is followed by the response-format reminder, so read one value.
+    return json.JSONDecoder().raw_decode(tail[start:])[0]
 
 
 def _identity() -> str:
@@ -188,7 +231,7 @@ def _identity() -> str:
 
     Two friends running the SAME mode would otherwise emit byte-identical
     claims, which exact_merge collapses into one claim carrying both
-    origins -- leaving it with no independent judge at all (§7.1) and making
+    origins -- leaving it with no independent judge at all and making
     a crossexam test look broken for a reason that has nothing to do with
     crossexam. Real friends differ because the friends differ; deriving the
     identity from the prompt path reproduces that.
@@ -246,7 +289,7 @@ def _theme_finding(mode: str) -> None:
     )
 
 
-def _judge(verdict: str, assessment: str = "confirmed", **extra) -> None:
+def _judge(verdict: str, assessment: str = "confirmed", bare: bool = False, **extra) -> None:
     out = []
     for claim in _claims_in_prompt():
         entry = {
@@ -260,7 +303,7 @@ def _judge(verdict: str, assessment: str = "confirmed", **extra) -> None:
         }
         entry.update(extra)
         out.append(entry)
-    print(json.dumps({"verdicts": out}))
+    print(json.dumps(out if bare else {"verdicts": out}))
 
 
 # What each judging mode returns once it is handed someone else's claims.
@@ -270,11 +313,15 @@ _JUDGEMENTS = {
     "judge_theme_variant": lambda: _judge("upheld"),
     "judge_theme_new_late": lambda: _judge("upheld"),
     "judge_uphold": lambda: _judge("upheld"),
+    # The right verdict objects in the wrong container: a bare list, as a
+    # real judge once returned. Salvage must accept it and say so.
+    # (No shared prefix with judge_uphold.)
+    "judge_bare_list": lambda: _judge("upheld", bare=True),
     "judge_refute": lambda: _judge(
         "refuted", "disputed", counter_evidence="src/auth.py:38 already guards this"
     ),
     # Dispositive on its face, but the judge could not check the evidence --
-    # §6.5 must downgrade this to `unproven` before anything counts it.
+    # The runner must downgrade this to `unproven` before anything counts it.
     "judge_unverifiable": lambda: _judge("refuted", "unverifiable"),
     "judge_amend": lambda: _judge("amended", amended_claim="the guard is weak, not missing"),
     # A well-formed but empty verdict set. Unlike a critique round there is
@@ -355,7 +402,7 @@ def _judgement_for(mode: str):
     A fake friend's mode travels in the LENS slot of `--friend fake:<mode>`,
     and a claim's ledger identity is `cli/lens` -- so two friends with the
     same mode would be one identity, which the runner refuses before any run
-    that judges (§8.1: a roster entry must be distinct).
+    that judges (a roster entry must be distinct).
 
     Matching by prefix means `judge_uphold_a` and `judge_uphold_b` behave
     identically while remaining two distinct friends.
@@ -563,6 +610,33 @@ def main() -> int:
         # makes this mode race the runner's own (correct) group sweep.
         _await_pidfile(pidfile)
         print(json.dumps({"no_findings": True}))
+        return 0
+
+    if mode == "usage":
+        # A finding, then one usage event per "step", in the shape
+        # usage.FAKE_USAGE declares. Two steps so the runner has to SUM
+        # them, the way it must for opencode's step_finish and pi's turn_end.
+        MODES["good"]()
+        for step in (
+            {
+                "input_tokens": 1000,
+                "cache_read_tokens": 400,
+                "output_tokens": 150,
+                "reasoning_tokens": 60,
+            },
+            {
+                "input_tokens": 500,
+                "cache_read_tokens": 100,
+                "output_tokens": 100,
+                "reasoning_tokens": 20,
+            },
+        ):
+            print(json.dumps({"type": "fake.usage", "usage": step}))
+        return 0
+    if mode == "usage_zero":
+        MODES["good"]()
+        zero = {"input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 0}
+        print(json.dumps({"type": "fake.usage", "usage": zero}))
         return 0
 
     MODES.get(mode, MODES["good"])()

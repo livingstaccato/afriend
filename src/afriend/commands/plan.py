@@ -4,14 +4,9 @@ import argparse
 from pathlib import Path
 
 from ..errors import UsageError
+from ..reviewmarkdown import code_span as _code
 from ..secureio import secure_create_bytes, secure_regular_exists, secure_sync_directory
 from . import status
-
-
-def _code(value: str) -> str:
-    """Render a path or identifier as one conservative Markdown code span."""
-    rendered = value.replace("`", "'").replace("\n", " ").replace("\r", " ")
-    return f"`{rendered}`"
 
 
 def _proposal_inputs(

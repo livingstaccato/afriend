@@ -197,6 +197,20 @@ def test_the_real_suite_pairs_every_case_with_an_expectation():
     assert resume.expected == "afriend:review"
 
 
+def test_codex_cases_select_a_skill_the_way_codex_does():
+    cases = {case.name: case for case in M.load_cases()}
+
+    assert cases["pos-afriend-status-run-123"].prompt == "$afriend:status run-123"
+    assert cases["pos-afriend-review-readme-md"].prompt == "$afriend:review README.md"
+    assert not [case for case in cases.values() if "/afriend:" in case.prompt]
+
+
+def test_only_a_standalone_claude_selector_is_rewritten():
+    assert M.codex_prompt("/afriend:review a/afriend:x") == "$afriend:review a/afriend:x"
+    assert M.codex_prompt("see https://x/afriend:review") == "see https://x/afriend:review"
+    assert M.codex_prompt("afriend README.md") == "afriend README.md"
+
+
 def _suite(tmp_path, name, tags):
     case = tmp_path / "evals" / name
     case.mkdir(parents=True)

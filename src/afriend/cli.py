@@ -24,6 +24,8 @@ from .commands.doctor import cmd_doctor
 # split for the line cap; re-exported from its original name because
 # tests and external callers reach into cli.py's namespace directly.
 from .commands.environment import _resolve_repo_root
+from .commands.export import cmd_export
+from .commands.home import cmd_home
 from .commands.init import cmd_init
 from .commands.plan import cmd_plan
 from .commands.profiles import cmd_profiles
@@ -61,6 +63,8 @@ __all__ = [
     "build_parser",
     "cmd_context",
     "cmd_doctor",
+    "cmd_export",
+    "cmd_home",
     "cmd_init",
     "cmd_plan",
     "cmd_profiles",
@@ -76,7 +80,11 @@ __all__ = [
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    if args.command is not None and args.home_json:
+        parser.error("--json before a command is for bare `afriend`; put it after the command")
     try:
+        if args.command is None:
+            return cmd_home(args)
         if args.command == "run":
             return cmd_run(args)
         if args.command == "init":
@@ -89,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_status(args)
         if args.command == "plan":
             return cmd_plan(args)
+        if args.command == "export":
+            return cmd_export(args)
         if args.command == "runs":
             return cmd_runs(args)
         if args.command == "providers":

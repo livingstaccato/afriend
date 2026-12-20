@@ -46,7 +46,8 @@ from .adapters import Adapter, Capability, FriendSpec
 from .authority import AuthorityDecision
 from .claimschema import CLAIM_CONTRACT
 from .contracts import PayloadContract
-from .normalize import NormalizeResult, normalize
+from .normalize import NormalizeResult, no_answer_reason, normalize
+from .outputcontrols import http_effort_value
 from .spawn import MAX_OUTPUT_BYTES, SpawnResult
 
 # How often the abort flag is consulted while a request is in flight.
@@ -62,7 +63,7 @@ _ABORT_POLL_S = 0.05
 _OLLAMA_RESPONSE_KEY = "response"
 
 # Only these schemes are ever dispatched to. An adapter record is
-# repository-controlled data (§13's allowlist trust model): a `file://` or
+# repository-controlled data (the allowlist trust model): a `file://` or
 # `gopher://` endpoint slipping through urllib would be a capability the
 # roster was never supposed to grant.
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
@@ -189,7 +190,9 @@ def capability_for(adapter: Adapter, authority: AuthorityDecision) -> Capability
     not from a capability.
     """
     return Capability(
-        schema=False,
+        # Enforced by the endpoint when the request carries the schema: ollama
+        # constrains decoding to `format` (measured: a schema-bound reply).
+        schema=bool(adapter.controls.request_schema_field),
         readonly=False,
         effort=adapter.effort_kind,
         external_tools=authority.status,
@@ -289,6 +292,83 @@ def _run_worker(
     return result
 
 
+def _request_body(
+    adapter: Adapter,
+    spec: FriendSpec,
+    model: str,
+    prompt: str,
+    schema_file: Path | None,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "model": model,
+        "prompt": prompt,
+        # A streamed reply arrives as one JSON object per token, which
+        # would have to be reassembled before anything could parse it.
+        "stream": False,
+    }
+    controls = adapter.controls
+    if controls.request_schema_field and schema_file is not None:
+        # The same schema file an exec friend's schema flag is handed, as an
+        # object: ollama's `format` takes the JSON schema itself.
+        body[controls.request_schema_field] = json.loads(schema_file.read_text(encoding="utf-8"))
+    # setup's validate_effort already refused a level the adapter lacks.
+    if spec.effort in adapter.effort and controls.request_effort_field:
+        body[controls.request_effort_field] = http_effort_value(adapter.effort, spec.effort)
+    return body
+
+
+# ollama cuts a prompt longer than the model's context to about half that
+# context and says so only in its server log ("truncating input prompt");
+# the reply carries no flag. What it does carry is `prompt_eval_count`, the
+# tokens the model actually read -- the whole prompt even when ollama reused
+# its cache (ollama.toml). Measured against ollama 0.32.14 with
+# qwen2.5:1.5b on 2026-12-19: untruncated English prompts read at 3.1
+# characters per token, and a 14689-character prompt (4719 tokens) cut to a
+# 4096 context came back with prompt_eval_count 2050 -- 7.2 characters per
+# token (tests/fixtures/ollama_generate_truncated.json). A prompt that reads
+# at more than _MAX_CHARS_PER_TOKEN characters per evaluated token was
+# almost certainly not all read. The converse does not hold: the calibration
+# is English, and text that tokenizes densely (CJK prose at about two
+# characters a token, symbol-heavy code) can lose half its tokens and still
+# read under the threshold, so a miss is silent. The docs say so rather than
+# letting no downgrade read as proof. Below _MIN_TRUNCATED_TOKENS a count is not
+# judged at all: truncation leaves half a context, and no model ollama runs
+# has a context under 512, so a smaller count is a short prompt read whole.
+_MAX_CHARS_PER_TOKEN = 6
+_MIN_TRUNCATED_TOKENS = 256
+
+
+def input_truncation(body: str, prompt: str) -> str | None:
+    """Why an ollama reply suggests the model read only part of its prompt,
+    or None. A heuristic, named as one: the reply has no truncation flag."""
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    read = parsed.get("prompt_eval_count")
+    if type(read) is not int or read < _MIN_TRUNCATED_TOKENS:
+        return None
+    if len(prompt) <= read * _MAX_CHARS_PER_TOKEN:
+        return None
+    return (
+        f"the model read {read} prompt tokens of a {len(prompt)}-character prompt, "
+        f"more than {_MAX_CHARS_PER_TOKEN} characters a token: ollama likely cut the "
+        "prompt to fit the model's context window and the friend reviewed only part "
+        "of it. Raise the model's context (the num_ctx parameter in its Modelfile, or "
+        "OLLAMA_CONTEXT_LENGTH for the server) and re-run"
+    )
+
+
+def parsed_done_reason(body: str) -> object:
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    return parsed.get("done_reason") if isinstance(parsed, dict) else None
+
+
 def run_request(
     adapter: Adapter,
     spec: FriendSpec,
@@ -297,6 +377,7 @@ def run_request(
     contract: PayloadContract = CLAIM_CONTRACT,
     max_response_bytes: int = MAX_OUTPUT_BYTES,
     abort_event: threading.Event | None = None,
+    schema_file: Path | None = None,
 ) -> SpawnResult:
     """POST the prompt to the adapter's endpoint and normalize the reply.
 
@@ -335,15 +416,7 @@ def run_request(
         )
 
     prompt = prompt_file.read_text(encoding="utf-8")
-    payload = json.dumps(
-        {
-            "model": model,
-            "prompt": prompt,
-            # A streamed reply arrives as one JSON object per token, which
-            # would have to be reassembled before anything could parse it.
-            "stream": False,
-        }
-    ).encode("utf-8")
+    payload = json.dumps(_request_body(adapter, spec, model, prompt, schema_file)).encode("utf-8")
 
     # The request runs on a worker so `abort_event` can end the wait. The
     # exec transport has honoured it since signal handling was added -- a
@@ -415,6 +488,12 @@ def run_request(
         structured_output=adapter.structured_output,
         contract=contract,
     )
+    if not result.succeeded and not text.strip():
+        # An empty `response` is no answer, not a malformed one; ollama's
+        # `done_reason` says why ("length" when generation hit its limit).
+        done = parsed_done_reason(body)
+        detail = f"the endpoint returned an empty response (done_reason={done!r})"
+        result = NormalizeResult(None, [no_answer_reason(detail)], False)
     return SpawnResult(
         argv=argv,
         exit_code=status,
@@ -423,7 +502,8 @@ def run_request(
         duration_s=duration,
         timed_out=False,
         result=result,
-        failure_reason=None if result.succeeded else "unusable output",
+        failure_reason=None if result.succeeded else "; ".join(result.errors) or "unusable output",
         orphans_suspected=orphans_suspected,
         os_confined=False,
+        input_truncated=input_truncation(body, prompt),
     )

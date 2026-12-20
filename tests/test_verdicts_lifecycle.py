@@ -1,8 +1,8 @@
 """Tests for the rest of the claim state machine.
 
-§7.2's discard rule and per-verdict downgrades, §6.5's evidence symmetry,
-§6.1's successor claims, §7.3's loop termination, and the gate rule.
-§7.1's decision table is in test_verdicts.py.
+The discard rule and per-verdict downgrades, the evidence symmetry,
+The successor claims, the loop termination, and the gate rule.
+The decision table is in test_verdicts.py.
 
 Weighted toward `deadlocked` counting as terminal for loop termination:
 excluding it meant a single genuine disagreement -- precisely the outcome
@@ -19,7 +19,7 @@ from afriend import verdicts
 from afriend.commands.crossexam import _prior_verdicts_by_claim
 from afriend.commands.runmeta import unresolved_loop_states
 
-# --- §7.2 discard rule -----------------------------------------------------
+# --- discard rule -----------------------------------------------------
 
 
 def test_identical_verdict_sets_across_rounds_discard():
@@ -87,7 +87,7 @@ def test_reasoning_and_confidence_alone_do_not_prevent_discard():
     )
 
 
-# --- §6.5 evidence symmetry ------------------------------------------------
+# --- evidence symmetry ------------------------------------------------
 
 
 @pytest.mark.parametrize("kind", ["upheld", "refuted", "amended"])
@@ -125,7 +125,7 @@ def test_two_unverifiable_judges_cannot_settle_a_claim():
     assert verdicts.state_for(claim(), cast, ROSTER, 2, 3) == verdicts.UNPROVEN
 
 
-# --- §6.1 successors from a unanimous amendment ----------------------------
+# --- successors from a unanimous amendment ----------------------------
 
 
 def test_a_successor_bumps_the_version_and_records_what_it_supersedes():
@@ -137,7 +137,7 @@ def test_a_successor_bumps_the_version_and_records_what_it_supersedes():
 
 
 def test_the_successor_origin_is_the_union_of_author_and_amenders():
-    """§6.1. Neither is independent of the successor's wording, so both are
+    """Neither is independent of the successor's wording, so both are
     excluded from judging it."""
     amendments = [
         verdict("claude-security", "amended", amended="reworded"),
@@ -174,7 +174,7 @@ def test_a_successor_keeps_the_advisory_flag_of_its_ancestor():
     assert successor.advisory is True
 
 
-# --- §7.3 termination ------------------------------------------------------
+# --- termination ------------------------------------------------------
 
 
 def test_dry_round_requires_both_conditions():
@@ -236,7 +236,7 @@ def test_a_judge_that_still_amends_in_the_latest_round_does_supply_wording():
 def test_loop_termination_ignores_advisory_claims():
     """codex's other finding, and the reason it matters: an advisory claim
     stuck at `unproven` would block termination forever and force every loop
-    to its ceiling -- exactly the failure §7.3's H4 correction exists to
+    to its ceiling -- exactly the failure the termination rule exists to
     prevent, arriving through a different door.
 
     The contract was always "every non-advisory claim terminal"; the caller
@@ -302,7 +302,7 @@ def test_unresolved_loop_states_excludes_claims_no_friend_can_judge():
 
 
 def test_the_downgrade_records_the_verdict_the_judge_actually_cast():
-    """§6.5 rewrites the verdict; the reasoning is the only place the
+    """The runner rewrites the verdict; the reasoning is the only place the
     judge's actual word survives. The assertions on that wording went with
     the deleted apply_downgrades tests."""
     out = verdicts.downgrade_unverifiable(
@@ -313,7 +313,7 @@ def test_the_downgrade_records_the_verdict_the_judge_actually_cast():
 
 
 def test_prior_verdicts_show_each_judge_once():
-    """§5.1 strips the judge and carries no round, so a judge's round-2 and
+    """Blind rendering strips the judge and carries no round, so a judge's round-2 and
     round-3 verdicts render as two anonymous reviewers -- a consensus that
     does not exist, in the prompt the next judge reads."""
     same_judge = [

@@ -1,0 +1,1 @@
+{"model": "qwen3:0.6b", "created_at": "2026-12-19T21:32:55.431711352Z", "response": "{\"verdicts\": [{\"claim_id\": \"c-1\", \"verdict\": \"disagree\"}] }", "done": true, "done_reason": "stop", "total_duration": 7261334444, "load_duration": 6254354486, "prompt_eval_count": 23, "prompt_eval_duration": 101880000, "eval_count": 26, "eval_duration": 896795000}

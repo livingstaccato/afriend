@@ -19,11 +19,12 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import threading
 from typing import Any
 
-from . import isolation
+from . import gitproc, guarantees, isolation, usage, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -38,9 +39,11 @@ from .dispatch import (
 )
 from .errors import AfError, UsageError
 from .failures import AUTH, QUOTA, RepeatTracker, auth_abort_message, classify, quota_downgrade
+from .outputcontrols import EffortReport
 from .progress import Progress, disabled
 from .runstore import RunStore
-from .spawn import SpawnResult
+from .spawn import MAX_CAPTURE_BYTES, SpawnResult
+from .usage import UsageSpec
 from .workspaceassets import (
     WorkspaceAssetAudit,
     WorkspaceAssetStagingError,
@@ -211,8 +214,17 @@ def _prepare_isolation_dirs(
     repo_root: Path | None,
     snapshot_sha: str | None,
     abort_event: threading.Event,
+    store: RunStore,
+    git_deadline: gitproc.SetupDeadline,
 ) -> None:
-    """Populate `cwd_for` with one private working directory per friend."""
+    """Populate `cwd_for` with one private working directory per friend.
+
+    Each worktree is recorded in the run's ledger *before* `git worktree
+    add`, so a process killed mid-add still tells `doctor --gc` which
+    repository to unregister it from. Every add shares `git_deadline`, so
+    the round's setup as a whole is bounded, and stops early on
+    `abort_event`.
+    """
     for spec in specs:
         if abort_event.is_set():
             break
@@ -224,7 +236,14 @@ def _prepare_isolation_dirs(
             # take a snapshot -- both are non-None by construction.
             assert repo_root is not None
             assert snapshot_sha is not None
-            isolation.add_worktree(repo_root, snapshot_sha, dest)
+            worktreeledger.record(store.run_dir, store.root, repo_root, dest)
+            isolation.add_worktree(
+                repo_root,
+                snapshot_sha,
+                dest,
+                timeout_s=git_deadline.left(),
+                abort_event=abort_event,
+            )
         else:
             isolation.doc_scope_dir(dest, artifact)
         cwd_for[spec.name] = dest
@@ -236,14 +255,28 @@ def _cleanup_worktrees(
     repo_root: Path | None,
     keep: bool,
 ) -> None:
-    """Remove any git worktrees created for this round unless `--keep` was set."""
+    """Remove any git worktrees created for this round unless `--keep` was set.
+
+    Each removal gets gitproc's full per-call default, not what is left of
+    the friends' budget: teardown often runs *because* that budget ran out,
+    and a `worktree remove` killed midway leaves a half-deleted worktree
+    still registered. A worktree git refuses to remove (or that outlasts the deadline) is
+    named on stderr rather than discarded: it stays registered in the
+    source repository, and the run's ledger lets `doctor --gc` retry.
+    """
     if keep:
         return
     for spec in specs:
         if spec.scope == "repo" and spec.name in cwd_for:
             assert repo_root is not None
-            with contextlib.suppress(OSError):
+            try:
                 isolation.remove_worktree(repo_root, cwd_for[spec.name])
+            except (AfError, OSError) as exc:
+                print(
+                    f"afriend: warning: worktree {cwd_for[spec.name]} was not removed "
+                    f"({exc}); run `afriend doctor --gc` to release it",
+                    file=sys.stderr,
+                )
 
 
 def _execute_friend(
@@ -485,7 +518,7 @@ def _classify_round_outcomes(
         # whole path exists to prevent.
         if tracker is not None:
             tracker.record(spec.name, outcome)
-        # §7.2: an auth failure is deterministic, so every remaining round
+        # An auth failure is deterministic, so every remaining round
         # and iteration would fail identically -- the caller should stop
         # scheduling more of them. Every result in this round is still
         # recorded and returned, though: this loop used to `raise` on the
@@ -559,12 +592,21 @@ def dispatch_round(
     to conceptually, but no file is written here -- see persist_result.
     """
     report = reporter if reporter is not None else disabled()
-    # §12.4: isolation is torn down at run end unless --keep. A
+    # Isolation is torn down at run end unless --keep. A
     # TemporaryDirectory would remove the tree regardless, leaving a "kept"
     # worktree registered at a path that no longer exists -- worse than not
     # keeping it. So --keep puts isolation inside the run directory, which
     # persists, and leaves the git worktrees registered for `git worktree
-    # list` to find and `afriend doctor --gc` to clean up later.
+    # list` to find. `afriend doctor --gc` releases them later -- for a
+    # finished run too, keeping its report -- from the run's worktree
+    # ledger (see worktreeledger), which also covers worktrees an abruptly
+    # killed run left under a temporary directory.
+    #
+    # Git setup and teardown run here on the main thread, outside the pool,
+    # so they are bounded too. Setup shares one deadline: the round's largest
+    # friend timeout (itself capped at the run's remaining wall clock), at
+    # most gitproc's setup ceiling. Teardown is bounded per worktree only.
+    git_deadline = gitproc.round_setup_deadline(max((s.timeout for s in specs), default=None))
     with _isolation_root(store, round_no, keep) as iso_root:
         cwd_for: dict[str, Path] = {}
         try:
@@ -576,6 +618,8 @@ def dispatch_round(
                 repo_root=repo_root,
                 snapshot_sha=snapshot_sha,
                 abort_event=abort_event,
+                store=store,
+                git_deadline=git_deadline,
             )
             # Only specs that actually got an isolation directory are
             # dispatched -- _execute_friend would otherwise KeyError looking up
@@ -643,6 +687,8 @@ def persist_result(
     outcome: SpawnResult,
     transport: str,
     external_tool_policy: ExternalToolPolicy | None,
+    usage_spec: UsageSpec | None = None,
+    effort_report: EffortReport | None = None,
 ) -> dict[str, Any]:
     """Write one friend's raw output, stderr and metadata; return its row.
 
@@ -654,7 +700,12 @@ def persist_result(
     anywhere.
     """
     raw_path, _json_path, meta_path = store.friend_paths(round_no, spec.name)
-    store.write_sensitive(raw_path, outcome.stdout)
+    # Digests come from the bytes written, never from a read-back: a read
+    # capped below a capture's encoded size raised out of here and aborted
+    # the whole round over one friend's output -- see MAX_CAPTURE_BYTES.
+    captures: dict[str, str | None] = {
+        "raw": store.write_sensitive_digest(raw_path, outcome.stdout)
+    }
     policy_value = external_tool_policy.value if external_tool_policy is not None else "unknown"
     meta_text = (
         f"argv={outcome.argv}\nexit={outcome.exit_code}\n"
@@ -668,6 +719,9 @@ def persist_result(
         # flag on this line.
         f"output_truncated={outcome.output_truncated}\n"
         f"transport={transport}\nos_confined={outcome.os_confined}\n"
+        f"network_egress={outcome.network_egress}\n"
+        f"allowed_ports={list(outcome.allowed_ports)}\n"
+        f"allowed_port_ranges={[list(span) for span in outcome.allowed_port_ranges]}\n"
         f"external_tool_policy={policy_value}\n"
         f"external_tools={capability.external_tools}\n"
         f"external_tool_sources={list(capability.external_tool_sources)}\n"
@@ -677,9 +731,17 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
-    store.write_sensitive(meta_path, meta_text)
+    token_usage = usage.row_fields(
+        usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
+    )
+    meta_text += usage.meta_lines(token_usage)
+    held = guarantees.row_fields(
+        capability, spec.effort, outcome.stdout, effort_report, token_usage
+    )
+    meta_text += guarantees.meta_line(held)
+    captures["meta"] = store.write_sensitive_digest(meta_path, meta_text)
     err_path = store.friend_err_path(round_no, spec.name)
-    store.write_sensitive(err_path, outcome.stderr)
+    captures["err"] = store.write_sensitive_digest(err_path, outcome.stderr)
 
     diagnostics = _stderr_tail(outcome.stderr) if outcome.stderr.strip() else ""
     diagnostics_path = f"round-{round_no}/{spec.name}.err"
@@ -721,6 +783,30 @@ def persist_result(
         "write_protected": capability.readonly,
         "declared_scope": spec.scope,
         "os_confined": outcome.os_confined,
+        **(
+            {
+                "network_egress": outcome.network_egress,
+                "allowed_ports": list(outcome.allowed_ports),
+                "allowed_port_ranges": [list(span) for span in outcome.allowed_port_ranges],
+            }
+            if outcome.network_egress is not None
+            else {}
+        ),
+        # Additive and absent when nothing was found; the report renders the
+        # hint from it, so the validated `status` line keeps its shape.
+        **(
+            {
+                "blocked_ports": list(outcome.blocked_ports),
+                "provider_ports": list(outcome.provider_ports),
+                **(
+                    {"blocked_ports_source": outcome.blocked_ports_source}
+                    if outcome.blocked_ports_source
+                    else {}
+                ),
+            }
+            if outcome.blocked_ports and failure_reason is not None
+            else {}
+        ),
         "external_tools": capability.external_tools,
         "external_tool_policy": policy_value,
         "external_tool_sources": list(capability.external_tool_sources),
@@ -732,22 +818,18 @@ def persist_result(
         "status": status,
         "diagnostics": diagnostics,
         "diagnostics_path": diagnostics_path,
+        **token_usage,
+        **held,
     }
     if capability.workspace_assets:
         row["workspace_assets"] = [asset.as_dict() for asset in capability.workspace_assets]
-    captures: dict[str, str | None] = {}
-    capture_paths = {
-        "prompt": store.friend_prompt_path(round_no, spec.name),
-        "raw": raw_path,
-        "meta": meta_path,
-        "err": err_path,
-    }
-    for label, path in capture_paths.items():
-        if store.owned_regular_exists(path):
-            payload = store.read_owned_bytes(path, max_bytes=32 * 1024 * 1024)
-            captures[label] = "sha256:" + hashlib.sha256(payload).hexdigest()
-        else:
-            captures[label] = None
+    # The prompt is the one capture this function did not write; it is the
+    # runner's own text, but it is bounded by the same capture ceiling.
+    prompt_path = store.friend_prompt_path(round_no, spec.name)
+    captures["prompt"] = None
+    if store.owned_regular_exists(prompt_path):
+        payload = store.read_owned_bytes(prompt_path, max_bytes=MAX_CAPTURE_BYTES)
+        captures["prompt"] = "sha256:" + hashlib.sha256(payload).hexdigest()
     store.write_sensitive_atomic(
         store.friend_audit_path(round_no, spec.name),
         json.dumps(
@@ -845,7 +927,7 @@ def recover_result_audit(store: RunStore, round_no: int, spec: FriendSpec) -> di
             continue
         if type(expected) is not str or not expected.startswith("sha256:"):
             raise UsageError("persisted friend audit has an invalid digest")
-        actual = store.read_owned_bytes(capture_path, max_bytes=32 * 1024 * 1024)
+        actual = store.read_owned_bytes(capture_path, max_bytes=MAX_CAPTURE_BYTES)
         if "sha256:" + hashlib.sha256(actual).hexdigest() != expected:
             raise UsageError(f"persisted friend audit {label} capture was modified")
     return rows[0]

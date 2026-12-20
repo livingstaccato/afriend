@@ -2,7 +2,7 @@
 
 Adapters are data, not code, so adding a friend is adding a TOML file. The
 awkward parts encoded here are all verified CLI behaviors rather than
-speculation — see the spec's "verified invocation traps" section.
+speculation.
 """
 
 from dataclasses import dataclass, field
@@ -21,6 +21,8 @@ from .adapterschema import (
 from .authority import AuthorityDecision, ExternalToolPolicy, enforce
 from .envelopes import Envelope, parse_envelope
 from .errors import UsageError
+from .outputcontrols import OutputControls, parse_output_controls
+from .usage import UsageSpec, parse_usage
 from .workspaceassets import WorkspaceAsset, WorkspaceAssetAudit, parse_workspace_assets
 
 ModelSource = Literal[
@@ -141,7 +143,7 @@ class Adapter:
     schema_flag: str
     model_flag: str
     internal_timeout_flag: str
-    effort_kind: str  # native | unverified | none
+    effort_kind: str  # native | reported | unverified | none
     # Whether schema_flag takes the schema TEXT rather than a path to it.
     # claude's `--json-schema <schema>` wants the JSON itself; handed a
     # path it fails before the model sees anything ("--json-schema is not
@@ -164,7 +166,14 @@ class Adapter:
     # normalize() falls back to scanning stdout directly rather than
     # guessing one.
     envelope: Envelope | None = None
-    # §12.2: paths this CLI genuinely needs to read when it runs under OS
+    # Where this CLI's own output reports token usage, or why it cannot
+    # (see usage.py). None only for an Adapter built in code; every shipped
+    # TOML declares one or the other.
+    usage: UsageSpec | None = None
+    # Schema and effort routes other than a plain flag: effort read back from
+    # the output, effort as a model variant, and HTTP request-body fields.
+    controls: OutputControls = field(default_factory=OutputControls)
+    # Paths this CLI genuinely needs to read when it runs under OS
     # confinement -- its configuration and credential locations. Declared
     # per-adapter rather than guessed, because a sandbox missing a
     # credential path does not fail loudly: the CLI starts, fails to
@@ -176,7 +185,7 @@ class Adapter:
     # one and is confined anyway, because its flags were measured and none
     # of them restricted anything. See `needs_os_confinement`.
     sandbox_read: tuple[str, ...] = ()
-    # §12.2: paths this CLI must WRITE to in order to start at all, outside
+    # Paths this CLI must WRITE to in order to start at all, outside
     # its isolation directory. opencode earned one by dying without a
     # writable log directory, and then stopped needing it once
     # `childenv.private_dirs` pointed its state at a private directory
@@ -217,19 +226,27 @@ class Adapter:
     # credential the operator has. Set only for a CLI verified to run
     # confined with the grants above.
     sandbox_confine: bool = False
-    # §14: where this CLI's own structured output says "not authenticated".
+    # The CLI connects to a private server it starts itself on a RANDOM
+    # loopback port (opencode's `run --standalone`, measured: EACCES on
+    # 127.0.0.1:<ephemeral> under the Landlock port filter). Landlock cannot
+    # tell "its own server" from any other host on that port, so this admits
+    # the kernel's whole ephemeral port range for this adapter only, on
+    # Linux, and the run records the range. Ports below it -- metadata on 80,
+    # SSH, databases, dev servers -- stay closed. See netpolicy.
+    sandbox_loopback_ephemeral: bool = False
+    # Where this CLI's own structured output says "not authenticated".
     # Empty means unclassifiable, which is the honest default until someone
     # captures a real auth failure -- guessing at stderr substrings is what
-    # §14 explicitly rejects.
+    # is rejected.
     auth: "AuthMarkers" = field(default_factory=lambda: AuthMarkers())
     # The same marker shape, for a different verdict. An exhausted quota is
     # not a broken credential: re-running fixes nothing, but a different
     # model on a separate allowance, or a different provider, may. Kept
     # apart from `auth` because auth aborts the whole run and this must not.
     quota: "AuthMarkers" = field(default_factory=lambda: AuthMarkers())
-    # §12.2: environment variables this CLI genuinely needs when it runs
-    # confined. Its own credentials, essentially -- §12.3 already accepts
-    # that a friend can exfiltrate those. Everything else is withheld.
+    # Environment variables this CLI genuinely needs when it runs
+    # confined. Its own credentials, essentially -- a friend
+    # exfiltrating those is an accepted limit. Everything else is withheld.
     env_pass: tuple[str, ...] = ()
     # Flags this CLI needs in DOC scope, where its working directory holds a
     # copy of the artifact and nothing else. Some CLIs refuse to start
@@ -241,7 +258,8 @@ class Adapter:
     # Provider-managed integrations are a separate authority boundary from
     # filesystem confinement. A TOML that declares nothing stays unknown,
     # which is the fail-closed value; shipped adapters declare one explicitly.
-    external_tools: str = "unknown"  # none | deny-argv | uncontrolled | unknown
+    # none | deny-argv | isolated-config | uncontrolled | unknown
+    external_tools: str = "unknown"
     deny_external_tools_argv: tuple[str, ...] = ()
     external_tool_sources: tuple[str, ...] = ()
     # A no-model argv that proves this installed executable accepts the deny
@@ -333,7 +351,7 @@ class Adapter:
 class Capability:
     schema: bool
     readonly: bool
-    effort: str  # native | unverified | none
+    effort: str  # native | reported | unverified | none
     external_tools: str = "unknown"
     external_tool_sources: tuple[str, ...] = ()
     deny_external_tools_argv: tuple[str, ...] = ()
@@ -379,6 +397,7 @@ def _validate_external_tool_fields(
         "unknown",
         "none",
         "deny-argv",
+        "isolated-config",
         "uncontrolled",
     }:
         raise UsageError(f"{path}: invalid external_tools declaration")
@@ -535,8 +554,18 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     }:
         raise UsageError(f"{path}: prompt_mode must be 'stdin', 'trailing-arg', or 'flag-value'")
     effort_kind = data.get("effort_kind", "none")
-    if not isinstance(effort_kind, str) or effort_kind not in {"native", "unverified", "none"}:
-        raise UsageError(f"{path}: effort_kind must be 'native', 'unverified', or 'none'")
+    if not isinstance(effort_kind, str) or effort_kind not in {
+        "native",
+        "reported",
+        "unverified",
+        "none",
+    }:
+        raise UsageError(
+            f"{path}: effort_kind must be 'native', 'reported', 'unverified', or 'none'"
+        )
+    controls = parse_output_controls(
+        data, source=path, transport=transport, effort_kind=effort_kind, effort=effort_levels
+    )
     schema_inline = data.get("schema_inline", False)
     if not isinstance(schema_inline, bool):
         raise UsageError(f"{path}: schema_inline must be a boolean")
@@ -567,7 +596,15 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     readonly, self_confines, sandbox_confine, readonly_workdir = _parse_confinement_flags(
         path, data, sandbox_data, readonly_argv
     )
+    loopback_ephemeral = sandbox_data.get("loopback_ephemeral_ports", False)
+    if not isinstance(loopback_ephemeral, bool):
+        raise UsageError(f"{path}: sandbox.loopback_ephemeral_ports must be a boolean")
     _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
+    if external_tools == "isolated-config" and name not in ISOLATED_CONFIG_PROVIDERS:
+        raise UsageError(
+            f"{path}: external_tools='isolated-config' is only valid for "
+            f"{sorted(ISOLATED_CONFIG_PROVIDERS)}, whose runtimes build the private configuration"
+        )
     return Adapter(
         name=name,
         binary=data.get("binary", ""),
@@ -593,12 +630,15 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         readonly=readonly,
         self_confines=self_confines,
         sandbox_readonly_workdir=readonly_workdir,
+        sandbox_loopback_ephemeral=loopback_ephemeral,
         auth=parse_auth(data.get("auth"), source=path, section="auth"),
         quota=parse_auth(data.get("quota"), source=path, section="quota"),
         env_pass=tuple(env_pass),
         doc_argv=tuple(doc_argv),
         structured_output=structured_output,
         envelope=parse_envelope(data.get("envelope")),
+        usage=parse_usage(data.get("usage"), source=path),
+        controls=controls,
         external_tools=external_tools,
         deny_external_tools_argv=tuple(deny_argv),
         external_tool_sources=tuple(tool_sources),
@@ -632,13 +672,33 @@ def load_adapters(directory: Path) -> dict[str, Adapter]:
     return registry
 
 
-def validate_effort(adapter: Adapter, effort: str | None) -> None:
+def validate_effort(adapter: Adapter, effort: str | None, model: str | None = None) -> None:
     """Refuse an unsupported effective effort without reading files or launching a CLI."""
     if effort and effort not in adapter.effort:
         raise UsageError(
             f"{adapter.name} does not support effort {effort!r} "
             f"(available: {sorted(adapter.effort) or 'none'})"
         )
+    suffix = adapter.controls.effort_model_suffix
+    if effort and suffix and not model:
+        raise UsageError(
+            f"{adapter.name} selects effort as a model variant (model{suffix}{effort}), "
+            f"so effort {effort!r} needs an explicit model for this friend"
+        )
+    if effort and suffix and model and suffix in model:
+        raise UsageError(
+            f"{adapter.name} model {model!r} already names a variant; "
+            f"drop it or drop effort {effort!r}"
+        )
+
+
+def effective_model(adapter: Adapter, spec: "FriendSpec") -> str | None:
+    """The model argument as dispatched: with the effort variant attached for
+    an adapter that selects effort that way (opencode's `model#variant`)."""
+    suffix = adapter.controls.effort_model_suffix
+    if spec.effort and suffix and spec.model:
+        return f"{spec.model}{suffix}{spec.effort}"
+    return spec.model
 
 
 def build_argv(
@@ -710,9 +770,10 @@ def build_argv(
         )
         argv += [adapter.schema_flag, schema_value]
 
-    if spec.model and adapter.model_flag:
-        argv += [adapter.model_flag, spec.model]
-    validate_effort(adapter, spec.effort)
+    validate_effort(adapter, spec.effort, spec.model)
+    model = effective_model(adapter, spec)
+    if model and adapter.model_flag:
+        argv += [adapter.model_flag, model]
     if spec.effort:
         argv += adapter.effort[spec.effort]
     if adapter.internal_timeout_flag:
@@ -736,6 +797,10 @@ def build_argv(
 
 
 PROMPT_PLACEHOLDER = "{prompt}"
+# Providers whose runtime (providerruntime.py) builds a private configuration
+# that keeps external tools out. Declaring `external_tools = "isolated-config"`
+# for any other adapter would claim a denial nothing carries out.
+ISOLATED_CONFIG_PROVIDERS = frozenset({"opencode", "kimi"})
 
 
 def encode_stdin_prompt(adapter: Adapter, prompt: str) -> str:
@@ -791,7 +856,7 @@ def friend_key(spec: FriendSpec) -> str:
     Deliberately NOT `spec.name`: names carry a positional index
     (`codex-ops-0`) that the ledger does not, and a resumed or looped run
     must recognise its own earlier claims. The roster unit is
-    `(cli, model, effort, lens)` (§8.1), so model and effort are part of the
+    `(cli, model, effort, lens)`, so model and effort are part of the
     identity whenever they are set: two models on one CLI under one lens
     are two judges. They were one until a crossexam of verdicts.py showed
     what that cost -- quorum counted both, `latest_per_judge` kept one, and

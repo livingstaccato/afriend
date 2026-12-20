@@ -24,7 +24,7 @@ from ..reviewstate import ReviewState
 from ..rounds import partition_dispatchable
 from ..runmeta_contract import JUDGING_MODES, any_friend_succeeded
 from ..runstore import RunStore
-from ..snapshots import SnapshotIdentity
+from ..snapshots import SnapshotIdentity, history_first_rounds
 from ..themes import ThemeProposal
 from ..verdicts import next_streak, round_is_dry
 from ..verdictschema import schema_path as verdict_schema_path
@@ -103,6 +103,10 @@ class RunLoopState:
     successful_friend_ids: list[str] = field(default_factory=list)
     theme_proposals: list[ThemeProposal] = field(default_factory=list)
     produced_new_themes: bool = False
+    # The reviewed artifact's size when round 1 ran: the denominator the
+    # token estimate (#7) divides round-1 usage by. Fixed at start, because
+    # a loop's later revisions are not what round 1 reviewed.
+    artifact_bytes: int = 0
     any_success: bool = False
     succeeded_friends: int | None = None
     auth_abort: str | None = None
@@ -114,12 +118,19 @@ class RunLoopState:
     iterations_run: int = 0
     halted_dry: bool = False
     halted_failed: bool = True
+    # Whether the most recent critique round lacked a complete independent
+    # review. Unlike halted_failed (loop streaks only), crossexam and gate
+    # carry this into the terminal outcome, claims or no claims.
+    critique_incomplete: bool = False
     announced_skips: set[str] = field(default_factory=set)
     rounds_reached: int = 0
     loop_converged: bool = False
     loop_exhausted: bool = False
     current_iteration: int = 1
     current_base_round: int = 1
+    # The global round that first reviewed each snapshot_history entry, so a
+    # finding's round maps to the revision it reviewed (None: not recorded).
+    snapshot_first_rounds: list[int | None] = field(default_factory=list)
 
     def begin_iteration(self, iteration: int, base_round: int) -> None:
         """Reset per-iteration halt defaults and record current loop coordinates."""
@@ -150,7 +161,9 @@ class RunLoopState:
             effective_include_self=ctx.setup.resolved.effective_include_self,
             repository_scope_mode=ctx.repository_scope_mode,
             qualification=ctx.setup.resolved.qualification,
+            snapshot_first_rounds=self.snapshot_first_rounds,
         )
+        meta["artifact_bytes"] = self.artifact_bytes
         if ctx.review_context is not None:
             meta["review_context"] = ctx.review_context
         if ctx.repository_scope_audit is not None:
@@ -191,6 +204,7 @@ def _init_loop_state(
         frozen=frozen,
         digest=digest,
         artifact_text=artifact_text,
+        artifact_bytes=len(artifact_text.encode("utf-8")),
         snapshot=snapshot,
         snapshot_history=snapshot_history,
         snapshot_sha=snapshot.commit,
@@ -211,6 +225,11 @@ def _init_loop_state(
         rounds_reached=int(getattr(args, "_resume_rounds_run", 0)),
         current_iteration=first_iteration,
         current_base_round=(first_iteration - 1) * args.max_rounds + 1,
+        snapshot_first_rounds=(
+            history_first_rounds(resume_meta, snapshot_history)
+            if resume_meta is not None
+            else [1] * len(snapshot_history)
+        ),
     )
     return first_iteration, state
 
@@ -233,7 +252,7 @@ def _prepare_iteration_specs_and_revision(
     if not resuming_iteration and ctx.budget.out_of_time(ctx.now()):
         ctx.budget.exhaust(f"--max-wall-clock reached before iteration {iteration}")
         return None
-    # §7.4: a friend may not outlive the ceiling it was dispatched under.
+    # A friend may not outlive the ceiling it was dispatched under.
     round_specs = (
         state.specs
         if resuming_iteration
@@ -254,12 +273,14 @@ def _prepare_iteration_specs_and_revision(
         iteration,
         artifact_bound_to_snapshot=ctx.repository_scope_mode != "explicit",
         predecessor_uses_artifact_hash=ctx.repository_scope_mode == "explicit",
+        abort_event=ctx.setup.abort_event,
     )
     state.frozen, state.digest = revision.frozen, revision.digest
     state.artifact_text = revision.text
     if revision.identity != state.snapshot:
         state.snapshot = revision.identity
         state.snapshot_history.append(state.snapshot)
+        state.snapshot_first_rounds.append(state.current_base_round)
     state.repo_root, state.specs = reconcile_snapshot_scope(
         ctx.artifact, state.snapshot, state.specs, state.downgrades
     )
@@ -327,6 +348,8 @@ def _execute_resumed_iteration(
         or (resumed.cross is not None and any_friend_succeeded(resumed.cross.friends_meta))
     )
     state.succeeded_friends = int(getattr(ctx.args, "_resume_succeeded_friends", 0))
+    resume_meta = getattr(ctx.args, "_resume_meta", {}) or {}
+    state.critique_incomplete = bool(resume_meta.get("halted_critique_incomplete", False))
     state.iterations_run = iteration
     state.rounds_reached = max(state.rounds_reached, base_round)
     state.streak = step.streak
@@ -403,19 +426,20 @@ def _execute_fresh_iteration(
         critique.independent_any_success and not critique.independent_any_failed,
     )
     state.halted_failed = critique.independent_any_failed or not critique.independent_any_success
+    state.critique_incomplete = critique.independent_incomplete
 
     if critique.dispatch_error is not None:
         state.dispatch_error = _dispatch_error_detail(critique.dispatch_error)
         return False
 
     if critique.auth_abort is not None:
-        # Deterministic (§7.2): stop rather than ask for orchestrator
+        # Deterministic: stop rather than ask for orchestrator
         # adjudication or judge with a broken roster.
         state.auth_abort = critique.auth_abort
         return False
 
     if ctx.args.merge == "orchestrator" and state.all_claims:
-        # §4.2. Stop and ask for judgment the runner cannot make.
+        # Stop and ask for judgment the runner cannot make.
         request = hooks.write_request(
             ctx.store.round_dir(base_round),
             ctx.run_id,
@@ -475,7 +499,7 @@ def _execute_fresh_iteration(
     if ctx.args.mode != "loop":
         return False
 
-    # §7.3's streak arithmetic. A failed round resets rather than counting.
+    # The streak arithmetic. A failed round resets rather than counting.
     state.streak = next_streak(state.streak, failed=state.halted_failed, dry=state.halted_dry)
     active_specs, _policy_skips = partition_dispatchable(state.specs, ctx.tracker)
     if loop_is_done(
@@ -526,6 +550,7 @@ def _handle_iteration_halt(
         state.produced_new_themes = halt.produced_new_themes
         state.any_success = state.any_success or any_friend_succeeded(halt.friends_meta)
         state.succeeded_friends = halt.succeeded_friends
+        state.critique_incomplete = halt.critique_incomplete
     hooks.write_halt(
         ctx.args,
         ctx.store,
@@ -536,6 +561,7 @@ def _handle_iteration_halt(
         state.carry_over,
         round_dry=state.halted_dry,
         round_failed=state.halted_failed,
+        critique_incomplete=state.critique_incomplete,
         budget=ctx.budget,
         tracker=ctx.tracker,
         rounds_run=state.rounds_reached,
@@ -576,4 +602,5 @@ def _finalize_run(
         auth_abort=state.auth_abort,
         runtime_error=runtime_error,
         reporter=ctx.setup.reporter,
+        critique_incomplete=state.critique_incomplete,
     )

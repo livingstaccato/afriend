@@ -57,6 +57,6 @@ See [architecture/README.md](architecture/README.md) for rendering conventions
 |---|---|
 | [AGENTS.md](../AGENTS.md) | Repository layout, canonical-vs-mirror asset rules, and `make quality` gates (including the SLOC + function-ratchet cap) |
 | [release process](release-process.md) | Exact-commit CI verification, OIDC PyPI publishing, and interrupted-upload recovery |
-| [activation evals](../plugins/afriend/evals/README.md) | Live Claude Code and Codex skill-selection evals |
+| [skill-selection evals](../evals/skill-selection/README.md) | Live Claude Code and Codex skill-selection evals |
 | [friend eval](../evals/friends/README.md) | Live end-to-end defect-finding eval and scoring methods |
 | [brand assets](images/README.md) | Logo/banner sizes and regeneration |
