@@ -121,7 +121,10 @@ class AuthorityPolicy:
         return dict(self.standing_grants).get(name)
 
     def grant_sources(self) -> dict[str, str]:
-        """Every effective grant and its source; '*' stands for every provider."""
+        """Every effective grant and its source; '*' stands for every provider,
+        so it is recorded alone: a standing grant beside it adds nothing."""
+        if self.allows_all:
+            return {"*": GRANT_SOURCE_RUN_FLAG}
         sources = dict(self.standing_grants)
         sources.update(dict.fromkeys(self.allowed_providers, GRANT_SOURCE_RUN_FLAG))
         return dict(sorted(sources.items()))

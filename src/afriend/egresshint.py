@@ -277,13 +277,15 @@ def check_recorded(row: Mapping[str, object]) -> str | None:
         return "blocked_ports needs a filtered network_egress"
     allowed = row.get("allowed_ports", [])
     spans = row.get("allowed_port_ranges", [])
+    if type(spans) is not list or any(
+        type(span) is not list or len(span) != 2 or not all(_int_port(end) for end in span)
+        for span in spans
+    ):
+        return "allowed_port_ranges must be a list of [low, high]"
     for port in ports:
         if isinstance(allowed, list) and port in allowed:
             return "blocked_ports names a port that was already allowed"
-        if isinstance(spans, list) and any(
-            isinstance(span, list) and len(span) == 2 and span[0] <= port <= span[1]
-            for span in spans
-        ):
+        if any(span[0] <= port <= span[1] for span in spans):
             return "blocked_ports names a port inside an allowed range"
     if "provider_ports" in row:
         configured = row["provider_ports"]

@@ -230,6 +230,7 @@ def _prepare_run_context(
         init.digest,
         resume_meta,
         source_artifact=artifact if resume_meta is None and not explicit_repo else None,
+        abort_event=setup.abort_event,
     )
     if (
         resume_meta is None

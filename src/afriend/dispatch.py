@@ -287,7 +287,7 @@ def _confined_policy(
         runtime_read=inputs + setup.extra_reads,
         runtime_write=(str(private_root),),
         net_ports=netpolicy.allowed_ports(friend_env, configured_ports),
-        net_loopback_ports=netpolicy.loopback_proxy_ports(friend_env),
+        net_loopback_ports=netpolicy.loopback_ports(friend_env, configured_ports),
         net_port_ranges=(
             (netpolicy.ephemeral_range(),)
             if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP

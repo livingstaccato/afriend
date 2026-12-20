@@ -251,6 +251,7 @@ def freeze_revision(
     *,
     artifact_bound_to_snapshot: bool = True,
     predecessor_uses_artifact_hash: bool = False,
+    abort_event: threading.Event | None = None,
 ) -> Revision:
     """Freeze what this iteration will review, and say if it changed.
 
@@ -301,6 +302,7 @@ def freeze_revision(
         digest,
         predecessor=predecessor,
         source_artifact=source_artifact,
+        abort_event=abort_event,
     )
     if (
         artifact_bound_to_snapshot

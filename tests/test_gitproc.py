@@ -89,6 +89,7 @@ def test_a_hung_git_stops_promptly_when_the_run_is_aborted(tmp_path, monkeypatch
 def test_every_isolation_entry_point_goes_through_the_bounded_helper(tmp_path, monkeypatch):
     piddir = _hanging_git(tmp_path, monkeypatch)
     monkeypatch.setattr(gitproc, "DEFAULT_GIT_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(gitproc, "SETUP_GIT_TIMEOUT_S", 0.3)
     calls = [
         lambda: isolation._git(tmp_path, "status"),
         lambda: isolation._require_repo_root(tmp_path),
@@ -118,8 +119,50 @@ def test_add_worktree_honours_abort(tmp_path, monkeypatch):
     assert time.monotonic() - started < 10
 
 
-def test_bounded_timeout_respects_the_round_budget():
-    assert gitproc.bounded_timeout(None) == gitproc.DEFAULT_GIT_TIMEOUT_S
-    assert gitproc.bounded_timeout(900) == gitproc.DEFAULT_GIT_TIMEOUT_S
-    assert gitproc.bounded_timeout(7) == 7
-    assert gitproc.bounded_timeout(0) == 1
+def test_round_setup_deadline_respects_the_round_budget():
+    assert gitproc.round_setup_deadline(None).total_s == gitproc.SETUP_GIT_TIMEOUT_S
+    assert gitproc.round_setup_deadline(9000).total_s == gitproc.SETUP_GIT_TIMEOUT_S
+    assert gitproc.round_setup_deadline(7).total_s == 7
+    assert gitproc.round_setup_deadline(0).total_s == 1
+
+
+def test_a_spent_setup_deadline_starts_no_more_git():
+    deadline = gitproc.SetupDeadline(1)
+    deadline._end = time.monotonic() - 1
+    with pytest.raises(AfError, match="git setup timed out"):
+        deadline.left()
+
+
+def _slow_git(tmp_path: Path, monkeypatch, delay: float) -> Path:
+    """A `git` that answers every call with the repo path after `delay`s."""
+    calls = tmp_path / "calls"
+    script = tmp_path / "bin" / "git"
+    script.parent.mkdir()
+    script.write_text(
+        f'#!/bin/sh\necho x >> "{calls}"\nsleep {delay}\necho "{tmp_path.resolve()}"\n',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(gitproc.execresolve, "git_executable", lambda: str(script))
+    return calls
+
+
+def test_the_snapshot_sequence_shares_one_deadline(tmp_path, monkeypatch):
+    """Each git call used to get the whole budget afresh, so seven calls
+    could take seven times the ceiling."""
+    calls = _slow_git(tmp_path, monkeypatch, 0.6)
+    started = time.monotonic()
+    with pytest.raises(AfError, match="timed out"):
+        isolation.snapshot_commit_with_base(tmp_path, 1.5)
+    assert time.monotonic() - started < 3
+    assert len(calls.read_text().split()) < 5
+
+
+def test_snapshot_creation_honours_abort(tmp_path, monkeypatch):
+    _hanging_git(tmp_path, monkeypatch)
+    abort = threading.Event()
+    threading.Timer(0.3, abort.set).start()
+    started = time.monotonic()
+    with pytest.raises(AfError, match="aborted"):
+        isolation.snapshot_commit_with_base(tmp_path, 60, abort_event=abort)
+    assert time.monotonic() - started < 10

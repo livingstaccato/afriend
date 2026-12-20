@@ -72,7 +72,7 @@ def test_create_binds_the_snapshot_commit_blob_to_the_frozen_bytes(monkeypatch, 
     real_snapshot = isolation.snapshot_commit_with_base
     captured: dict[str, str] = {}
 
-    def mutate_before_snapshot(root):
+    def mutate_before_snapshot(root, **_kw):
         source.write_bytes(b"# raced bytes\n")
         result = real_snapshot(root)
         captured["commit"] = result[0]

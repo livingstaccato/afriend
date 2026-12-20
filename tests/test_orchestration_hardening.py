@@ -601,6 +601,50 @@ def test_dispatch_round_worktree_cleanup_continues_after_oserror(monkeypatch, tm
     assert removed == ["a-ops-0", "b-ops-0"]
 
 
+def test_worktree_teardown_is_not_cut_to_the_friends_spent_budget(monkeypatch, tmp_path):
+    """A round's friend budget can be seconds once the wall clock is nearly
+    spent; teardown must still get git's full per-call default."""
+    import dataclasses
+
+    specs = [dataclasses.replace(_spec("a-ops-0", "a", scope="repo"), timeout=2)]
+    store = RunStore(tmp_path, "run-worktree-teardown")
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("# spec\n", encoding="utf-8")
+    prompt_for = {
+        spec.name: store.write_sensitive(store.friend_prompt_path(1, spec.name), "prompt")
+        for spec in specs
+    }
+    add_timeouts: list[float] = []
+    remove_kwargs: list[dict[str, object]] = []
+
+    def fake_add(_repo, _sha, dest, **kw):
+        add_timeouts.append(kw["timeout_s"])
+        dest.mkdir(parents=True, exist_ok=True)
+        return dest
+
+    monkeypatch.setattr(rounds_mod.isolation, "add_worktree", fake_add)
+    monkeypatch.setattr(
+        rounds_mod.isolation, "remove_worktree", lambda _r, _d, **kw: remove_kwargs.append(kw)
+    )
+    monkeypatch.setattr(
+        rounds_mod,
+        "_dispatch",
+        lambda spec, *_args, **_kwargs: (
+            spec,
+            Capability(False, True, "none"),
+            _ok_spawn([]),
+            ExternalToolPolicy.DENY,
+        ),
+    )
+
+    rounds_mod.dispatch_round(
+        specs, 1, prompt_for, store, {}, None, tmp_path / "schema.json", artifact,
+        tmp_path, "a" * 40, threading.Event(),
+    )  # fmt: skip
+    assert add_timeouts and add_timeouts[0] <= 2
+    assert remove_kwargs == [{}]
+
+
 # --- 5. Contradictory unresolved outcome ------------------------------------
 
 

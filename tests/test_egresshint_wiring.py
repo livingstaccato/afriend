@@ -9,7 +9,7 @@ import sys
 import pytest
 from test_status import _args, _run
 
-from afriend import netpolicy, report, runmeta_contract
+from afriend import egresshint, netpolicy, report, runmeta_contract
 from afriend.adapters import Capability, FriendSpec
 from afriend.commands import status
 from afriend.errors import UsageError
@@ -321,3 +321,12 @@ def test_dispatch_records_only_the_providers_own_configured_ports(tmp_path, monk
     )
     assert outcome.blocked_ports == (8080,)
     assert outcome.provider_ports == (11434,)
+
+
+@pytest.mark.parametrize("spans", [[["8000", "9000"]], [[None, 9000]], [[8000.5, 9000]]])
+def test_a_non_integer_range_endpoint_is_ignored_not_a_type_error(spans):
+    """`recorded` re-derives the hint from a row nothing may have validated;
+    a hand-edited range used to raise TypeError comparing str and int."""
+    row = _row(blocked_ports=[8080], allowed_port_ranges=spans)
+    assert egresshint.check_recorded(row) is not None
+    assert egresshint.recorded(row) == ()

@@ -52,8 +52,18 @@ def _check_grant_audit(meta: dict[str, object], saved_flags: list[str]) -> dict[
     these (grants.resumed_grants), each standing one only while its source
     still holds it; run.json never confers a grant by itself.
     """
-    audit = _normalize_saved_grants(meta.get("external_tool_grants", []))
+    saved = meta.get("external_tool_grants", [])
     sources = meta.get("external_tool_grant_sources")
+    if (
+        isinstance(saved, list)
+        and "*" in saved
+        and isinstance(sources, dict)
+        and sources.get("*") == GRANT_SOURCE_RUN_FLAG
+    ):
+        # Runs recorded the standing grants beside a global '*' before it
+        # was recorded alone; '*' already covers them.
+        saved, sources = ["*"], {"*": GRANT_SOURCE_RUN_FLAG}
+    audit = _normalize_saved_grants(saved)
     if sources is None:
         # Written before standing grants existed: every grant was a flag.
         if audit != saved_flags:

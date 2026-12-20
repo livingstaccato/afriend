@@ -94,6 +94,24 @@ def test_gc_releases_a_finished_keep_runs_worktrees_but_keeps_its_report(tmp_pat
     assert _listed(repo) == []
 
 
+def test_gc_leaves_a_worktree_afriend_did_not_record_registered(tmp_path):
+    """A stale registration of the operator's own (say, a worktree on an
+    unmounted drive) is not afriend's to drop: no repo-wide prune."""
+    import shutil
+
+    repo = _repo(tmp_path)
+    theirs = tmp_path / "unmounted" / "theirs"
+    theirs.parent.mkdir()
+    isolation.add_worktree(repo, _head(repo), theirs)
+    shutil.rmtree(theirs)
+    runs, _run_dir, dest = _run_with_worktree(tmp_path, repo, "run-a", finished=False, outside=True)
+    shutil.rmtree(dest)
+
+    doctor._gc(runs)
+
+    assert _listed(repo) == [_norm(theirs)]
+
+
 def test_gc_tolerates_a_source_repository_that_is_gone(tmp_path):
     repo = _repo(tmp_path)
     runs, run_dir, _dest = _run_with_worktree(tmp_path, repo, "run-g", finished=False)

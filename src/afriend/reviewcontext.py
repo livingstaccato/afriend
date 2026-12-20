@@ -21,7 +21,7 @@ import threading
 from typing import cast
 
 from . import isolation
-from .errors import UsageError
+from .errors import AfError, UsageError
 from .execresolve import git_executable
 from .jsonio import read_bounded_bytes
 
@@ -282,7 +282,8 @@ def _git_bytes(
     """Run a fixed Git argv vector while retaining at most ``limit`` output bytes.
 
     ``isolation.SAFE_GIT_CONFIG`` keeps the inspected repository's own config
-    (hooks, ``core.fsmonitor``, LFS filters) from executing code.
+    (hooks, ``core.fsmonitor``, LFS filters) from executing code; every diff
+    also passes ``_no_filters`` for the other filter drivers.
     """
     try:
         process = subprocess.Popen(
@@ -390,8 +391,24 @@ def _resolve_range(repo: Path, expression: object) -> tuple[str, str]:
     return _resolve_commit(repo, start_token), _resolve_commit(repo, end_token)
 
 
+def _no_filters(repo: Path) -> list[str]:
+    """`-c` flags blanking every filter driver `repo`'s config defines.
+
+    SAFE_GIT_CONFIG blanks only lfs. `git diff HEAD` and `git diff
+    --no-index` run working-tree files through the clean filter the
+    checkout's .gitattributes names, so any other configured driver would
+    run as the operator, unsandboxed (see isolation.filter_overrides).
+    """
+    try:
+        return isolation.filter_overrides(repo)
+    except AfError as exc:
+        raise UsageError(f"cannot compose review context: {exc}") from exc
+
+
 def _range_patch(repo: Path, start: str, end: str) -> bytes:
-    return _git_bytes(repo, "-c", "core.pager=cat", "diff", *_GIT_DIFF_FLAGS, start, end, "--")
+    return _git_bytes(
+        repo, *_no_filters(repo), "-c", "core.pager=cat", "diff", *_GIT_DIFF_FLAGS, start, end, "--"
+    )
 
 
 def _untracked_paths(repo: Path) -> tuple[str, ...]:
@@ -409,11 +426,15 @@ def _untracked_paths(repo: Path) -> tuple[str, ...]:
 
 def _worktree_patch(repo: Path) -> bytes:
     head = _resolve_commit(repo, "HEAD")
-    patches = [_git_bytes(repo, "-c", "core.pager=cat", "diff", *_GIT_DIFF_FLAGS, head, "--")]
+    no_filters = _no_filters(repo)
+    patches = [
+        _git_bytes(repo, *no_filters, "-c", "core.pager=cat", "diff", *_GIT_DIFF_FLAGS, head, "--")
+    ]
     total = len(patches[0])
     for relative in _untracked_paths(repo):
         patch = _git_bytes(
             repo,
+            *no_filters,
             "-c",
             "core.pager=cat",
             "diff",

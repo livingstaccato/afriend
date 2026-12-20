@@ -17,21 +17,24 @@ of that is copied anywhere.
 
 The home is the friend's own private copy when it ran confined, which the
 friend could write; so nothing here follows a symlink, opens anything but a
-regular file, or reads without a bound. A missing or unreadable log is not an
+regular file, or reads past one budget shared by every log. A missing or unreadable log is not an
 error -- it is usage the run did not get, and the row says so.
 """
 
 import contextlib
+import itertools
 import json
 import os
 from pathlib import Path
 import re
-import stat
+
+from . import secureio
 
 _SESSION_ID = re.compile(r"session_[0-9A-Za-z-]{8,64}")
 _USAGE_MARKER = '"usage.record"'
 _MAX_LOG_BYTES = 64 * 1024 * 1024
 _MAX_AGENTS = 64
+_MAX_ENTRIES = 4096
 
 
 def session_id(stdout: str) -> str | None:
@@ -54,40 +57,77 @@ def session_id(stdout: str) -> str | None:
     return found
 
 
-def _read_regular(path: Path) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, flags)
+def _subdirs(path: Path, home: Path) -> list[str]:
+    """The real directories in `path`, reached from `home` refusing every
+    symlinked component (secureio), at most `_MAX_ENTRIES`, sorted."""
+    names: list[str] = []
+    if os.name == "nt":
+        secureio.secure_validate_directory(path, root=home)
+        listing = os.scandir(path)
+        descriptor = None
+    else:
+        descriptor = secureio.secure_open_directory(path, root=home)
+        listing = os.scandir(descriptor)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return ""
-        with os.fdopen(os.dup(fd), "rb") as handle:
-            data = handle.read(_MAX_LOG_BYTES)
+        with listing as entries:
+            for entry in itertools.islice(entries, _MAX_ENTRIES):
+                if entry.is_dir(follow_symlinks=False):
+                    names.append(entry.name)
     finally:
-        os.close(fd)
-    return data.decode("utf-8", errors="replace")
+        if descriptor is not None:
+            os.close(descriptor)
+    return sorted(names)
 
 
-def _real_dirs(parent: Path) -> list[Path]:
-    with os.scandir(parent) as entries:
-        return [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)]
+def _read_regular(path: Path, home: Path, budget: int) -> bytes:
+    """Up to `budget` bytes of a regular file reached safely from `home`."""
+    descriptor = secureio.secure_open_read(path, root=home)
+    try:
+        chunks: list[bytes] = []
+        while budget > 0:
+            chunk = os.read(descriptor, min(64 * 1024, budget))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            budget -= len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
 
 
 def kimi_usage_log(home: Path, stdout: str) -> str:
-    """Every `usage.record` line of the session `stdout` names, or ""."""
+    """Every `usage.record` line of the session `stdout` names, or "".
+
+    Every directory is reached from `home` without following a symlink, and
+    all the logs read share one `_MAX_LOG_BYTES` budget; a line the budget
+    cuts is dropped.
+    """
     sid = session_id(stdout)
     if sid is None:
         return ""
+    home = Path(home)
+    sessions = home / "sessions"
     lines: list[str] = []
+    budget = _MAX_LOG_BYTES
     with contextlib.suppress(OSError):
-        for workdir in _real_dirs(home / "sessions"):
-            session = workdir / sid
-            if session.is_symlink() or not session.is_dir():
+        for workdir in _subdirs(sessions, home):
+            agents = sessions / workdir / sid / "agents"
+            try:
+                names = _subdirs(agents, home)
+            except OSError:
                 continue
-            agents = session / "agents"
-            if agents.is_symlink() or not agents.is_dir():
-                continue
-            for agent in sorted(_real_dirs(agents))[:_MAX_AGENTS]:
-                with contextlib.suppress(OSError):
-                    text = _read_regular(agent / "wire.jsonl")
-                    lines.extend(line for line in text.splitlines() if _USAGE_MARKER in line)
+            for agent in names[:_MAX_AGENTS]:
+                if budget <= 0:
+                    break
+                try:
+                    data = _read_regular(agents / agent / "wire.jsonl", home, budget)
+                except OSError:
+                    continue
+                budget -= len(data)
+                if budget <= 0 and not data.endswith(b"\n"):
+                    data = data[: data.rfind(b"\n") + 1]
+                text = data.decode("utf-8", errors="replace")
+                lines.extend(line for line in text.splitlines() if _USAGE_MARKER in line)
+            # The session id names one session: the first workdir holding it.
+            break
     return "\n".join(lines)

@@ -149,7 +149,7 @@ def test_snapshot_refuses_if_symlink_target_changes_during_capture(
     digest = "sha256:" + hashlib.sha256(frozen.read_bytes()).hexdigest()
     real_snapshot = isolation.snapshot_commit_with_base
 
-    def change_source_after_snapshot(root):
+    def change_source_after_snapshot(root, **_kw):
         commit = real_snapshot(root)
         source.unlink()
         if source_change == "retarget":
@@ -200,7 +200,7 @@ def test_in_repo_symlink_to_outside_skips_creating_a_throwaway_git_snapshot(monk
     monkeypatch.setenv("AF_FAKE_FRIEND", f"{sys.executable} {FAKE}")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
 
-    def must_not_snapshot(_root):
+    def must_not_snapshot(_root, **_kw):
         raise AssertionError("doc-scope symlink must not create a Git snapshot")
 
     monkeypatch.setattr(isolation, "snapshot_commit_with_base", must_not_snapshot)
@@ -254,7 +254,7 @@ def test_loop_successor_reconciles_scope_when_symlink_retargets_outside(monkeypa
     snapshot_calls = 0
     retargeted = False
 
-    def count_snapshot(root):
+    def count_snapshot(root, **_kw):
         nonlocal snapshot_calls
         snapshot_calls += 1
         return real_snapshot(root)

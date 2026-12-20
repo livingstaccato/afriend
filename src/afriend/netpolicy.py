@@ -136,6 +136,15 @@ def loopback_proxy_ports(env: Mapping[str, str]) -> tuple[int, ...]:
     return tuple(sorted({port for port, loopback in proxy_endpoints(env) if loopback}))
 
 
+def loopback_ports(env: Mapping[str, str], configured: Iterable[int] = ()) -> tuple[int, ...]:
+    """The ports macOS re-allows on localhost after its blanket deny: a
+    loopback proxy the friend's own environment names, and every port the
+    operator allowed explicitly (`--allow-port`, `providers set-ports`) --
+    the usual reason for one is a model server on this machine, such as
+    ollama on 11434. The base ports (53, 443) stay denied on loopback."""
+    return tuple(sorted(set(loopback_proxy_ports(env)) | set(configured)))
+
+
 @dataclass(frozen=True)
 class LinuxSupport:
     """What Landlock can do for a bwrap friend on this host."""
@@ -224,6 +233,19 @@ def linux_downgrade(friends: list[str]) -> str | None:
     )
 
 
+def ephemeral_downgrade(friends: list[str]) -> str | None:
+    """The run's downgrade note for friends admitted the ephemeral range."""
+    if not friends or not linux_support().filters_tcp:
+        return None
+    low, high = ephemeral_range()
+    return (
+        f"network: {', '.join(friends)} may connect to TCP ports {low}-{high} on any host, "
+        "not only to the CLI's own random-port loopback server they are admitted for: "
+        "Landlock cannot limit a port to loopback, so this machine's loopback and LAN "
+        "services listening in that range are reachable too."
+    )
+
+
 def darwin_rules(ports: Iterable[int], loopback_ports: Iterable[int]) -> list[str]:
     """SBPL network lines: per-port allows, the localhost deny, loopback proxies."""
     allows = " ".join(f'(remote ip "*:{port}")' for port in sorted(set(ports)))
@@ -241,7 +263,8 @@ def darwin_rules(ports: Iterable[int], loopback_ports: Iterable[int]) -> list[st
     loopback = sorted(set(loopback_ports))
     if loopback:
         lines += [
-            "; A proxy the friend's own environment names on loopback.",
+            "; A proxy the friend's own environment names on loopback, and",
+            "; ports the operator allowed explicitly (a local model server).",
             "(allow network-outbound "
             + " ".join(f'(remote ip "localhost:{port}")' for port in loopback)
             + ")",
@@ -258,7 +281,15 @@ def egress_summary(egress: str, ports: Iterable[int], ranges: Iterable[Iterable[
         return "unfiltered (any host, any port)"
     text = f"TCP ports {listed} on any host ({egress})"
     if spans and egress != SBPL:
-        text += "; the range is this CLI's own random-port loopback server"
+        text += (
+            "; the range is there for this CLI's own random-port loopback server, but "
+            "Landlock cannot tell loopback from any other host, so host loopback and LAN "
+            "services on those ports are reachable too"
+        )
+    if egress != SBPL:
+        # Landlock rules TCP connect only (ABI 4+); Seatbelt's `remote ip`
+        # covers UDP as well.
+        text += "; UDP and other non-TCP traffic is not filtered"
     if METADATA_PORT in set(ports):
         text += "; port 80 admits cloud metadata (169.254.169.254:80)"
     return text

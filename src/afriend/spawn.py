@@ -595,7 +595,12 @@ def _reap_and_drain(
         # reason: a CLI that traps the SIGTERM sent below and exits 143,
         # 130 or 1 chooses an exit status that is our signal's doing, not
         # its verdict. poll() also reaps a friend that already exited on
-        # its own, so that friend keeps its real code.
+        # its own, so that friend keeps its real code. One window stays
+        # open: a friend that exits on its own between this poll() and the
+        # group signal below is counted as stopped by the runner. POSIX has
+        # no atomic "signal only if still running" (a zombie accepts the
+        # signal), so it is bounded rather than closed; it can only matter
+        # for a friend whose answer was already complete and validated.
         killed_by_runner = process.poll() is None
         orphans_suspected = _terminate_group(process, launched.pgid)
         if process.returncode is None:
@@ -792,7 +797,8 @@ def _assemble_result(
         # Any status at all once the runner initiated the stop: a CLI that
         # handles SIGTERM exits with a code of its choosing rather than a
         # negative one. A friend that exited nonzero before cleanup began
-        # is still judged by its own code.
+        # is still judged by its own code (see the one race window noted
+        # in `_reap_and_drain`).
         killed_after_answering = monitor.answered and reap.killed_by_runner
     if process.returncode != 0 and not killed_after_answering:
         failure_reason = f"exit {process.returncode}"

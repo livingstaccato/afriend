@@ -67,6 +67,12 @@ def test_the_run_flag_is_the_recorded_source_when_both_grant():
     assert policy.grant_source("agy") == GRANT_SOURCE_RUN_FLAG
 
 
+def test_a_global_run_flag_records_only_star_beside_a_standing_grant():
+    policy = AuthorityPolicy(("*",), standing_grants=(("agy", GRANT_SOURCE_USER_CONFIG),))
+    assert policy.grant_sources() == {"*": GRANT_SOURCE_RUN_FLAG}
+    assert policy.effective_grants == ("*",)
+
+
 def test_a_standing_grant_can_never_be_global():
     with pytest.raises(UsageError):
         AuthorityPolicy(standing_grants=(("*", GRANT_SOURCE_USER_CONFIG),))
@@ -260,6 +266,22 @@ def test_a_resume_refuses_an_unknown_grant_source(config_home):
     run_dir = _resumable_run(config_home.parent, {"agy": "the repository"}, [])
     with pytest.raises(UsageError, match="unknown external-tool grant source"):
         _resume(run_dir)
+
+
+def test_a_global_grant_beside_a_standing_one_resumes(config_home, registry):
+    providerconfig.set_external_tools("kimi", True, known=registry)
+    fresh = _resumable_run(config_home.parent, {"*": GRANT_SOURCE_RUN_FLAG}, ["*"])
+    policy = _resume(fresh, "--allow-external-tools=*")._resume_authority_policy
+    assert policy.allows_all
+    # Recorded before '*' stopped listing standing grants beside it.
+    older = _resumable_run(
+        config_home.parent,
+        {"*": GRANT_SOURCE_RUN_FLAG, "kimi": GRANT_SOURCE_USER_CONFIG},
+        ["*"],
+        name="run-older",
+    )
+    policy = _resume(older, "--allow-external-tools=*")._resume_authority_policy
+    assert policy.grant_sources() == {"*": GRANT_SOURCE_RUN_FLAG}
 
 
 def test_a_run_from_before_grant_sources_resumes_on_its_flags_alone(config_home, registry):

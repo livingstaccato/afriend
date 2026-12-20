@@ -69,10 +69,12 @@ def release(entries: list[tuple[Path, Path]]) -> list[str]:
     """Remove and unregister every recorded worktree; return what remains.
 
     `git worktree remove --force` deletes the directory and its
-    registration; `prune` then drops any registration whose directory is
-    already gone. A repository that no longer exists holds no registration
-    to drop. Anything still listed afterwards is residue, reported rather
-    than silently left.
+    registration, and drops the registration alone when the directory is
+    already gone. Only the recorded paths are touched: a repo-wide `git
+    worktree prune` would also drop the operator's own stale registrations
+    (a worktree on an unmounted drive, say). A repository that no longer
+    exists holds no registration to drop. Anything still listed afterwards
+    is residue, reported rather than silently left.
     """
     by_repo: dict[Path, list[Path]] = {}
     for repo, dest in entries:
@@ -87,7 +89,6 @@ def release(entries: list[tuple[Path, Path]]) -> list[str]:
                 if any(_same(dest, path) for path in listed):
                     with contextlib.suppress(AfError):
                         isolation.remove_worktree(repo, dest)
-            isolation.prune_worktrees(repo)
             listed = isolation.registered_worktrees(repo)
         except (AfError, OSError) as exc:
             residue.append(f"{repo}: {exc}")

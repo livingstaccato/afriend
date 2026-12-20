@@ -10,6 +10,7 @@ import hashlib
 import os
 from pathlib import Path
 import sys
+import threading
 
 from . import gitproc, isolation
 from .errors import AfError, UsageError
@@ -213,6 +214,7 @@ class SnapshotIdentity:
         *,
         predecessor: str | None = None,
         source_artifact: Path | None = None,
+        abort_event: threading.Event | None = None,
     ) -> SnapshotIdentity:
         if repo_root is not None and not isinstance(repo_root, Path):
             raise UsageError("snapshot repo_root must be a Path or null")
@@ -251,7 +253,9 @@ class SnapshotIdentity:
         base_commit: str | None = None
         base_dirty: bool | None = None
         if captured_repo is not None:
-            commit, base_commit, base_dirty = isolation.snapshot_commit_with_base(captured_repo)
+            commit, base_commit, base_dirty = isolation.snapshot_commit_with_base(
+                captured_repo, abort_event=abort_event
+            )
         if commit is not None:
             _validate_commit(commit)
             if relative is not None:
@@ -460,11 +464,14 @@ def select_snapshot(
     resume_meta: Mapping[str, object] | None,
     *,
     source_artifact: Path | None = None,
+    abort_event: threading.Event | None = None,
 ) -> SnapshotIdentity:
     """Create exactly once for a fresh run; verify exactly once for resume."""
     if resume_meta is not None:
         return SnapshotIdentity.from_meta(resume_meta).verify(frozen)
-    return SnapshotIdentity.create(repo_root, frozen, digest, source_artifact=source_artifact)
+    return SnapshotIdentity.create(
+        repo_root, frozen, digest, source_artifact=source_artifact, abort_event=abort_event
+    )
 
 
 # A history entry may also say which global round first reviewed it. That is

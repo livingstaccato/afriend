@@ -303,9 +303,15 @@ policy connected to, now gets EPERM, and `169.254.169.254:80` and
 `127.0.0.1:22` get EACCES. A kernel without Landlock still runs the friend and
 records a `network:` downgrade naming what stays reachable. On macOS the
 Seatbelt profile's blanket `(remote ip "*:*")` is replaced by per-port allows
-before the existing localhost deny. OpenCode's adapter admits the kernel's
-ephemeral port range on Linux, because `run --standalone` talks to its own
-random-port loopback server. New: `afriend providers set-ports NAME PORTS` /
+before the existing localhost deny; a port the operator allows is re-allowed
+on localhost too, so `--allow-port 11434` reaches a local ollama. Landlock
+filters TCP only: on Linux, UDP and other non-TCP traffic is not checked, and
+each friend's egress line in report.md says so. OpenCode's adapter admits the
+kernel's ephemeral port range on Linux, because `run --standalone` talks to
+its own random-port loopback server (opencode 2.5.1 starts it with `--port 0`
+and offers no way to fix the port); Landlock cannot tie that range to
+loopback, so an OpenCode friend reaches any host's services in it, and the
+run records that as a `network:` downgrade. New: `afriend providers set-ports NAME PORTS` /
 `clear-ports`, `set-default-ports` / `clear-default-ports`, and `afriend run
 --allow-port PORT`; each friend's `network_egress`, `allowed_ports` and
 `allowed_port_ranges` are recorded in run.json and report.md, and `afriend
@@ -377,6 +383,54 @@ eval cases. `claude plugin eval` reads cases from below the plugin it loads, so
 copy of the plugin with the cases beside it under the gitignored
 `evals/skill-selection/results/`, and the checker reads
 `evals/skill-selection/results/claude`.
+
+**Git setup shares one deadline; teardown keeps its own.** The snapshot's git
+calls (rev-parse, config, read-tree, `add -A`, write-tree, commit-tree) each
+got the whole timeout afresh, and a round's `worktree add`s did too, so a
+wedged filesystem could hold setup for several times the ceiling; the
+snapshot also never consulted the abort event, so SIGTERM during `git add -A`
+was ignored. Each sequence now shares one deadline (at most 600 s, and for a
+round's worktrees at most its largest friend timeout) and stops on abort.
+`git worktree remove` no longer inherits that budget: it was cut to the
+round's remaining wall clock, which could be seconds, and a removal killed
+midway left a half-deleted worktree still registered. Each removal now gets
+git's full 120 s.
+
+**`afriend doctor --gc` unregisters only afriend's own worktrees.** It ran a
+repo-wide `git worktree prune` for every run with a worktree ledger, which
+also dropped the operator's own stale registrations (a worktree on an
+unmounted drive, say). It now removes only the paths its ledger recorded.
+
+**A run with `--allow-external-tools '*'` and a standing grant can resume.**
+run.json recorded `["*", "kimi"]`, which resume refuses ("global '*' grant
+must be used alone"). `*` is now recorded alone, and a run recorded the old
+way resumes as `*`.
+
+**Review context never runs a configured filter driver.** `--worktree-diff`
+ran `git diff HEAD` and `git diff --no-index` over the working tree, and git
+cleans working-tree files through whatever filter the checkout's
+`.gitattributes` names; only the lfs driver was blanked, so any other driver
+the operator's config (or the checkout's own `.git/config`) defined ran as the
+operator, unsandboxed. Every review-context diff now blanks every configured
+driver, as the snapshot already did.
+
+**OpenCode configuration keeps its strings intact when seeded.** The
+trailing-comma pass of the JSONC reader ran over the whole text, so a string
+holding `,}` or `, ]` -- an API key, say -- reached the friend's private
+configuration with the comma removed. It now skips strings.
+
+**kimi's session log is read without following a symlink and within one
+budget.** The friend can write its own kimi home, and the `sessions`
+directory itself was listed by path, so a symlink there led the host-side
+reader into another session tree; each `wire.jsonl` was capped at 64 MiB, but
+nothing capped their sum across agents and workdirs. Every directory is now
+reached without following a symlink, and all the logs share one 64 MiB budget.
+
+**A session-log CLI's tokens are read from its log alone.** Usage was read
+from stdout and the session log together whatever the adapter declared, so a
+kimi that also printed its `usage.record` events would have had every count
+doubled. An adapter with `source = "session-log"` is now read from the log
+only.
 
 ## 0.13.0
 

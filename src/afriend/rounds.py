@@ -215,14 +215,15 @@ def _prepare_isolation_dirs(
     snapshot_sha: str | None,
     abort_event: threading.Event,
     store: RunStore,
-    git_timeout_s: float,
+    git_deadline: gitproc.SetupDeadline,
 ) -> None:
     """Populate `cwd_for` with one private working directory per friend.
 
     Each worktree is recorded in the run's ledger *before* `git worktree
     add`, so a process killed mid-add still tells `doctor --gc` which
-    repository to unregister it from. The add itself is bounded by
-    `git_timeout_s` and stops early on `abort_event`.
+    repository to unregister it from. Every add shares `git_deadline`, so
+    the round's setup as a whole is bounded, and stops early on
+    `abort_event`.
     """
     for spec in specs:
         if abort_event.is_set():
@@ -240,7 +241,7 @@ def _prepare_isolation_dirs(
                 repo_root,
                 snapshot_sha,
                 dest,
-                timeout_s=git_timeout_s,
+                timeout_s=git_deadline.left(),
                 abort_event=abort_event,
             )
         else:
@@ -253,11 +254,13 @@ def _cleanup_worktrees(
     cwd_for: dict[str, Path],
     repo_root: Path | None,
     keep: bool,
-    git_timeout_s: float,
 ) -> None:
     """Remove any git worktrees created for this round unless `--keep` was set.
 
-    A worktree git refuses to remove (or that outlasts the deadline) is
+    Each removal gets gitproc's full per-call default, not what is left of
+    the friends' budget: teardown often runs *because* that budget ran out,
+    and a `worktree remove` killed midway leaves a half-deleted worktree
+    still registered. A worktree git refuses to remove (or that outlasts the deadline) is
     named on stderr rather than discarded: it stays registered in the
     source repository, and the run's ledger lets `doctor --gc` retry.
     """
@@ -267,7 +270,7 @@ def _cleanup_worktrees(
         if spec.scope == "repo" and spec.name in cwd_for:
             assert repo_root is not None
             try:
-                isolation.remove_worktree(repo_root, cwd_for[spec.name], timeout_s=git_timeout_s)
+                isolation.remove_worktree(repo_root, cwd_for[spec.name])
             except (AfError, OSError) as exc:
                 print(
                     f"afriend: warning: worktree {cwd_for[spec.name]} was not removed "
@@ -600,9 +603,10 @@ def dispatch_round(
     # killed run left under a temporary directory.
     #
     # Git setup and teardown run here on the main thread, outside the pool,
-    # so they are bounded too: by the round's largest friend timeout (itself
-    # capped at the run's remaining wall clock), at most gitproc's default.
-    git_timeout_s = gitproc.bounded_timeout(max((s.timeout for s in specs), default=None))
+    # so they are bounded too. Setup shares one deadline: the round's largest
+    # friend timeout (itself capped at the run's remaining wall clock), at
+    # most gitproc's setup ceiling. Teardown is bounded per worktree only.
+    git_deadline = gitproc.round_setup_deadline(max((s.timeout for s in specs), default=None))
     with _isolation_root(store, round_no, keep) as iso_root:
         cwd_for: dict[str, Path] = {}
         try:
@@ -615,7 +619,7 @@ def dispatch_round(
                 snapshot_sha=snapshot_sha,
                 abort_event=abort_event,
                 store=store,
-                git_timeout_s=git_timeout_s,
+                git_deadline=git_deadline,
             )
             # Only specs that actually got an isolation directory are
             # dispatched -- _execute_friend would otherwise KeyError looking up
@@ -650,7 +654,7 @@ def dispatch_round(
                 report=report,
             )
         finally:
-            _cleanup_worktrees(specs, cwd_for, repo_root, keep, git_timeout_s)
+            _cleanup_worktrees(specs, cwd_for, repo_root, keep)
             # doc_scope_dir entries need no explicit cleanup: they all live
             # under iso_root, which the TemporaryDirectory context manager
             # removes on exit independent of whether dispatch raised.
@@ -727,8 +731,9 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
-    usage_text = f"{outcome.stdout}\n{outcome.usage_log}" if outcome.usage_log else outcome.stdout
-    token_usage = usage.row_fields(usage_text, usage_spec)
+    token_usage = usage.row_fields(
+        usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
+    )
     meta_text += usage.meta_lines(token_usage)
     held = guarantees.row_fields(
         capability, spec.effort, outcome.stdout, effort_report, token_usage

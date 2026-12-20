@@ -48,10 +48,15 @@ SAFE_GIT_CONFIG = [
     "filter.lfs.process=",
 ]
 
-# Generous for any local git operation, including `worktree add` of a large
-# checkout; short enough that a wedged git cannot outlive an operator's
-# patience by much. A round's own budget lowers it (see `bounded_timeout`).
+# Generous for any single local git operation; short enough that a wedged
+# git cannot outlive an operator's patience by much. Teardown (`worktree
+# remove`) gets this per worktree whatever the friends' budget was.
 DEFAULT_GIT_TIMEOUT_S = 120.0
+# One whole setup sequence -- the snapshot (rev-parse, config, read-tree,
+# `add -A`, write-tree, commit-tree), or a round's `worktree add`s -- shares
+# one deadline this long (see `SetupDeadline`). Larger than a single call's,
+# since `add -A` into a fresh index re-hashes every file of a large checkout.
+SETUP_GIT_TIMEOUT_S = 600.0
 _POLL_S = 0.05
 
 if sys.platform == "win32":
@@ -64,16 +69,36 @@ else:
     _CREATIONFLAGS = 0
 
 
-def bounded_timeout(budget_s: float | None) -> float:
-    """The git deadline for a round whose friends may run `budget_s` each.
+class SetupDeadline:
+    """One deadline shared by a sequence of git calls.
+
+    Each call is handed `left()`, so the sequence as a whole, not each call
+    afresh, is bounded; once it has passed, `left()` raises instead of
+    starting another git.
+    """
+
+    def __init__(self, total_s: float | None = None) -> None:
+        self.total_s = SETUP_GIT_TIMEOUT_S if total_s is None else max(1.0, float(total_s))
+        self._end = time.monotonic() + self.total_s
+
+    def left(self) -> float:
+        remaining = self._end - time.monotonic()
+        if remaining <= 0:
+            raise AfError(f"git setup timed out after {self.total_s:g}s")
+        return remaining
+
+
+def round_setup_deadline(budget_s: float | None) -> SetupDeadline:
+    """The deadline for a round's `worktree add`s, friends running `budget_s`.
 
     Friend timeouts are already capped at what remains of the run's
     wall-clock ceiling (`ceilings.within_deadline`), so the largest of them
-    is a ceiling git setup should not exceed either. Never below one second.
+    bounds the round's git setup too, at most `SETUP_GIT_TIMEOUT_S`. It
+    bounds setup only: teardown must finish even when the budget is spent.
     """
     if budget_s is None:
-        return DEFAULT_GIT_TIMEOUT_S
-    return max(1.0, min(DEFAULT_GIT_TIMEOUT_S, float(budget_s)))
+        return SetupDeadline()
+    return SetupDeadline(min(SETUP_GIT_TIMEOUT_S, float(budget_s)))
 
 
 def _reap(process: subprocess.Popen[bytes]) -> None:

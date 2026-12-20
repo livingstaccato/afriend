@@ -342,8 +342,13 @@ ports you configure. That blocks cloud instance metadata
 loopback services on any other port.
 
 - **macOS:** the Seatbelt profile allows `(remote ip "*:PORT")` per port and
-  then denies `localhost:*`, so loopback stays closed even on an allowed port
-  (except a proxy the friend's environment names on loopback).
+  then denies `localhost:*`, so loopback stays closed on 443 and 53. It is
+  re-opened only for a proxy the friend's environment names on loopback and
+  for each port you allow yourself (`--allow-port`, `providers set-ports`),
+  so a local model server such as ollama on 11434 works once allowed.
+  OpenCode's private server listens on a random loopback port, which this
+  profile cannot admit, so a confined OpenCode friend cannot reach it on
+  macOS (not yet verified on a macOS host).
 - **Linux:** bwrap shares the host network, so afriend applies a Landlock
   ruleset before starting bwrap. With Landlock ABI 4 or later, TCP connect is
   limited to the allowed ports; with ABI 6 or later, host abstract UNIX
@@ -354,8 +359,14 @@ loopback services on any other port.
   one exception to the default set: `opencode run --standalone` talks to a
   private server it starts on a random loopback port, so its adapter admits
   the kernel's ephemeral range (usually 32768–60999) on Linux, and the run
-  records that range. Any host service listening in that range is reachable
-  from an OpenCode friend.
+  records that range. Landlock cannot limit the range to loopback, so an
+  OpenCode friend can reach any host -- this machine's loopback services and
+  the LAN included -- on a port in that range. opencode 2.5.1 starts that
+  server with `--port 0` and offers no flag or variable to fix the port.
+  Exfiltration gains nothing (any host on 443 is reachable already); what it
+  adds is reach to services listening in that range.
+  Landlock also filters TCP only: UDP and other non-TCP traffic is not
+  checked on Linux, and each friend's egress line in report.md says so.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
   a setuid-root bwrap: the friend still runs — its network was never filtered
   before — and the run records a `network:` downgrade naming what stays
