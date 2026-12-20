@@ -364,3 +364,90 @@ def test_a_real_trace_naming_the_wrong_skill_is_rejected(tmp_path):
     case["arms"]["with"][0]["tracePath"] = str(wrong)
     _save(results, payload)
     assert _module().check(results) == 1
+
+
+# --- Slash selectors (#21) ---------------------------------------------
+#
+# `/afriend:status` is expanded by Claude Code before the model sees it, so it
+# never appears as a `Skill` tool call. The first live run of the slash cases
+# (Claude Code 2.1.353) scored all seven 0.00 with "Skill called 0x" while
+# every one of them had loaded and followed the right skill. The harness's
+# trace.jsonl does not record the user turn at all; the kept session
+# transcript under `<kept>/config/projects/*/<session>.jsonl` does, as the
+# two records below (real shape, paths redacted).
+
+SESSION = "382547a9-8be1-4f67-91bc-a77d20da0551"
+
+
+def _write_slash_run(kept: Path, command: str, skill_dir: str | None) -> Path:
+    trace = kept / "out" / "trace.jsonl"
+    trace.parent.mkdir(parents=True, exist_ok=True)
+    trace.write_text(
+        json.dumps({"type": "system", "subtype": "init", "session_id": SESSION}) + "\n",
+        encoding="utf-8",
+    )
+    records = [
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": f"<command-message>{command[1:]}</command-message>\n"
+                f"<command-name>{command}</command-name>",
+            },
+        }
+    ]
+    if skill_dir is not None:
+        records.append(
+            {
+                "type": "user",
+                "isMeta": True,
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Base directory for this skill: "
+                            f"/stage/afriend/skills/{skill_dir}\n\n# afriend {skill_dir}",
+                        }
+                    ],
+                },
+            }
+        )
+    session = kept / "config" / "projects" / "-tmp-claude-eval-x-home-cwd" / f"{SESSION}.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    return trace
+
+
+def _slash_results(tmp_path: Path, case: str, command: str, skill_dir: str | None) -> Path:
+    trace = _write_slash_run(tmp_path / "claude-eval-slash", command, skill_dir)
+    results = tmp_path / "results" / "2026-12-20T21-22-27Z"
+    results.mkdir(parents=True)
+    payload = {
+        "suite": {"plugins": [{"name": "afriend"}]},
+        "cases": [{"name": case, "arms": {"with": [{"score": 0, "tracePath": str(trace)}]}}],
+    }
+    _save(results, payload)
+    return results
+
+
+def test_a_slash_selector_that_loaded_its_skill_passes(tmp_path):
+    results = _slash_results(tmp_path, "pos-afriend-status", "/afriend:status", "status")
+    assert _check(results, "pos-afriend-status") == 0
+
+
+def test_a_slash_selector_that_loaded_the_wrong_skill_is_rejected(tmp_path):
+    results = _slash_results(tmp_path, "pos-afriend-status", "/afriend:status", "resolve")
+    assert _check(results, "pos-afriend-status") == 1
+
+
+def test_a_slash_command_with_no_skill_loaded_is_rejected(tmp_path):
+    """The command line alone proves only what was typed. An unknown command
+    is echoed the same way and loads nothing."""
+    results = _slash_results(tmp_path, "pos-afriend-status", "/afriend:status", None)
+    assert _check(results, "pos-afriend-status") == 1
+
+
+def test_a_slash_selector_for_another_skill_is_rejected(tmp_path):
+    results = _slash_results(tmp_path, "pos-afriend-status", "/afriend:resolve", "resolve")
+    assert _check(results, "pos-afriend-status") == 1

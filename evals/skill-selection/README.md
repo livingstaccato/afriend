@@ -42,10 +42,20 @@ uses `EVAL_RUNS`, default 2). Use `--runs 1` while iterating.
   crossexam`, `Use afriend on ...`, `Ask a friend to review ...`, and
   `afriend resume <run-id>`.
 
-Positive cases are graded on `tool_used: Skill` alone and run with
+Narrow positive cases are graded on `tool_used: Skill` alone and run with
 `--ablation none`, because that grader is a `withOnly` indicator that ablation
 excludes from the score. `Bash` is deliberately not granted, so a run cannot
 complete the work; firing the skill is the whole contract under test.
+
+Selector cases cannot be graded that way. Claude Code expands a typed
+`/afriend:status` itself, before the model sees it, so the run makes no
+`Skill` tool call, and the harness's `trace.jsonl` does not record the user
+turn either. The first live run with the slash form (Claude Code 2.1.353,
+2026-12-20) scored all seven selector cases 0.00 on "Skill called 0x" while
+every run had loaded and followed the right skill. Each selector case now
+carries an `llm` grader that checks the response followed the named skill's
+workflow, and the checker below reads the selection itself from the kept
+session transcript.
 
 ## What this does NOT verify
 
@@ -76,6 +86,13 @@ every run it launched -- the only link between the two, since a kept temp
 directory is `/tmp/claude-eval-<random>` and names no case -- and checks the
 qualified name in those transcripts. It reads only the plugin-loaded `with`
 arm; the ablation baseline runs without the plugin by design.
+
+A slash selector leaves no `Skill` record, so for those runs the checker also
+reads the kept session transcript, `<kept>/config/projects/*/<session>.jsonl`,
+found through the `session_id` in the trace's `init` record. It counts a
+selection only when the `<command-name>/afriend:status</command-name>` turn
+and the skill's own `Base directory for this skill: .../skills/status` load
+are both there and agree; the command line alone shows only what was typed.
 
 It passes only on complete evidence. Every case in `expectations.json` must
 appear in the run, every one of its plugin-loaded runs must have kept its

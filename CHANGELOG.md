@@ -20,6 +20,17 @@ file is now seeded, with `-unified` copied under its name when it is the only
 one present. The session bus is still not passed in: any client on it can read
 every unlocked keyring secret and start processes outside the sandbox (#21).
 
+**The Claude skill-selection eval grades `/afriend:` selectors.** Claude
+Code expands a typed slash selector itself, so it is never a Skill tool call,
+and the first live run of the slash cases scored all seven 0.00 while each had
+loaded and followed the right skill. That failure also stopped
+`make eval-claude` before its checker ran. Selector cases now use an `llm`
+grader, and `scripts/check_eval_skill_selection.py` reads the selection from
+the kept session transcript, counting it only when the command and the
+skill's own load agree. Live on Claude Code 2.1.353: 18 of 18 cases scored
+1.00 and all 13 positive cases selected the expected skill in all 26 runs
+(#21).
+
 **The Twine publication test no longer times out on a cold uv cache.** It
 ran `uvx --from twine==7.0.0` inside each 60 s upload, and the suite points
 XDG_CACHE_HOME at a fresh directory per test, so a machine without
