@@ -303,9 +303,15 @@ policy connected to, now gets EPERM, and `169.254.169.254:80` and
 `127.0.0.1:22` get EACCES. A kernel without Landlock still runs the friend and
 records a `network:` downgrade naming what stays reachable. On macOS the
 Seatbelt profile's blanket `(remote ip "*:*")` is replaced by per-port allows
-before the existing localhost deny. OpenCode's adapter admits the kernel's
-ephemeral port range on Linux, because `run --standalone` talks to its own
-random-port loopback server. New: `afriend providers set-ports NAME PORTS` /
+before the existing localhost deny; a port the operator allows is re-allowed
+on localhost too, so `--allow-port 11434` reaches a local ollama. Landlock
+filters TCP only: on Linux, UDP and other non-TCP traffic is not checked, and
+each friend's egress line in report.md says so. OpenCode's adapter admits the
+kernel's ephemeral port range on Linux, because `run --standalone` talks to
+its own random-port loopback server (opencode 2.5.1 starts it with `--port 0`
+and offers no way to fix the port); Landlock cannot tie that range to
+loopback, so an OpenCode friend reaches any host's services in it, and the
+run records that as a `network:` downgrade. New: `afriend providers set-ports NAME PORTS` /
 `clear-ports`, `set-default-ports` / `clear-default-ports`, and `afriend run
 --allow-port PORT`; each friend's `network_egress`, `allowed_ports` and
 `allowed_port_ranges` are recorded in run.json and report.md, and `afriend

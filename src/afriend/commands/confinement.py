@@ -100,6 +100,11 @@ def confinement_downgrades(
         network_note = netpolicy.linux_downgrade([s.name for s in unconfined])
         if network_note is not None:
             downgrades.append(network_note)
+        range_note = netpolicy.ephemeral_downgrade(
+            [s.name for s in unconfined if registry[s.cli].sandbox_loopback_ephemeral]
+        )
+        if range_note is not None:
+            downgrades.append(range_note)
     # Scope is chosen before dispatch; confinement is decided per run. The
     # three sites that grant repo scope ask `is_readonly`, and for agy that
     # property is true only BECAUSE of its `[sandbox]` block -- so with no

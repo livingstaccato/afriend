@@ -305,6 +305,29 @@ def test_full_landlock_records_no_network_downgrade(support, monkeypatch):
     assert not [note for note in downgrades if note.startswith("network:")]
 
 
+def test_a_random_port_loopback_server_range_is_a_named_downgrade(support, monkeypatch):
+    """opencode's ephemeral range is open to every host, not only its own
+    server; the run says so rather than leaving it to the docs."""
+    import argparse
+    import dataclasses
+
+    from test_sandbox import _spec_for, _unconfinable_adapter
+
+    from afriend.commands.confinement import confinement_downgrades
+
+    support(8, netpolicy.LANDLOCK)
+    monkeypatch.setattr(sandbox, "detect", lambda *a, **k: sandbox.BWRAP)
+    spec = _spec_for()
+    adapter = dataclasses.replace(_unconfinable_adapter(), sandbox_loopback_ephemeral=True)
+    downgrades: list[str] = []
+    args = argparse.Namespace(pass_env=[], allow_unsandboxed_friend=False)
+    confinement_downgrades(args, [spec], {"unconfinable": adapter}, downgrades)
+    network = [note for note in downgrades if note.startswith("network:")]
+    assert len(network) == 1, downgrades
+    assert spec.name in network[0]
+    assert "any host" in network[0]
+
+
 def test_a_setuid_bwrap_is_not_given_no_new_privs(monkeypatch, tmp_path):
     fake = tmp_path / "bwrap"
     fake.write_text("")
@@ -353,6 +376,28 @@ def test_a_loopback_proxy_is_reallowed_after_the_localhost_deny(policy):
     reallow = profile.index('(allow network-outbound (remote ip "localhost:3128"))')
     assert deny < reallow
     assert '"localhost:443"' not in profile
+
+
+def test_an_operator_allowed_port_is_reallowed_on_localhost_too(tmp_path):
+    """`--allow-port 11434` for a local model server used to stay denied on
+    macOS: the localhost deny came after it, and only proxy ports were
+    re-allowed."""
+    from afriend import dispatch
+    from afriend.adapters import load_adapters
+    from afriend.paths import ADAPTER_DIR
+    from afriend.providerruntime import ConfinedSetup
+
+    adapter = load_adapters(ADAPTER_DIR)["pi"]
+    built = dispatch._confined_policy(
+        tmp_path, adapter, ConfinedSetup(adapter_reads=()),
+        {"HTTPS_PROXY": "http://127.0.0.1:3128"}, (), tmp_path, sandbox.SANDBOX_EXEC, (11434,),
+    )  # fmt: skip
+    assert built.net_loopback_ports == (3128, 11434)
+    profile = sandbox.darwin_profile(built)
+    deny = profile.index('(deny network-outbound (remote ip "localhost:*"))')
+    assert deny < profile.index('(remote ip "localhost:11434")')
+    assert '"localhost:443"' not in profile
+    assert '"localhost:53"' not in profile
 
 
 def test_policy_for_carries_the_ports(tmp_path):
@@ -601,6 +646,15 @@ def test_the_range_is_named_in_the_report_summary():
     text = netpolicy.egress_summary(netpolicy.LANDLOCK, (53, 443), [[32768, 60999]])
     assert text.startswith("TCP ports 53, 443, 32768-60999 on any host (landlock)")
     assert "random-port loopback server" in text
+    # Landlock cannot tell loopback from any other host: say so.
+    assert "host loopback and LAN services on those ports are reachable" in text
+
+
+def test_the_linux_summary_says_only_tcp_is_filtered():
+    """Landlock rules TCP connect only; UDP is never checked."""
+    assert "UDP" in netpolicy.egress_summary(netpolicy.LANDLOCK, (53, 443))
+    assert "UDP" in netpolicy.egress_summary(netpolicy.LANDLOCK_TCP_ONLY, (53, 443))
+    assert "UDP" not in netpolicy.egress_summary(netpolicy.SBPL, (53, 443))
 
 
 def test_only_opencode_declares_a_random_port_loopback_server():

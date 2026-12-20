@@ -63,6 +63,12 @@ now closed:
   An adapter whose CLI talks to its own random-port loopback server
   (opencode, `sandbox.loopback_ephemeral_ports`) is given the kernel's whole
   ephemeral range on Linux, and so reaches any host service listening there.
+  On macOS that range cannot be expressed and localhost stays denied, so
+  such a CLI's own server is unreachable there (unverified: no macOS host).
+* On Linux only TCP is filtered: Landlock has no rule for UDP or any other
+  non-TCP protocol, so a datagram to a host loopback service, or to any
+  host on any port, is never checked. Seatbelt's `remote ip` covers UDP
+  too.
 * On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
   seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
   break) the network is unfiltered: metadata, loopback services and host
@@ -95,9 +101,9 @@ now closed:
 
 What the sandbox removes is the rest of the filesystem -- other
 repositories, SSH and cloud key FILES, the rest of the home directory -- the
-rest of the environment, and network egress outside the allowed ports
-(cloud metadata, loopback services, and on Linux with Landlock ABI 6 host
-abstract UNIX sockets).
+rest of the environment, and TCP egress outside the allowed ports (cloud
+metadata, loopback services, and on Linux with Landlock ABI 6 host abstract
+UNIX sockets); on Linux, UDP egress is not filtered.
 
 The macOS profile below is built from measurement rather than documentation:
 each allowance was added because removing it stopped a process from starting

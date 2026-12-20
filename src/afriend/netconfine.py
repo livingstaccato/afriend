@@ -12,7 +12,12 @@ from inside the sandbox that have nothing to do with reaching a model:
   `@/tmp/.X11-unix/X0` is one: a friend that can reach it can inject XTEST
   keystrokes into a terminal and run code outside the sandbox.
 
-Landlock closes all three without a namespace. This module runs on the HOST,
+Landlock closes all three without a namespace -- for TCP. It has no rule
+for UDP or any other non-TCP protocol (only TCP bind/connect, ABI 4+), so a
+UDP datagram to a host loopback service or any other host on any port is
+never checked; the report's egress line says so. Blocking UDP outright (a
+seccomp filter on `socket`) would also block DNS, so it is not done. This
+module runs on the HOST,
 before bwrap: it builds a ruleset that handles `CONNECT_TCP` and allows it
 only for the given ports, scopes abstract UNIX sockets and signals to the
 domain (ABI 6+), sets `no_new_privs`, restricts itself, and execs the rest
