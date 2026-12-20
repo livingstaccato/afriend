@@ -91,16 +91,21 @@ def normalize_repeat_tracker(value: object) -> dict[str, object]:
     return normalized
 
 
+# The saved lifecycle states `afriend run --resume` accepts: a halt waiting for
+# the orchestrator, or a response that was being (or had been) applied when the
+# process died. `afriend status` reads this too, so it never suggests a resume
+# that this check would refuse.
+RESUMABLE_LIFECYCLES = frozenset(
+    {"waiting-for-orchestrator", "response-applying", "response-applied"}
+)
+
+
 def validate_lifecycle_and_snapshot(meta: dict[str, Any], *, run_dir: Path) -> None:
     lifecycle = meta.get("lifecycle_state")
     # `in` against a set raises TypeError on an unhashable value, and this
     # reads a hostile run.json, so the type is checked before membership: a
     # saved `lifecycle_state` of `[]` must be refused, not crash.
-    if not isinstance(lifecycle, str) or lifecycle not in {
-        "waiting-for-orchestrator",
-        "response-applying",
-        "response-applied",
-    }:
+    if not isinstance(lifecycle, str) or lifecycle not in RESUMABLE_LIFECYCLES:
         raise UsageError(
             "cannot resume: saved lifecycle_state must be waiting-for-orchestrator "
             "or a response-applying/response-applied recovery state"

@@ -20,6 +20,7 @@ from ..reviewcompleteness import from_friends
 from ..runstore import default_root, run_lock_is_held
 from ..secureio import secure_read_bytes, secure_regular_exists, secure_validate_directory
 from ..verdicts import CONTESTED, INCOMPLETE, SETTLED_REFUTED, TERMINAL_STATES, UNPROVEN
+from .checkpoint import RESUMABLE_LIFECYCLES
 
 STATUS_SCHEMA_VERSION = 4
 _POLL_S = 0.25
@@ -549,12 +550,23 @@ def _state(meta: dict[str, Any], events: list[EventRecord]) -> tuple[str, str | 
 
 
 def _next_action(
-    state: str, reported: str | None, *, mode: str | None, claims: dict[str, object]
+    state: str,
+    reported: str | None,
+    *,
+    mode: str | None,
+    claims: dict[str, object],
+    lifecycle: object = None,
 ) -> str:
     if reported is not None:
         return reported
-    if state in {"halted", "interrupted"}:
+    if state == "halted":
         return "resume"
+    if state == "interrupted":
+        # A writer that died mid-round left no checkpoint `run --resume`
+        # accepts (it refuses anything but a halt or a response being
+        # applied); suggesting it only leads to that refusal. Run it again.
+        resumable = isinstance(lifecycle, str) and lifecycle in RESUMABLE_LIFECYCLES
+        return "resume" if resumable else "retry"
     by_status = claims["by_status"]
     if (
         state == "terminal"
@@ -630,7 +642,9 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         "downgrades": list(downgrades)
         if isinstance(downgrades, list) and all(isinstance(item, str) for item in downgrades)
         else [],
-        "next_action": _next_action(state, reported_action, mode=mode, claims=claims),
+        "next_action": _next_action(
+            state, reported_action, mode=mode, claims=claims, lifecycle=meta.get("lifecycle_state")
+        ),
     }
 
 
@@ -787,7 +801,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if getattr(args, "watch", False) and not secure_regular_exists(events_path, root=root):
         print("afriend: live events unavailable; status cannot watch this run.", file=sys.stderr)
     elif getattr(args, "watch", False) and summary["state"] == "interrupted":
-        print(_INTERRUPTED_NOTE.format(run_id=run_dir.name), file=sys.stderr)
+        print(_interrupted_note(run_dir.name, summary), file=sys.stderr)
         return 1
     elif getattr(args, "watch", False) and summary["state"] == "live":
         try:
@@ -801,12 +815,16 @@ def cmd_status(args: argparse.Namespace) -> int:
                 safe_payload = sanitize_display(str(dict(event.payload)))
                 print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
         except WatchInterrupted:
-            print(_INTERRUPTED_NOTE.format(run_id=run_dir.name), file=sys.stderr)
+            print(_interrupted_note(run_dir.name, summarize(run_dir, root=root)), file=sys.stderr)
             return 1
     return 0
 
 
-_INTERRUPTED_NOTE = (
-    "afriend: {run_id} interrupted: its writer exited without run_finished; "
-    "next action: afriend run --resume {run_id}"
-)
+def _interrupted_note(run_id: str, summary: dict[str, object]) -> str:
+    lead = f"afriend: {run_id} interrupted: its writer exited without run_finished; next action: "
+    if summary["next_action"] == "resume":
+        return f"{lead}afriend run --resume {run_id}"
+    return (
+        f"{lead}run the review again with `afriend run` (it left no checkpoint "
+        "`afriend run --resume` accepts); `afriend doctor --gc` removes the abandoned run"
+    )
