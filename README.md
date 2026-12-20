@@ -231,6 +231,10 @@ configuration started. That makes its external tools `denied` without a
 grant. OpenCode always loads a system-wide config directory (`/etc/opencode`,
 macOS `/Library/Application Support/opencode`); the OS sandbox masks it, and
 without a sandbox a non-empty one there means OpenCode needs a grant again.
+afriend also starts OpenCode's server itself (`opencode serve --stdio`) on a
+loopback port it chooses and runs `opencode run --server` against it, under
+the same sandbox, so a confined OpenCode is admitted that one port rather than
+the kernel's ephemeral range.
 
 **Kimi Code (`kimi`):** Install `@moonshot-ai/kimi-code` (Node 22.19+) and
 log in with `kimi` → `/login`, or configure an OpenAI-compatible provider in

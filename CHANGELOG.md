@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**A confined OpenCode friend no longer gets the 32768–60999 port range.**
+`opencode run --standalone` started its own server on a random loopback port,
+so on Linux its adapter admitted the kernel's whole ephemeral range, and
+Landlock cannot tie a range to loopback: every loopback and LAN service in it
+was reachable, and each run recorded a `network:` downgrade saying so. afriend
+now starts that server itself (`opencode serve --stdio --hostname 127.0.0.1
+--port N`, the launch `--standalone` makes) on a free loopback port it chooses,
+runs `opencode run --server http://127.0.0.1:N` against it, and admits only
+port N. The server runs under the friend's own sandbox and environment, since
+it is what runs the model's tools, with a fresh random `OPENCODE_PASSWORD`, and
+is stopped when the friend ends, times out or is aborted (stdin closed, then its
+process group or Job Object swept). The downgrade note and the adapter's
+`sandbox.loopback_ephemeral_ports` key are gone, `allowed_port_ranges` is now
+empty for OpenCode rows, and on macOS the Seatbelt profile re-allows port N on
+localhost and lets the server bind and accept there (unverified on a macOS
+host). OpenCode's output schema stays `prompt-only`: the server's HTTP API has
+no output-format field on any prompt or generate route, which the adapter now
+records (#16).
+
 ## 0.14.0
 
 **Bare `afriend` shows a home screen instead of a usage line.** It lists each
