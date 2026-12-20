@@ -319,8 +319,9 @@ ephemeral port range on Linux, because `run --standalone` talks to its own
 random-port loopback server. New: `afriend providers set-ports NAME PORTS` /
 `clear-ports`, `set-default-ports` / `clear-default-ports`, and `afriend run
 --allow-port PORT`; each friend's `network_egress`, `allowed_ports` and
-`allowed_port_ranges` are recorded in run.json and report.md, and `afriend
-doctor` prints the host's egress mechanism. The troubleshooting reference no
+`allowed_port_ranges` are recorded in run.json and report.md (which names
+the round a friend's allowlist changed in, when a resume ran it under other
+ports), and `afriend doctor` prints the host's egress mechanism. The troubleshooting reference no
 longer claims cloud credentials were removed: key *files* were, metadata
 credentials were not until now, and any host on an allowed port -- the model
 provider included -- is still reachable.
