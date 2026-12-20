@@ -194,6 +194,7 @@ def render(view: dict[str, Any], colour: bool = False) -> str:
         )
     lines += ["", *_run_lines(view["planned_run"]), "", "Commands"]
     lines += [f"  {usage:<15} {text}" for usage, text in HOME_COMMANDS]
+    lines += ["  More: afriend -h lists every command, including runs, plan and context."]
     lines += ["", f"Next: {view['next']}"]
     return "\n".join(lines) + "\n"
 

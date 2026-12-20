@@ -144,6 +144,7 @@ def test_the_planned_run_and_commands_are_shown(fake_survey, capsys):
     for usage, text in HOME_COMMANDS:
         assert f"  {usage:<15} {text}\n" in out
     assert out.endswith("Next: afriend run docs/plan.md\n")
+    assert "afriend -h lists every command, including runs, plan and context." in out
 
 
 def test_a_refused_run_shows_the_reason_and_the_fix(fake_survey, capsys):
