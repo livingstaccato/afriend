@@ -143,6 +143,7 @@ def test_bwrap_masks_come_after_every_bind(tmp_path):
     assert str(linked) not in argv
 
 
+@pytest.mark.posix_only(reason="the SBPL profile is built from POSIX paths; Windows paths are escaped differently")
 def test_darwin_profile_denies_reads_under_a_mask_last(tmp_path):
     hidden = tmp_path / "masked"
     hidden.mkdir()
@@ -241,6 +242,7 @@ def test_agy_masks_the_repository_agent_dirs_and_keeps_its_own_agent(tmp_path):
     assert setup.mask_keep == (str(staged),)
 
 
+@pytest.mark.posix_only(reason="the SBPL profile is built from POSIX paths; Windows paths are escaped differently")
 def test_darwin_profile_keeps_the_path_down_to_a_kept_file(tmp_path):
     work, staged = _agy_workspace(tmp_path)
     policy = sandbox.policy_for(

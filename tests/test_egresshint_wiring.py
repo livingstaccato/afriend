@@ -286,6 +286,7 @@ def test_report_and_status_keep_the_providers_configured_ports(tmp_path, capsys)
     assert "afriend providers set-ports pi 8080,11434 (kept)" in capsys.readouterr().out
 
 
+@pytest.mark.posix_only(reason="Windows has no OS sandbox, so the unconfinable friend is refused before dispatch")
 def test_dispatch_records_only_the_providers_own_configured_ports(tmp_path, monkeypatch):
     """Not the run's --allow-port nor the all-provider defaults: those are not
     in the provider's set-ports list, so they must not be written into it."""

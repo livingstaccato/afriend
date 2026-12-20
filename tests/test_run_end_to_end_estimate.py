@@ -15,7 +15,9 @@ pytestmark = pytest.mark.git
 
 def _artifact(tmp_path: Path, name: str, body: str) -> Path:
     artifact = tmp_path / name
-    artifact.write_text(body)
+    # Bytes, not text: Windows text mode would write CRLF, and the frozen
+    # artifact's size would then differ from what the test measures.
+    artifact.write_bytes(body.encode())
     return artifact
 
 
