@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 **The egress hint names the configured endpoint's port when the error does
 not.** codex, opencode and kimi report a refused connection without a port
