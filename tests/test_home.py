@@ -253,7 +253,8 @@ def test_help_describes_every_command(capsys, monkeypatch):
     assert excinfo.value.code == 0
     out = capsys.readouterr().out
     for name, text in COMMAND_HELP.items():
-        assert re.search(rf"^ +{name} +{re.escape(text)}$", out, re.MULTILINE), name
+        # Older Pythons put a long command name on its own line, help below it.
+        assert re.search(rf"^ +{name}\s+{re.escape(text)}$", out, re.MULTILINE), name
 
 
 def test_tilde_abbreviates_only_the_home_directory():
