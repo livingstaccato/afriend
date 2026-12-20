@@ -100,6 +100,22 @@ RESUMABLE_LIFECYCLES = frozenset(
 )
 
 
+def is_resumable(meta: dict[str, Any]) -> bool:
+    """Whether a run.json's lifecycle is one `run --resume` would accept."""
+    lifecycle = meta.get("lifecycle_state")
+    return isinstance(lifecycle, str) and lifecycle in RESUMABLE_LIFECYCLES
+
+
+def interrupted_next_step(run_id: str, resumable: bool) -> str:
+    """What to do about a run whose writer died before finishing."""
+    if resumable:
+        return f"next action: afriend run --resume {run_id}"
+    return (
+        "next action: run the review again with `afriend run` (it left no checkpoint "
+        "`afriend run --resume` accepts); `afriend doctor --gc` removes the abandoned run"
+    )
+
+
 def validate_lifecycle_and_snapshot(meta: dict[str, Any], *, run_dir: Path) -> None:
     lifecycle = meta.get("lifecycle_state")
     # `in` against a set raises TypeError on an unhashable value, and this
