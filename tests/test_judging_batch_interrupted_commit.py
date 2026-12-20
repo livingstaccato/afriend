@@ -114,3 +114,51 @@ def test_interrupted_commit_refuses_a_modified_raw_capture(monkeypatch, tmp_path
     with pytest.raises(UsageError, match="raw capture was modified"):
         recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
     assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
+
+
+def _failed_judge_with_planted_batch(tmp_path):
+    """A judge that failed (no persist_judging_batch call) and a parsed batch
+    planted beside its version-1 audit: not a state any real run reaches."""
+    spec = FriendSpec("first-ops-0", "fake", "first", None, None, "doc", 30)
+    store = RunStore(tmp_path, "run-failed-judge-planted-batch")
+    store.write_sensitive(store.friend_prompt_path(2, spec.name), "prompt")
+    result = SpawnResult(
+        argv=["fake"],
+        exit_code=1,
+        stdout="raw",
+        stderr="boom",
+        duration_s=0.1,
+        timed_out=False,
+        result=NormalizeResult(None, [], False),
+        failure_reason="failed: exit 1",
+        orphans_suspected=False,
+    )
+    row = persist_result(
+        store, 2, spec, Capability(False, True, "none"), result, "fake", ExternalToolPolicy.DENY
+    )
+    assert str(row["status"]).startswith("failed: ")
+    verdict = Verdict(
+        CLAIM_IDS[0], "fake/first", 2, "upheld", "high", "confirmed", "stands", None, None
+    )
+    from afriend.ledger import record_to_dict
+
+    judging = {
+        "complete": True,
+        "judge": "fake/first",
+        "shown_claim_ids": CLAIM_IDS,
+        "omitted_claim_ids": [CLAIM_IDS[1]],
+        "verdicts": [record_to_dict(verdict)],
+    }
+    store.write_sensitive_atomic(
+        store.friend_paths(2, spec.name)[1],
+        json.dumps({"row": row, "judging": judging}, sort_keys=True),
+    )
+    return store, spec
+
+
+def test_a_failed_judge_never_gains_verdicts_from_a_planted_parsed_batch(tmp_path):
+    store, spec = _failed_judge_with_planted_batch(tmp_path)
+
+    with pytest.raises(UsageError, match="failed judge"):
+        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+    assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
