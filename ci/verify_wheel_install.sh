@@ -57,6 +57,39 @@ for adapter in "${adapters[@]}"; do
   fi
 done
 
+# `afriend skills update` refreshes host harnesses from the installed CLI's own
+# package data. Materialize it from outside the checkout and require exactly
+# the plugins/ tree host loaders read, so a manifest or skill file the wheel
+# forgot fails here rather than in a user's harness.
+payload_home="$scratch/payload-data"
+(cd /tmp && XDG_DATA_HOME="$payload_home" AFRIEND_SKILLS_CHECK=0 \
+  "$venv/bin/python" -I - "$repo/plugins" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+from afriend import pluginpayload
+
+payload = pluginpayload.describe(os.environ)
+pluginpayload.materialize(payload)
+plugins = Path(sys.argv[1])
+
+def tree(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+shipped = tree(payload.current)
+shipped.pop(".agents/plugins/marketplace.json")
+expected = tree(plugins)
+if shipped != expected:
+    print("error: the installed wheel's skill payload differs from plugins/:", file=sys.stderr)
+    for name in sorted(shipped.keys() ^ expected.keys()):
+        print(f"  only in {'wheel' if name in shipped else 'plugins/'}: {name}", file=sys.stderr)
+    for name in sorted(n for n in shipped.keys() & expected.keys() if shipped[n] != expected[n]):
+        print(f"  content differs: {name}", file=sys.stderr)
+    sys.exit(1)
+PY
+)
+
 # The no-install entry point, which the README documents separately.
 (cd /tmp && "$venv/bin/python" -m afriend --help >/dev/null)
 

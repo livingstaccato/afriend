@@ -99,3 +99,14 @@ def test_compatibility_projects_must_match_the_canonical_version(monkeypatch, tm
     assert module.main() == 0
     _write_compatibility_project(typo_name, "afriends", "0.6.1", "afriend==0.6.0")
     assert module.main() == 1
+
+
+def test_the_packaged_manifests_are_version_checked_too():
+    """`afriend skills update` writes host manifests from package data, so a
+    bump that touched only plugins/ would ship the old number to hosts."""
+    module = _module()
+    from afriend import pluginpayload
+
+    checked = {Path(path) for path in module.MANIFESTS}
+    for name in pluginpayload.MANIFESTS:
+        assert Path("src/afriend/assets/manifests") / name in checked

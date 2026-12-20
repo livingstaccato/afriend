@@ -150,3 +150,44 @@ def test_verification_rejects_literal_skills_symlink_without_certifying_victim(
     )
     assert module.main([]) == 2
     assert expected.read_text() == "expected"
+
+
+def test_the_manifest_projection_matches_the_one_the_cli_materializes():
+    """The checkout's plugins/ manifests and the payload `afriend skills update`
+    writes come from the same packaged files, at the same places."""
+    from afriend import pluginpayload
+
+    assert _module().MANIFESTS == pluginpayload.MANIFESTS
+
+
+def _manifest_fixture(tmp_path, monkeypatch, plugin_bytes: bytes):
+    module = _module()
+    assets = tmp_path / "assets"
+    (assets / "manifests").mkdir(parents=True)
+    for name in module.MANIFESTS:
+        (assets / "manifests" / name).write_bytes(b'{"name": "' + name.encode() + b'"}')
+    plugins = tmp_path / "plugins"
+    for name, destination in module.MANIFESTS.items():
+        target = plugins / destination
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b'{"name": "' + name.encode() + b'"}')
+    monkeypatch.setattr(module, "ASSETS", assets)
+    monkeypatch.setattr(module, "PLUGINS", plugins)
+    drifted = plugins / module.MANIFESTS["claude-plugin.json"]
+    drifted.write_bytes(plugin_bytes)
+    return module, drifted
+
+
+def test_verification_reports_a_plugins_manifest_that_drifted_from_assets(
+    tmp_path, monkeypatch, capsys
+):
+    module, _drifted = _manifest_fixture(tmp_path, monkeypatch, b'{"edited": "by hand"}')
+    assert module.check_manifests() == 1
+    assert "afriend/.claude-plugin/plugin.json" in capsys.readouterr().err
+
+
+def test_a_sync_copy_writes_manifests_from_assets(tmp_path, monkeypatch):
+    module, drifted = _manifest_fixture(tmp_path, monkeypatch, b'{"edited": "by hand"}')
+    assert module.copy_manifests() == 0
+    assert drifted.read_bytes() == b'{"name": "claude-plugin.json"}'
+    assert module.check_manifests() == 0

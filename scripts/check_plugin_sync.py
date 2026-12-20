@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Verify or safely materialize the composite afriend plugin skills."""
+"""Verify or safely materialize the composite afriend plugin skills and manifests.
+
+Both come from package data under src/afriend/assets/: the skills from the
+entrypoint/runtime projection below, the host manifests from
+assets/manifests/. The installed CLI rebuilds the same tree for
+`afriend skills update` (src/afriend/pluginpayload.py), so the checkout's
+plugins/ and what a wheel ships cannot drift apart.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +17,17 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
 ASSETS = REPO / "src" / "afriend" / "assets"
-PLUGIN_ROOT = REPO / "plugins" / "afriend"
+PLUGINS = REPO / "plugins"
+PLUGIN_ROOT = PLUGINS / "afriend"
 SKILLS = PLUGIN_ROOT / "skills"
+# Packaged manifest -> its place under plugins/. Must equal
+# afriend.pluginpayload.MANIFESTS (tests/test_plugin_sync.py checks).
+MANIFESTS: dict[str, str] = {
+    "claude-marketplace.json": ".claude-plugin/marketplace.json",
+    "claude-plugin.json": "afriend/.claude-plugin/plugin.json",
+    "codex-plugin.json": "afriend/.codex-plugin/plugin.json",
+    "kimi-plugin.json": "afriend/.kimi-plugin/plugin.json",
+}
 
 
 def project_tree(source: Path, destination: Path) -> dict[Path, bytes]:
@@ -111,6 +127,40 @@ def copy_expected(expected: dict[Path, bytes]) -> int:
         shutil.rmtree(stage_parent, ignore_errors=True)
 
 
+def _manifest_pairs() -> list[tuple[Path, Path]]:
+    return [
+        (ASSETS / "manifests" / name, PLUGINS / destination)
+        for name, destination in MANIFESTS.items()
+    ]
+
+
+def check_manifests() -> int:
+    """1 when a plugins/ manifest differs from its packaged source."""
+    drifted = []
+    for source, target in _manifest_pairs():
+        if target.is_symlink():
+            raise ValueError(f"plugin manifest is a symlink: {target}")
+        if not target.is_file() or target.read_bytes() != source.read_bytes():
+            drifted.append(target.relative_to(PLUGINS))
+    if not drifted:
+        return 0
+    print("plugin manifests differ from src/afriend/assets/manifests/:", file=sys.stderr)
+    print(*(f"    {path.as_posix()}" for path in drifted), sep="\n", file=sys.stderr)
+    return 1
+
+
+def copy_manifests() -> int:
+    """Write each packaged manifest to its plugins/ place, atomically."""
+    for source, target in _manifest_pairs():
+        if target.is_symlink():
+            raise ValueError(f"plugin manifest is a symlink: {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged = target.with_name(f".{target.name}.stage")
+        staged.write_bytes(source.read_bytes())
+        staged.replace(target)
+    return check_manifests()
+
+
 def main(argv: list[str]) -> int:
     if argv not in ([], ["--copy"]):
         print("usage: check_plugin_sync.py [--copy]", file=sys.stderr)
@@ -119,7 +169,9 @@ def main(argv: list[str]) -> int:
         expected = expected_plugin_files()
         if not argv and SKILLS.is_symlink():
             raise ValueError(f"plugin skills target is a symlink: {SKILLS}")
-        return copy_expected(expected) if argv else report_difference(collect(SKILLS), expected)
+        if argv:
+            return copy_expected(expected) or copy_manifests()
+        return max(report_difference(collect(SKILLS), expected), check_manifests())
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

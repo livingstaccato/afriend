@@ -19,11 +19,18 @@ import tomllib
 
 VERSION_FILE = Path("VERSION")
 CODEX_MANIFEST = Path("plugins/afriend/.codex-plugin/plugin.json")
+ASSET_CODEX_MANIFEST = Path("src/afriend/assets/manifests/codex-plugin.json")
 MANIFESTS = [
     Path("plugins/.claude-plugin/marketplace.json"),
     Path("plugins/afriend/.claude-plugin/plugin.json"),
     CODEX_MANIFEST,
     Path("plugins/afriend/.kimi-plugin/plugin.json"),
+    # The packaged copies `afriend skills update` writes to hosts; plugin-sync
+    # holds plugins/ byte-equal to them.
+    Path("src/afriend/assets/manifests/claude-marketplace.json"),
+    Path("src/afriend/assets/manifests/claude-plugin.json"),
+    ASSET_CODEX_MANIFEST,
+    Path("src/afriend/assets/manifests/kimi-plugin.json"),
 ]
 COMPATIBILITY_PROJECTS = (
     (
@@ -52,7 +59,7 @@ def _matches_expected_version(path: Path, version: str, expected: str) -> bool:
     """Accept the documented local Codex cachebuster only in its manifest."""
     if version == expected:
         return True
-    if path != CODEX_MANIFEST:
+    if path not in (CODEX_MANIFEST, ASSET_CODEX_MANIFEST):
         return False
     return re.fullmatch(rf"{re.escape(expected)}\+codex\.[A-Za-z0-9._-]+", version) is not None
 

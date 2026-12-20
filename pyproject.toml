@@ -60,6 +60,7 @@ afriend = [
     "assets/adapters/*.toml",
     "assets/harnesses/**/*",
     "assets/lenses/*.md",
+    "assets/manifests/*.json",
     "assets/entrypoints/**/*.md",
     "assets/entrypoints/**/*.yaml",
 ]

@@ -29,6 +29,7 @@ for directory, pattern in (
     ("adapters", "*.toml"),
     ("harnesses", "*.md"),
     ("lenses", "*.md"),
+    ("manifests", "*.json"),
     ("entrypoints", "*.md"),
     ("entrypoints", "*.yaml"),
 ):
@@ -44,7 +45,7 @@ with zipfile.ZipFile(wheel) as archive:
     actual = {
         name
         for name in names
-        if name.startswith("afriend/assets/") and name.endswith((".md", ".toml", ".yaml"))
+        if name.startswith("afriend/assets/") and name.endswith((".md", ".toml", ".yaml", ".json"))
     }
 
 missing = sorted(expected - actual)
