@@ -120,9 +120,9 @@ def check_behind(environ: Mapping[str, str]) -> list[dict[str, Any]] | None:
 # ── update ───────────────────────────────────────────────────────────────────
 
 
-def _payload_state(payload: pluginpayload.Payload, dry_run: bool, needed: bool) -> str:
-    if not needed:
-        return "not needed"
+def _payload_state(payload: pluginpayload.Payload, dry_run: bool) -> str:
+    # Written even when no host has afriend yet: it is the CLI's own copy,
+    # and the directory a first, manual host install points at.
     if dry_run:
         return "in place" if pluginpayload.is_materialized(payload) else "would write"
     return "written" if pluginpayload.materialize(payload) else "in place"
@@ -216,7 +216,7 @@ def update(
     ctx = _context(environ)
     statuses = probe_all(hosts, ctx)
     payload = ctx.payload
-    state = _payload_state(payload, dry_run, any(s.installed for s in statuses))
+    state = _payload_state(payload, dry_run)
     results = [
         _outcome(host, status, ctx, dry_run, migrate)
         for host, status in zip(hosts, statuses, strict=True)

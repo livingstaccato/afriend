@@ -70,12 +70,13 @@ def _payload():
 # ── status ───────────────────────────────────────────────────────────────────
 
 
-def test_no_host_has_afriend_and_update_changes_nothing(hosts):
+def test_no_host_has_afriend_and_update_changes_no_host(hosts):
     result = skillsync.update(_env(), dry_run=False, migrate=False)
     assert {e["outcome"] for e in result["hosts"]} == {"not installed"}
     assert result["ok"] is True
     assert hosts.mutations() == []
-    assert not _payload().root.exists(), "no host to update, so nothing is written"
+    assert result["payload"]["state"] == "written", "the CLI's own copy, for a first install"
+    assert _payload().current.is_dir()
 
 
 def test_status_reports_a_claude_checkout_install(hosts):
