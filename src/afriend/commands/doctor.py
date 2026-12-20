@@ -24,6 +24,7 @@ from .. import (
     providerconfig,
     rosterfile,
     sandbox,
+    skillsync,
     worktreeledger,
 )
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
@@ -422,6 +423,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if getattr(args, "gc", False):
         root = Path(args.out) if getattr(args, "out", None) else default_root()
         _count, collected = _gc(root, residue)
+    # Asks each host harness which afriend skills it loads (`afriend skills`);
+    # None when AFRIEND_SKILLS_CHECK=0 or the check itself failed.
+    skills_behind = skillsync.check_behind(os.environ)
 
     if getattr(args, "json", False):
         print(
@@ -435,6 +439,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "host_only_fallback_blocked": host_only_blocked,
                     "network": network,
                     "run_check": run_check,
+                    "skills_behind": skills_behind,
                 },
                 indent=2,
                 sort_keys=True,
@@ -476,6 +481,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         else:
             print(f"run: {command} here would refuse ({where}): {run_check['refusal']}")
+        skills_line = skillsync.behind_line(skills_behind or [])
+        if skills_line:
+            print(skills_line)
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
         for item in residue:

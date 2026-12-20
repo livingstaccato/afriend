@@ -636,6 +636,24 @@ def _configure_context_parser(context_p: argparse.ArgumentParser) -> None:
     context_compose.add_argument("--json", action="store_true", help="machine-readable output")
 
 
+def _configure_skills_parser(skills_p: argparse.ArgumentParser) -> None:
+    skills_p.add_argument("--json", action="store_true", help="machine-readable output")
+    skills_sub = skills_p.add_subparsers(dest="skills_command", metavar="update")
+    update_p = skills_sub.add_parser(
+        "update",
+        help="refresh hosts that already have afriend from this CLI's own copy",
+    )
+    update_p.add_argument(
+        "--dry-run", action="store_true", help="print every command and file change; run none"
+    )
+    update_p.add_argument(
+        "--migrate",
+        action="store_true",
+        help="also switch hosts that load from a checkout or another source to the CLI's copy",
+    )
+    update_p.add_argument("--json", action="store_true", help="machine-readable output")
+
+
 def _command(sub: Any, name: str) -> argparse.ArgumentParser:
     parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
     return parser
@@ -660,6 +678,7 @@ def build_parser() -> argparse.ArgumentParser:
     _configure_providers_parser(_command(sub, "providers"))
     _configure_profiles_parser(_command(sub, "profiles"))
     _configure_context_parser(_command(sub, "context"))
+    _configure_skills_parser(_command(sub, "skills"))
     return parser
 
 

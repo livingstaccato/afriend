@@ -15,7 +15,7 @@ import textwrap
 from typing import Any, TextIO
 from urllib.parse import urlsplit
 
-from .. import __version__
+from .. import __version__, skillsync
 from ..commandhelp import HOME_COMMANDS
 from ..errors import AfError
 from ..readiness import detect_host
@@ -131,6 +131,7 @@ def overview(found: dict[str, Any]) -> dict[str, Any]:
         "planned_run": plan,
         "commands": [{"usage": usage, "description": text} for usage, text in HOME_COMMANDS],
         "next": "afriend run docs/plan.md" if plan["ok"] else "afriend init --guided",
+        "skills_behind": None,
     }
 
 
@@ -216,9 +217,13 @@ def render(view: dict[str, Any], colour: bool = False) -> str:
         run = [f"A plain `afriend run FILE` here would refuse (exit {code}) for the same reason."]
     else:
         run = _run_lines(view["planned_run"])
-    lines += ["", *run, "", "Commands"]
+    lines += ["", *run]
+    skills_line = skillsync.behind_line(view.get("skills_behind") or [])
+    if skills_line:
+        lines += ["", *_wrap(skills_line, "  ", "")]
+    lines += ["", "Commands"]
     lines += [f"  {usage:<15} {text}" for usage, text in HOME_COMMANDS]
-    lines += ["  More: afriend -h lists every command, including runs, plan and context."]
+    lines += ["  More: afriend -h lists every command, including runs, plan, context and skills."]
     lines += ["", f"Next: {view['next']}"]
     return "\n".join(lines) + "\n"
 
@@ -252,6 +257,7 @@ def unsurveyed(problem: AfError) -> dict[str, Any]:
         },
         "commands": [{"usage": usage, "description": text} for usage, text in HOME_COMMANDS],
         "next": "fix the problem above, then afriend doctor",
+        "skills_behind": None,
     }
 
 
@@ -261,6 +267,7 @@ def cmd_home(args: argparse.Namespace) -> int:
         view = overview(doctor.survey(argparse.Namespace(profile=None, mode=None)))
     except AfError as exc:
         view = unsurveyed(exc)
+    view["skills_behind"] = skillsync.check_behind(os.environ)
     if getattr(args, "home_json", False):
         print(json.dumps(view, indent=2, sort_keys=True))
     else:

@@ -226,6 +226,12 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def is_materialized(payload: Payload) -> bool:
+    """True when the version directory is whole and `current` shows it."""
+    files = payload_files()
+    return _tree_matches(payload.version_dir, files) and _tree_matches(payload.current, files)
+
+
 def materialize(payload: Payload) -> bool:
     """Write the payload and switch `current` to it; False when both were
     already in place. Serialized by a lock file in the data root."""

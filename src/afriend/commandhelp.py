@@ -16,6 +16,7 @@ COMMAND_HELP: dict[str, str] = {
     "runs": "list or prune past runs",
     "plan": "write an implementation proposal from a finished run",
     "context": "review-context preferences and composed review evidence",
+    "skills": "afriend's skills in each host harness; `update` refreshes them",
 }
 
 # The home screen's command list: (usage, description), in the order shown.
