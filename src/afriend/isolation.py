@@ -110,19 +110,25 @@ def filter_overrides(
     return flags
 
 
-def _resolve_head(repo: Path, timeout_s: float | None = None) -> str | None:
+def _resolve_head(
+    repo: Path, timeout_s: float | None = None, abort_event: threading.Event | None = None
+) -> str | None:
     """Return HEAD's sha, or None if the branch is unborn (repo has no
     commits yet). Distinct from "not a git repository at all", which is
     checked separately so that case gets its own clear error instead of
     silently being treated as an empty repo.
     """
-    result = gitproc.run_git(repo, "rev-parse", "--verify", "-q", "HEAD", timeout_s=timeout_s)
+    result = gitproc.run_git(
+        repo, "rev-parse", "--verify", "-q", "HEAD", timeout_s=timeout_s, abort_event=abort_event
+    )
     if result.returncode == 0:
         return result.stdout.strip()
     return None
 
 
-def _require_repo_root(repo: Path, timeout_s: float | None = None) -> None:
+def _require_repo_root(
+    repo: Path, timeout_s: float | None = None, abort_event: threading.Event | None = None
+) -> None:
     """Raise AfError unless `repo` is itself the root of a git repository.
 
     Checked by identity against `git rev-parse --show-toplevel`, not by
@@ -139,7 +145,9 @@ def _require_repo_root(repo: Path, timeout_s: float | None = None) -> None:
     worktrees and submodules before writing this.
     """
     resolved = repo.resolve()
-    result = gitproc.run_git(repo, "rev-parse", "--show-toplevel", timeout_s=timeout_s)
+    result = gitproc.run_git(
+        repo, "rev-parse", "--show-toplevel", timeout_s=timeout_s, abort_event=abort_event
+    )
     if result.returncode != 0:
         raise AfError(f"not a git repository: {repo}")
     toplevel = Path(result.stdout.strip()).resolve()
@@ -153,7 +161,10 @@ def snapshot_commit(repo: Path, timeout_s: float | None = None) -> str:
 
 
 def snapshot_commit_with_base(
-    repo: Path, timeout_s: float | None = None
+    repo: Path,
+    timeout_s: float | None = None,
+    *,
+    abort_event: threading.Event | None = None,
 ) -> tuple[str, str | None, bool]:
     """Create a commit object capturing tracked, staged, and untracked state.
 
@@ -167,7 +178,9 @@ def snapshot_commit_with_base(
     .gitignore, so ignored files (.env and similar) are deliberately absent
     from the snapshot -- friends never see them.
 
-    Each git call is bounded by `timeout_s` (gitproc's default when None).
+    The whole sequence of git calls shares one deadline, `timeout_s`
+    (gitproc's SETUP_GIT_TIMEOUT_S when None), and stops early on
+    `abort_event`.
 
     Returns `(snapshot_commit, base_commit, base_dirty)`: `base_commit` is the
     HEAD the snapshot was built on (None when HEAD is unborn) and `base_dirty`
@@ -180,7 +193,12 @@ def snapshot_commit_with_base(
     non-ignored files are present.
     """
     repo = Path(repo)
-    _require_repo_root(repo, timeout_s)
+    deadline = gitproc.SetupDeadline(timeout_s)
+
+    def git(*args: str, env: dict[str, str] | None = None) -> str:
+        return _git(repo, *args, env=env, timeout_s=deadline.left(), abort_event=abort_event)
+
+    _require_repo_root(repo, deadline.left(), abort_event)
     with tempfile.TemporaryDirectory(prefix="af-snapshot-index-") as tmpdir:
         index = Path(tmpdir) / "index"
         # The snapshot is a throwaway commit object that never enters the
@@ -201,29 +219,19 @@ def snapshot_commit_with_base(
         )
         # Every index-touching step, not only `add`: write-tree re-hashes
         # racily-clean entries through the clean filter too (observed).
-        no_filters = filter_overrides(repo, timeout_s)
-        head = _resolve_head(repo, timeout_s)
+        no_filters = filter_overrides(repo, deadline.left(), abort_event)
+        head = _resolve_head(repo, deadline.left(), abort_event)
         if head is not None:
-            _git(repo, *no_filters, "read-tree", head, env=env, timeout_s=timeout_s)
+            git(*no_filters, "read-tree", head, env=env)
         # honors .gitignore
-        _git(repo, *no_filters, *NO_CRLF_CONVERSION, "add", "-A", env=env, timeout_s=timeout_s)
-        tree = _git(repo, *no_filters, "write-tree", env=env, timeout_s=timeout_s)
+        git(*no_filters, *NO_CRLF_CONVERSION, "add", "-A", env=env)
+        tree = git(*no_filters, "write-tree", env=env)
         parent = ["-p", head] if head is not None else []
         base_dirty = True
         if head is not None:
-            head_tree = _git(repo, "rev-parse", f"{head}^{{tree}}", timeout_s=timeout_s)
+            head_tree = git("rev-parse", f"{head}^{{tree}}")
             base_dirty = tree != head_tree
-        commit = _git(
-            repo,
-            *no_filters,
-            "commit-tree",
-            tree,
-            *parent,
-            "-m",
-            "af-snapshot",
-            env=env,
-            timeout_s=timeout_s,
-        )
+        commit = git(*no_filters, "commit-tree", tree, *parent, "-m", "af-snapshot", env=env)
         return commit, head, base_dirty
 
 
@@ -237,16 +245,20 @@ def add_worktree(
 ) -> Path:
     dest = Path(dest)
     secure_mkdir(dest, exist_ok=True, root=dest.parent)
+    # Its two git calls share `timeout_s` (gitproc's default when None).
+    deadline = gitproc.SetupDeadline(
+        gitproc.DEFAULT_GIT_TIMEOUT_S if timeout_s is None else timeout_s
+    )
     _git(
         Path(repo),
-        *filter_overrides(Path(repo), timeout_s, abort_event),
+        *filter_overrides(Path(repo), deadline.left(), abort_event),
         *NO_CRLF_CONVERSION,
         "worktree",
         "add",
         "--detach",
         str(dest),
         sha,
-        timeout_s=timeout_s,
+        timeout_s=deadline.left(),
         abort_event=abort_event,
     )
     return dest

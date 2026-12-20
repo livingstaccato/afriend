@@ -273,6 +273,7 @@ def _prepare_iteration_specs_and_revision(
         iteration,
         artifact_bound_to_snapshot=ctx.repository_scope_mode != "explicit",
         predecessor_uses_artifact_hash=ctx.repository_scope_mode == "explicit",
+        abort_event=ctx.setup.abort_event,
     )
     state.frozen, state.digest = revision.frozen, revision.digest
     state.artifact_text = revision.text

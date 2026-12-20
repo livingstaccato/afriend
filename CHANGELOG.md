@@ -378,6 +378,28 @@ copy of the plugin with the cases beside it under the gitignored
 `evals/skill-selection/results/`, and the checker reads
 `evals/skill-selection/results/claude`.
 
+**Git setup shares one deadline; teardown keeps its own.** The snapshot's git
+calls (rev-parse, config, read-tree, `add -A`, write-tree, commit-tree) each
+got the whole timeout afresh, and a round's `worktree add`s did too, so a
+wedged filesystem could hold setup for several times the ceiling; the
+snapshot also never consulted the abort event, so SIGTERM during `git add -A`
+was ignored. Each sequence now shares one deadline (at most 600 s, and for a
+round's worktrees at most its largest friend timeout) and stops on abort.
+`git worktree remove` no longer inherits that budget: it was cut to the
+round's remaining wall clock, which could be seconds, and a removal killed
+midway left a half-deleted worktree still registered. Each removal now gets
+git's full 120 s.
+
+**`afriend doctor --gc` unregisters only afriend's own worktrees.** It ran a
+repo-wide `git worktree prune` for every run with a worktree ledger, which
+also dropped the operator's own stale registrations (a worktree on an
+unmounted drive, say). It now removes only the paths its ledger recorded.
+
+**A run with `--allow-external-tools '*'` and a standing grant can resume.**
+run.json recorded `["*", "kimi"]`, which resume refuses ("global '*' grant
+must be used alone"). `*` is now recorded alone, and a run recorded the old
+way resumes as `*`.
+
 ## 0.13.0
 
 **Pi joins the friend roster.** The new `pi` adapter sends review prompts over
