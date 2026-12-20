@@ -6,19 +6,33 @@ import hashlib
 import json
 from typing import Any
 
-from .adapters import FriendSpec, friend_key
+from .adapters import Adapter, FriendSpec, friend_key
+from .dispatch import failure_summary
 from .errors import UsageError
 from .jsonio import MAX_JSON_FILE_BYTES, decode_json_object
+from .judgeanswer import reparse_judge_output, screen_judge_answer
 from .ledger import Verdict, record_from_dict, record_to_dict
 from .rounds import recover_result_audit
 from .runstore import RunStore
+from .spawn import MAX_CAPTURE_BYTES
 
 
 @dataclass(frozen=True)
 class RecoveredJudgeBatch:
+    """A judge's recovered round: what it counts and what the round records.
+
+    `downgrades` are the notes a live round would have recorded for the same
+    answer (a salvaged wrapper, a verdict outside the slice, one the ledger
+    refuses), or the one note explaining why the saved batch was refused.
+    `refused` marks a batch the raw rebuild did not stand behind; its judge
+    is reported as failed and none of its saved verdicts are returned.
+    """
+
     row: dict[str, Any]
     verdicts: tuple[Verdict, ...]
     omitted_claim_ids: tuple[str, ...]
+    downgrades: tuple[str, ...] = ()
+    refused: bool = False
 
 
 def persist_judging_batch(
@@ -138,9 +152,10 @@ def recover_judging_batch(
     shown_claim_ids: Sequence[str],
     prompt_text: str,
     *,
+    adapter: Adapter | None,
     verdicts_already_durable: bool = False,
 ) -> RecoveredJudgeBatch | None:
-    """Authenticate and return a complete captured batch, if one exists.
+    """Corroborate a complete captured batch and rebuild it from its raw output.
 
     A version-1 audit is the shape rounds.py writes for a friend result that
     carried no judging batch. When the ledger already holds every verdict
@@ -155,13 +170,26 @@ def recover_judging_batch(
 
     What the checks bind: the audit's prompt/raw/meta/err digests to those
     files, the parsed batch to the audit (by digest, or, here, by its row),
-    and the verdicts to this judge, round and prompt slice. Nothing
-    re-derives the verdicts from the raw capture, and there is no secret:
-    whoever can write the run directory can write a consistent version-2
-    batch as easily as this one. This detects crashes and stray edits; it is
-    corroboration, not authentication against a hostile writer (see
-    `require_corroborated_verdicts`). A failed judge's row is refused on
-    both paths, since no real run persists a batch for one.
+    and the verdicts to this judge, round and prompt slice. That is the
+    first check, and it catches crashes and stray edits. It is not enough
+    on its own, because there is no secret: whoever can write the run
+    directory can write a self-consistent batch.
+
+    So the saved verdicts are never what a resume counts on their word.
+    The judge's `.raw` capture is re-read through the same normalize,
+    salvage and screening path a live round uses (`judgeanswer`), with
+    `adapter` supplying the envelope the live dispatch used (None for the
+    fake friend). Raw output that no longer parses makes this a failed
+    judge. A saved batch that disagrees with the rebuild is refused the
+    same way, rather than replaced by the rebuild: either file may be the
+    altered one, and a batch that disagrees with its own capture is no
+    state a real run reaches. Both carry a downgrade naming the judge. This
+    narrows a plant to raw output the parser accepts -- the same power a
+    dishonest judge already has -- and is still corroboration, not
+    authentication (see `require_corroborated_verdicts`).
+
+    A failed judge's row with a saved batch beside it is refused outright
+    on both paths, since no real run persists a batch for one.
     """
     path = store.friend_audit_path(round_no, spec.name)
     if not store.owned_regular_exists(path):
@@ -172,7 +200,7 @@ def recover_judging_batch(
         store.friend_paths(round_no, spec.name)[1]
     ):
         return _complete_interrupted_commit(
-            store, round_no, spec, shown_claim_ids, prompt_text, data
+            store, round_no, spec, shown_claim_ids, prompt_text, data, adapter
         )
     if data.get("version") == 1:
         if verdicts_already_durable:
@@ -206,7 +234,7 @@ def recover_judging_batch(
         )
     if data.get("version") != 2:
         return None
-    return _authenticate_batch(store, round_no, spec, shown_claim_ids, prompt_text, data)
+    return _authenticate_batch(store, round_no, spec, shown_claim_ids, prompt_text, data, adapter)
 
 
 def _interrupted_commit_shape(data: dict[str, Any]) -> bool:
@@ -231,14 +259,16 @@ def _complete_interrupted_commit(
     shown_claim_ids: Sequence[str],
     prompt_text: str,
     data: dict[str, Any],
+    adapter: Adapter | None,
 ) -> RecoveredJudgeBatch:
     """Finish a `persist_judging_batch` that died after its parsed write.
 
     The version-2 audit it would have written is rebuilt from the version-1
-    audit and the parsed batch, put through the same authentication a
-    version-2 audit gets -- identity, prompt slice, verdict identities, the
-    prompt/raw/meta/err capture digests the version-1 audit binds -- and
-    only then written.
+    audit and the parsed batch, put through the same checks a version-2
+    audit gets -- identity, prompt slice, verdict identities, the
+    prompt/raw/meta/err capture digests the version-1 audit binds, and the
+    rebuild from the raw capture -- and only then written. A batch the
+    rebuild refuses is left uncommitted.
     """
     if set(data) != {"version", "round", "name", "row", "captures"}:
         raise UsageError("persisted judging audit has an invalid shape")
@@ -261,7 +291,11 @@ def _complete_interrupted_commit(
         },
         "judging": parsed["judging"],
     }
-    recovered = _authenticate_batch(store, round_no, spec, shown_claim_ids, prompt_text, upgraded)
+    recovered = _authenticate_batch(
+        store, round_no, spec, shown_claim_ids, prompt_text, upgraded, adapter
+    )
+    if recovered.refused:
+        return recovered
     store.write_sensitive_atomic(
         store.friend_audit_path(round_no, spec.name), json.dumps(upgraded, sort_keys=True)
     )
@@ -275,6 +309,7 @@ def _authenticate_batch(
     shown_claim_ids: Sequence[str],
     prompt_text: str,
     data: dict[str, Any],
+    adapter: Adapter | None,
 ) -> RecoveredJudgeBatch:
     if set(data) != {"version", "round", "name", "row", "captures", "judging"}:
         raise UsageError("persisted judging audit has an invalid shape")
@@ -332,4 +367,78 @@ def _authenticate_batch(
     if parsed != {"row": data["row"], "judging": judging}:
         raise UsageError("persisted judging audit disagrees with its parsed batch")
     row = recover_result_audit(store, round_no, spec)
-    return RecoveredJudgeBatch(row, tuple(verdicts), tuple(omitted))
+    return _rebuild_from_raw(
+        store, round_no, spec, expected_shown, row, captures, verdicts, omitted, adapter
+    )
+
+
+def _rebuild_from_raw(
+    store: RunStore,
+    round_no: int,
+    spec: FriendSpec,
+    shown: list[str],
+    row: dict[str, Any],
+    captures: dict[str, Any],
+    saved_verdicts: list[Verdict],
+    saved_omitted: list[str],
+    adapter: Adapter | None,
+) -> RecoveredJudgeBatch:
+    """Re-derive the batch from the raw capture and keep it only if it agrees.
+
+    The raw bytes are read once and checked against the audit's digest here,
+    so the bytes parsed are the bytes corroborated.
+    """
+    raw_path = store.friend_paths(round_no, spec.name)[0]
+    raw_bytes = store.read_owned_bytes(raw_path, max_bytes=MAX_CAPTURE_BYTES)
+    if captures.get("raw") != "sha256:" + hashlib.sha256(raw_bytes).hexdigest():
+        raise UsageError("persisted friend audit raw capture was modified")
+    result = reparse_judge_output(raw_bytes.decode("utf-8", errors="replace"), adapter)
+    if not result.succeeded:
+        reason = "; ".join(result.errors) or "unusable output"
+        return _refused(
+            row,
+            spec,
+            shown,
+            f"recovered judging output no longer parses: {reason}",
+            f"round {round_no}: {spec.name}'s captured judging output no longer parses "
+            f"({reason}); its saved batch was refused and it counts as a failed judge "
+            "this round.",
+        )
+    screened = screen_judge_answer(spec, round_no, result, shown, store.ledger.rejection_reason)
+    if list(screened.accepted) != saved_verdicts or screened.unjudged(shown) != saved_omitted:
+        return _refused(
+            row,
+            spec,
+            shown,
+            "recovered judging batch disagrees with its raw capture",
+            f"round {round_no}: {spec.name}'s saved judging batch disagrees with what its "
+            "captured raw output parses to; the batch was refused and it counts as a "
+            "failed judge this round.",
+        )
+    notes = (screened.salvage_note,) if screened.salvage_note is not None else ()
+    return RecoveredJudgeBatch(
+        row,
+        tuple(saved_verdicts),
+        tuple(saved_omitted),
+        downgrades=notes + screened.discard_notes,
+    )
+
+
+def _refused(
+    row: dict[str, Any], spec: FriendSpec, shown: list[str], reason: str, note: str
+) -> RecoveredJudgeBatch:
+    """A judge whose recovered batch is not counted: failed, its slice unjudged."""
+    from .runmeta_contract import normalize_friend_rows
+
+    orphan_suffix = " [orphans suspected]"
+    status = f"failed: {failure_summary(reason)}"
+    if row.get("diagnostics"):
+        status += f" (stderr: {row['diagnostics']}; full text in {row['diagnostics_path']})"
+    if str(row["status"]).endswith(orphan_suffix):
+        status += orphan_suffix
+    [failed] = normalize_friend_rows(
+        [{**row, "status": status}],
+        {spec.name},
+        {spec.name: (spec.independent, spec.host_self_review)},
+    )
+    return RecoveredJudgeBatch(failed, (), tuple(shown), downgrades=(note,), refused=True)
