@@ -791,3 +791,15 @@ def test_isolated_config_adapters_deny_without_a_grant(registry, name):
     assert decision.status == "denied"
     assert decision.argv == ()
     assert enforce(adapter, ExternalToolPolicy.ALLOW).status == "explicitly-allowed"
+
+
+def test_every_isolated_config_provider_has_a_runtime_that_builds_the_isolation():
+    """Authority denies external tools for an `isolated-config` adapter on the
+    strength of its runtime; the default runtime discards the request."""
+    from afriend import providerruntime
+    from afriend.adapters import ISOLATED_CONFIG_PROVIDERS
+
+    base = providerruntime.ProviderRuntime.prepare_confined
+    for name in ISOLATED_CONFIG_PROVIDERS:
+        runtime = providerruntime.PROVIDER_RUNTIMES[name]
+        assert type(runtime).prepare_confined is not base, name
