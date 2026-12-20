@@ -199,11 +199,20 @@ adapter default.
 The default is 900s (`--timeout` to change it). Reviewing a long document
 genuinely takes minutes — a short default would kill real reviews before they
 finish. Where a CLI has its own internal timeout (`agy --print-timeout`,
-which defaults to 5 minutes), the adapter sets it explicitly to the friend's
+which defaults to 5 minutes, and `omp --max-time`), the adapter sets it explicitly to the friend's
 configured `--timeout`, and the runner's own kill deadline is `--timeout +
 60s` — strictly *greater* than the CLI's own timeout, not equal to it. That gap exists so a CLI with its own internal timeout gets the
 chance to report its own timeout cleanly and exit, rather than being killed
 by the runner at the exact instant it was trying to write that out.
+
+A friend that fails at or after its `--timeout` under its own deadline is
+reported as `timeout: the CLI stopped itself at its own <flag> <N>s deadline
+(exit 1)`, not as a bare `exit 1`; omp's row also carries `provider: Deadline
+exceeded`. Such a failure is not transient: the same artifact at the same
+timeout will most likely run out of time again. Raise `--timeout`, or narrow
+the artifact. In the case that prompted this, omp spent 38 turns reading the
+repository for a ~160 KB artifact under the `spec-vs-reality` lens, the lens
+that sends a friend into the code, and ran out of its 900s.
 
 ## opencode looks read-only but is not
 

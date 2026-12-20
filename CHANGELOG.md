@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**A friend that stops itself at its own deadline is reported as a timeout.**
+omp and agy get afriend's `--timeout` on their own deadline flag
+(`--max-time`, `--print-timeout`). When omp's fired it aborted its last turn
+with "Deadline exceeded" and exited 1 with an empty stderr, and the report
+said only `failed: exit 1`. A failure at or past that deadline now reads
+`timeout: the CLI stopped itself at its own --max-time 900s deadline (exit 1)`,
+says that rerunning unchanged will likely time out again, and omp's row also
+carries `provider: Deadline exceeded` (#21).
+
 ## 0.14.0
 
 **Bare `afriend` shows a home screen instead of a usage line.** It lists each

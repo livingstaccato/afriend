@@ -121,6 +121,17 @@ where = "message.stopReason"
 equals = "error"
 field = "message.errorMessage"
 
+# A turn omp ended itself -- its own --max-time deadline firing -- arrives
+# as an assistant message_end with stopReason == "aborted" and errorMessage
+# "Deadline exceeded", then exit 1 with an empty stderr. Captured from a real
+# round-1 crossexam failure (#21; tests/fixtures/omp_deadline_exceeded.ndjson).
+# Read only on the failure path, so the report says what stopped it.
+[[envelope.error_rules]]
+type = "message_end"
+where = "message.stopReason"
+equals = "aborted"
+field = "message.errorMessage"
+
 # Why the last assistant turn ended, read only to explain a stream with no
 # answer (see pi.toml: omp is pi's fork and writes the same message_end).
 [[envelope.stop_rules]]

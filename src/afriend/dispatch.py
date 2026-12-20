@@ -19,6 +19,7 @@ from . import (
     egresshint,
     endpointport,
     execresolve,
+    failures,
     http_transport,
     kimihome as kimihome,
     managedruntime as managedruntime,
@@ -700,6 +701,9 @@ def _dispatch(
         # --keep never retains them; a failure is reported, never swallowed.
         if confined_setup is not None:
             cleanup_error = runtime.cleanup_after_launch(confined_setup)
+    # The fake cli has no adapter, so no deadline of its own.
+    deadline_flag = registry[spec.cli].internal_timeout_flag if spec.cli in registry else ""
+    outcome = failures.own_deadline(outcome, deadline_flag, spec.timeout)
     if cleanup_error is not None:
         outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
     if os_confined:
