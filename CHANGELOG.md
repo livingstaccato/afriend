@@ -16,10 +16,22 @@ is stopped when the friend ends, times out or is aborted (stdin closed, then its
 process group or Job Object swept). The downgrade note and the adapter's
 `sandbox.loopback_ephemeral_ports` key are gone, `allowed_port_ranges` is now
 empty for OpenCode rows, and on macOS the Seatbelt profile re-allows port N on
-localhost and lets the server bind and accept there (unverified on a macOS
-host). OpenCode's output schema stays `prompt-only`: the server's HTTP API has
+localhost and lets the server bind and accept there (now run for real on
+macOS CI, below). OpenCode's output schema stays `prompt-only`: the server's HTTP API has
 no output-format field on any prompt or generate route, which the adapter now
 records (#16).
+
+**The macOS Seatbelt profile now runs for real in CI.** Until now only the
+profile's text was tested; nothing had run it on a Mac. The macOS CI job now
+runs a small probe under `sandbox-exec` with the exact profile afriend
+generates and requires every case to pass, not skip: a config mask denies
+reads and writes while the file afriend staged under it stays readable;
+loopback TCP is denied except on a port re-allowed there (`--allow-port`,
+`providers set-ports`, a loopback proxy in the friend's environment), and a
+port allowed on any host stays closed on localhost; OpenCode's afriend-started
+server binds and accepts on its chosen port, and on no other, and the friend
+reaches it; and a UDP datagram to a loopback port nobody allowed is not
+delivered, while one to a re-allowed port is (#18).
 
 ## 0.14.0
 
