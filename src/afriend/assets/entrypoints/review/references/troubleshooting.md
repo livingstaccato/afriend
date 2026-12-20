@@ -369,16 +369,26 @@ loopback services on any other port.
   filter (x86_64 and aarch64): a friend cannot open a UDP, raw, ICMP, SCTP or
   any other non-TCP network socket (it gets `EACCES`), and glibc's resolver
   is pointed at TCP with `RES_OPTIONS=use-vc` so DNS still works over the
-  allowed port 53. Codex is the exception: it is a static musl binary whose
-  resolver can only use UDP, so its filter keeps UDP and refuses the rest.
+  allowed port 53. Codex is a static musl binary whose resolver can only use
+  UDP, so it runs in its own network namespace instead (`bwrap
+  --unshare-net`): nothing it sends leaves the sandbox except HTTPS through a
+  CONNECT proxy afriend serves for it (`HTTPS_PROXY=http://127.0.0.1:3128`
+  inside), which admits only its allowed ports and resolves names on the
+  host. Host loopback services and host abstract sockets are out of its
+  reach entirely. That needs a system `python3` (3.9+) under `/usr`, `/bin`
+  or `/opt` to open the proxy's socket inside the namespace; without one, or
+  when codex's own environment names a proxy (afriend's does not chain to
+  it), codex keeps UDP instead and the report says so.
   Each friend's egress line in report.md, and `non_tcp_egress` in run.json,
-  say which applied: `seccomp`, `seccomp-allows-udp`, or `unfiltered` where
-  the kernel or CPU cannot take the filter (`afriend doctor` prints
-  `non_tcp=...`). A friend whose own resolver ignores `RES_OPTIONS` and has
-  no TCP mode (a static musl or pure-Go binary) cannot resolve names under
-  the full filter; it fails with a network error rather than running
-  unfiltered. `udp_resolver = true` under `[sandbox]` in its adapter keeps
-  UDP for it, and the report then says UDP is not filtered for that friend.
+  say which applied: `seccomp`, `netns-proxy`, `seccomp-allows-udp`, or
+  `unfiltered` where the kernel or CPU cannot take the filter (`afriend
+  doctor` prints `non_tcp=...`). A friend whose own resolver ignores
+  `RES_OPTIONS` and has no TCP mode (a static musl or pure-Go binary)
+  cannot resolve names under the full filter; it fails with a network error
+  rather than running unfiltered. In its adapter, `udp_resolver = true`
+  under `[sandbox]` keeps UDP for it, and adding `honors_https_proxy = true`
+  (only if it really sends everything through `HTTPS_PROXY`) puts it behind
+  the proxy instead.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
   a setuid-root bwrap: the friend still runs — its network was never filtered
   before — and the run records a `network:` downgrade naming what stays
