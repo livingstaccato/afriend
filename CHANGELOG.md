@@ -13,7 +13,9 @@ runs `opencode run --server http://127.0.0.1:N` against it, and admits only
 port N. The server runs under the friend's own sandbox and environment, since
 it is what runs the model's tools, with a fresh random `OPENCODE_PASSWORD`, and
 is stopped when the friend ends, times out or is aborted (stdin closed, then its
-process group or Job Object swept). The downgrade note and the adapter's
+process group or Job Object swept). If another process takes the chosen port
+before the server binds it, a fresh port is tried, three in all, with the
+sandbox rebuilt for each so only the bound port is admitted. The downgrade note and the adapter's
 `sandbox.loopback_ephemeral_ports` key are gone, `allowed_port_ranges` is now
 empty for OpenCode rows, and on macOS the Seatbelt profile re-allows port N on
 localhost and lets the server bind and accept there (unverified on a macOS

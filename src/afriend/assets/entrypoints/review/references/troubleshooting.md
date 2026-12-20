@@ -369,6 +369,9 @@ loopback services on any other port.
   when the friend finishes, times out or the run is aborted. If it does not
   print its ready line within a minute (or the friend's timeout, if
   shorter), the friend fails with `opencode server failed to start: ...`.
+  If another process takes the chosen port before the server binds it,
+  afriend picks a new one and tries again, three ports in all; the sandbox
+  is rebuilt for each, so only the port the server bound is admitted.
   Landlock also filters TCP only: UDP and other non-TCP traffic is not
   checked on Linux, and each friend's egress line in report.md says so.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or

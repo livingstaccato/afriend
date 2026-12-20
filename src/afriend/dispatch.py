@@ -5,7 +5,10 @@ argv meets spawn.run_process, and the place capability is trusted rather
 than re-derived (see _dispatch's own docstring below).
 """
 
+from collections.abc import Callable
 import dataclasses
+from dataclasses import dataclass, field
+import functools
 import os
 from pathlib import Path
 import re
@@ -374,11 +377,50 @@ def _dispatch_http(
     )
 
 
+_Network = tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]]
+
+
+@dataclass
+class _Placement:
+    """What a launch's argv and network depend on, finished per server port.
+
+    An adapter with a `[server]` gets its port only when the server starts,
+    and may get a second or third one if the first was taken (cliserver.
+    launch). The sandbox policy names that port, so it -- and both wrapped
+    argvs and the recorded network -- are rebuilt for each port rather than
+    widened to cover every port tried.
+    """
+
+    prompt_file: Path
+    argv: list[str] = field(default_factory=list)
+    adapter: Adapter | None = None
+    mechanism: str | None = None
+    policy_for: Callable[[int | None], sandbox.SandboxPolicy] | None = None
+    extra_args: list[str] = field(default_factory=list)
+
+    def _wrap(self, argv: list[str], port: int | None, suffix: str) -> tuple[list[str], _Network]:
+        if self.policy_for is None or self.mechanism is None:
+            return argv, (None, (), ())
+        policy = self.policy_for(port)
+        wrapped = sandbox.wrap(argv, self.mechanism, policy, self.prompt_file.with_suffix(suffix))
+        return wrapped, (netpolicy.egress_for(self.mechanism), *_ports_of(policy))
+
+    def server_argv(self, server: cliserver.Plan, port: int) -> list[str]:
+        return self._wrap(server.argv(port), port, ".server.sandbox")[0]
+
+    def friend(self, server: cliserver.Plan | None, port: int | None) -> tuple[list[str], _Network]:
+        argv = [*self.argv, *(server.attach(port) if server and port is not None else [])]
+        argv, network = self._wrap(argv, port, ".sandbox")
+        if self.extra_args and self.adapter is not None:
+            argv = place_extra_args(argv, self.adapter, self.extra_args)
+        return argv, network
+
+
 def _launch(
     runtime: providerruntime.ProviderRuntime,
     confined_setup: providerruntime.ConfinedSetup | None,
     server: cliserver.Plan | None,
-    argv: list[str],
+    placement: _Placement,
     stdin_text: str | None,
     spec: FriendSpec,
     cwd: Path,
@@ -387,19 +429,26 @@ def _launch(
     envelope: Envelope | None,
     structured_output: bool,
     contract: PayloadContract,
-) -> SpawnResult:
+) -> tuple[SpawnResult, _Network]:
     """Seed, start the adapter's own server if it has one, run the friend,
     then stop the server and remove what was seeded -- in that order, and
-    whatever happened in between."""
+    whatever happened in between. Returns the outcome and the network the
+    friend actually ran under (its server's port, if any, included)."""
     cleanup_error: str | None = None
     running: cliserver.RunningServer | str | None = None
     server_leaked = False
     try:
         if confined_setup is not None:
             runtime.seed_before_launch(confined_setup, os.environ)
-        running = cliserver.launch(
-            server, cwd, child_env or {}, timeout_s=spec.timeout, abort_event=abort_event
+        running, port = cliserver.launch(
+            server,
+            functools.partial(placement.server_argv, server) if server else lambda _p: [],
+            cwd,
+            child_env or {},
+            timeout_s=spec.timeout,
+            abort_event=abort_event,
         )
+        argv, network = placement.friend(server, port)
         if isinstance(running, str):
             outcome = _early_failure(argv, 0.0, running)
         else:
@@ -434,7 +483,7 @@ def _launch(
     outcome.orphans_suspected = outcome.orphans_suspected or server_leaked
     if cleanup_error is not None:
         outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
-    return outcome
+    return outcome, network
 
 
 def _dispatch(
@@ -498,10 +547,10 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
-    network: tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]] = (None, (), ())
     runtime = providerruntime.runtime_for(spec.cli)
     confined_setup: providerruntime.ConfinedSetup | None = None
     server: cliserver.Plan | None = None
+    placement = _Placement(prompt_file)
     if spec.cli == "fake":
         # A spec with cli == "fake" only ever comes from
         # cliargs._specs_from_flags, which refuses to build one unless
@@ -595,7 +644,6 @@ def _dispatch(
             # friend, because the server is what runs the model's tools.
             launcher = execresolve.launch_prefix(adapter.binary) or [adapter.binary]
             server = cliserver.plan(adapter.name, launcher, adapter.server)
-            argv += cliserver.attach_args(adapter.server, server.port)
         # A read-only mode of its own stops a friend WRITING and says
         # nothing about what it may READ, so a self-confining CLI can still
         # open ~/.ssh. `sandbox_confine` is how an adapter opts into OS
@@ -673,23 +721,21 @@ def _dispatch(
                     private_root,
                     isolate_external_tools=isolate,
                 )
-                policy = _confined_policy(
+                # Built per server port (see _Placement), from the
+                # environment as it is now.
+                placement.policy_for = functools.partial(
+                    _confined_policy,
                     cwd,
                     adapter,
                     confined_setup,
-                    child_env,
+                    dict(child_env),
                     inputs,
                     private_root,
                     authority_policy.net_ports_for(spec.cli),
-                    None if server is None else server.port,
                 )
-                if server is not None:
-                    server.argv = sandbox.wrap(
-                        server.argv, mechanism, policy, prompt_file.with_suffix(".server.sandbox")
-                    )
-                argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
+                placement.mechanism = mechanism
+                placement.adapter = adapter
                 os_confined = True
-                network = (netpolicy.egress_for(mechanism), *_ports_of(policy))
                 # Confining the filesystem while handing over every exported
                 # secret would leave the boundary open straight through the
                 # middle: a friend could read another service's token
@@ -742,7 +788,8 @@ def _dispatch(
         # adapter emitted is still in force.
         skipped_sandbox = adapter.sandbox_readonly_workdir and not os_confined
         if extra_args:
-            argv = place_extra_args(argv, adapter, extra_args)
+            placement.adapter = adapter
+            placement.extra_args = list(extra_args)
             # Re-screened, because the argv checked earlier is not the argv
             # that runs. `parse_unsafe_extra_args` refuses a DENIED_FLAG, but
             # nothing looked at denied VALUES on these tokens -- so
@@ -754,11 +801,12 @@ def _dispatch(
             check_denied_values(extra_args)
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
-    outcome = _launch(
+    placement.argv = argv
+    outcome, network = _launch(
         runtime,
         confined_setup,
         server,
-        argv,
+        placement,
         stdin_text,
         spec,
         cwd,

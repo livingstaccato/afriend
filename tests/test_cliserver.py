@@ -275,6 +275,68 @@ def test_dispatch_runs_opencode_against_a_server_it_started(tmp_path, monkeypatc
         assert wrapped == []
 
 
+def _occupied() -> socket.socket:
+    """A listener on a free loopback port, standing in for the process
+    that takes the port between afriend choosing it and the server binding it."""
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    held.listen()
+    return held
+
+
+@pytest.mark.process
+def test_a_taken_port_is_retried_and_only_the_bound_port_is_allowed(tmp_path, monkeypatch):
+    held = _occupied()
+    taken = held.getsockname()[1]
+    real = cliserver.free_port
+    chosen = iter([taken])
+    monkeypatch.setattr(cliserver, "free_port", lambda: next(chosen, None) or real())
+    try:
+        outcome, wrapped = _dispatch(
+            tmp_path, _fake_opencode(), confined=True, monkeypatch=monkeypatch
+        )
+    finally:
+        held.close()
+    assert outcome.exit_code == 0, (outcome.failure_reason, outcome.stderr)
+    assert json.loads(outcome.stdout)["auth"] is True
+    port = int(outcome.argv[-1].rsplit(":", 1)[1])
+    assert port != taken
+    # Two server attempts, each under a policy built for its own port, then
+    # the friend under the policy for the port the server actually bound.
+    assert [policy.net_listen_ports for _argv, policy in wrapped] == [
+        (taken,),
+        (port,),
+        (port,),
+    ]
+    friend_policy = wrapped[-1][1]
+    assert port in friend_policy.net_ports
+    assert taken not in friend_policy.net_ports
+    assert port in outcome.allowed_ports
+    assert taken not in outcome.allowed_ports
+
+
+@pytest.mark.process
+def test_three_taken_ports_are_a_named_failure(tmp_path, monkeypatch):
+    held = [_occupied() for _ in range(cliserver.ATTEMPTS)]
+    ports = [sock.getsockname()[1] for sock in held]
+    chosen = iter(ports)
+    monkeypatch.setattr(cliserver, "free_port", lambda: next(chosen))
+    try:
+        outcome, _wrapped = _dispatch(
+            tmp_path, _fake_opencode(), confined=True, monkeypatch=monkeypatch
+        )
+    finally:
+        for sock in held:
+            sock.close()
+    assert outcome.exit_code is None
+    assert outcome.failure_reason == (
+        "opencode server failed to start: another process took each of the 3 ports "
+        f"it was given ({', '.join(map(str, ports))})"
+    )
+    assert outcome.stdout == ""
+    assert not any(str(port) in part for port in ports for part in outcome.argv)
+
+
 @pytest.mark.process
 def test_the_password_is_never_in_argv(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCODE_PASSWORD", "operator-secret")

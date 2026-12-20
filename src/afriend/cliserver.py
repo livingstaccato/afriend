@@ -26,6 +26,12 @@ protocol is opencode's `--stdio` one: the first stdout line is
 closes. Teardown closes stdin, waits briefly, then sweeps the process group
 (POSIX) or Job Object (Windows) exactly as spawn.py sweeps a friend.
 
+The port is released between being chosen and being bound, so another
+process can take it. A server that then dies before it is ready, with its
+port now held by someone else, is retried on a fresh port -- ATTEMPTS in all
+-- and the sandbox policy is rebuilt for each port, so only the port the
+server actually bound is ever admitted to the friend.
+
 Measured against opencode 2.5.1 (2026-12-20, no model call): `serve --stdio
 --hostname 127.0.0.1 --port N` with OPENCODE_PASSWORD set printed
 `{"url":"http://127.0.0.1:N"}` in 0.35s, answered `/api/info` only with that
@@ -35,6 +41,7 @@ its own environment before running anything, so the model's tools never see
 it.
 """
 
+from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass, field
 import json
@@ -63,6 +70,8 @@ READY_TIMEOUT_S = 60.0
 # After stdin closes, how long a server gets to exit on its own before its
 # group is signalled.
 STOP_GRACE_S = 3.0
+# Ports tried when the chosen one is taken before the server binds it.
+ATTEMPTS = 3
 _TAIL_BYTES = 4096
 _POLL_S = 0.05
 
@@ -130,22 +139,38 @@ def free_port() -> int:
 
 @dataclass
 class Plan:
-    """One launch's server: the port and password chosen for it, and the
-    argv that starts it (wrapped by the sandbox when the friend is)."""
+    """One launch's server: how to start it and the password both sides
+    get. The port is chosen per attempt (see `launch`)."""
 
     name: str
-    port: int
-    argv: list[str]
-    password_env: str
+    launcher: list[str]
+    decl: ServerDecl
     password: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
 
+    def argv(self, port: int) -> list[str]:
+        return [*self.launcher, *server_args(self.decl, port)]
+
+    def attach(self, port: int) -> list[str]:
+        return attach_args(self.decl, port)
+
     def env(self) -> dict[str, str]:
-        return {self.password_env: self.password} if self.password_env else {}
+        return {self.decl.password_env: self.password} if self.decl.password_env else {}
 
 
 def plan(name: str, launcher: list[str], decl: ServerDecl) -> Plan:
-    port = free_port()
-    return Plan(name, port, [*launcher, *server_args(decl, port)], decl.password_env)
+    return Plan(name, launcher, decl)
+
+
+def port_taken(port: int) -> bool:
+    """Whether something else is listening on `port` now -- asked after a
+    server exited before it was ready, to tell a lost race for the port
+    from any other startup failure."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((LOOPBACK, port))
+        except OSError:
+            return True
+    return False
 
 
 @dataclass
@@ -248,23 +273,46 @@ def start(
 
 def launch(
     server: Plan | None,
+    argv_for: Callable[[int], list[str]],
     cwd: Path,
     env: dict[str, str],
     *,
     timeout_s: float,
     abort_event: threading.Event | None,
-) -> RunningServer | str | None:
-    """`start` for a dispatch: None when the adapter declares no server."""
+) -> tuple[RunningServer | str | None, int | None]:
+    """`start` for a dispatch, and the port the server got: (None, None)
+    when the adapter declares no server.
+
+    `argv_for(port)` builds the server's argv for one port -- sandboxed by a
+    policy built for that port. A server that dies before it is ready while
+    another process now holds its port lost a race for it (`free_port`
+    released it before the server bound it), so a fresh port is tried, up to
+    ATTEMPTS in all. Any other failure ends the launch at once.
+    """
     if server is None:
-        return None
-    return start(
-        server.argv,
-        cwd,
-        env,
-        server.port,
-        name=server.name,
-        ready_timeout_s=min(READY_TIMEOUT_S, timeout_s),
-        abort_event=abort_event,
+        return None, None
+    taken: list[int] = []
+    for _ in range(ATTEMPTS):
+        port = free_port()
+        result = start(
+            argv_for(port),
+            cwd,
+            env,
+            port,
+            name=server.name,
+            ready_timeout_s=min(READY_TIMEOUT_S, timeout_s),
+            abort_event=abort_event,
+        )
+        aborted = abort_event is not None and abort_event.is_set()
+        if isinstance(result, str) and not aborted and port_taken(port):
+            taken.append(port)
+            continue
+        return result, port
+    ports = ", ".join(str(port) for port in taken)
+    return (
+        f"{server.name} server failed to start: another process took each of the "
+        f"{ATTEMPTS} ports it was given ({ports})",
+        None,
     )
 
 
