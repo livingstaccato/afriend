@@ -20,8 +20,15 @@ def _environment():
 
 
 @pytest.mark.posix_only(reason="CI containment entrypoint is a shell script")
+@pytest.mark.parametrize(
+    ("script", "done"),
+    [
+        ("ci/assert_sandbox_tested.sh", "containment tests ran."),
+        ("ci/assert_darwin_sandbox_tested.sh", "macOS containment tests ran."),
+    ],
+)
 @pytest.mark.parametrize("mode", ["deselected", "skipped"])
-def test_shell_gate_rejects_successful_pytest_without_containment(tmp_path, mode):
+def test_shell_gate_rejects_successful_pytest_without_containment(tmp_path, mode, script, done):
     env = _environment()
     if mode == "deselected":
         env["PYTEST_ADDOPTS"] = "-k missing_system_path"
@@ -36,7 +43,7 @@ def test_shell_gate_rejects_successful_pytest_without_containment(tmp_path, mode
         env["PYTHONPATH"] = os.pathsep.join((str(tmp_path), env["PYTHONPATH"]))
         env["PYTEST_PLUGINS"] = "omit_containment"
     result = subprocess.run(
-        ["bash", "ci/assert_sandbox_tested.sh"],
+        ["bash", script],
         cwd=_ROOT,
         env=env,
         capture_output=True,
@@ -44,7 +51,37 @@ def test_shell_gate_rejects_successful_pytest_without_containment(tmp_path, mode
         timeout=60,
     )
     assert result.returncode != 0, result.stdout + result.stderr
-    assert "containment tests ran." not in result.stdout
+    assert done not in result.stdout
+
+
+def test_the_macos_gate_names_every_seatbelt_test():
+    """A test added to test_sandbox_darwin.py without a line in the gate could
+    skip in CI unnoticed; one removed would fail the gate as 'not executed'."""
+
+    def run(*argv):
+        return subprocess.run(
+            [sys.executable, *argv],
+            cwd=_ROOT,
+            env=_environment(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        ).stdout.splitlines()
+
+    collected = {
+        line
+        for line in run("-m", "pytest", "--collect-only", "tests/test_sandbox_darwin.py")
+        if "::" in line
+    }
+    assert collected
+    gate = "from ci.darwin_containment_gate import REQUIRED_NODEIDS; print(*REQUIRED_NODEIDS, sep='\\n')"
+    required = set(run("-c", gate))
+    assert {node for node in required if "test_sandbox_darwin.py" in node} == collected
+    assert {node for node in required if "test_sandbox_darwin.py" not in node} == {
+        "tests/test_sandbox.py::test_a_file_inside_the_workdir_is_readable",
+        "tests/test_sandbox.py::test_a_file_outside_the_workdir_is_not_readable",
+    }
 
 
 @pytest.mark.parametrize(

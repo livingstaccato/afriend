@@ -17,12 +17,15 @@ REQUIRED_NODEIDS = (
 )
 
 
-class _ContainmentEvidence:
-    def __init__(self) -> None:
+class ContainmentEvidence:
+    """Fails the session unless every node in `required` passed all phases."""
+
+    def __init__(self, required: tuple[str, ...]) -> None:
+        self.required = required
         self.reports: dict[str, list[tuple[str, str, bool]]] = defaultdict(list)
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        if report.nodeid in REQUIRED_NODEIDS:
+        if report.nodeid in self.required:
             self.reports[report.nodeid].append(
                 (report.when, report.outcome, hasattr(report, "wasxfail"))
             )
@@ -34,7 +37,7 @@ class _ContainmentEvidence:
             ("call", "passed", False),
             ("teardown", "passed", False),
         ]
-        missing = [node for node in REQUIRED_NODEIDS if self.reports[node] != required]
+        missing = [node for node in self.required if self.reports[node] != required]
         if missing:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
             terminal = session.config.pluginmanager.get_plugin("terminalreporter")
@@ -47,4 +50,4 @@ class _ContainmentEvidence:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.pluginmanager.register(_ContainmentEvidence(), "containment-evidence")
+    config.pluginmanager.register(ContainmentEvidence(REQUIRED_NODEIDS), "containment-evidence")
