@@ -108,11 +108,43 @@ nothing about the claim's merit. `discarded` is only possible after working judg
 | `--max-calls` | derived: `ceil(friends × max-rounds × iterations × 1.5)` |
 | `--max-wall-clock` | `7200` (seconds) |
 | `--max-loop-iterations` | `5` (`loop` only; a maximum of five iterations) |
+| `--max-tokens` | none, unless a profile or user configuration sets one |
 
 `--max-calls` is derived from your roster rather than fixed, so adding a
 friend does not make the default configuration trip its own ceiling. Hitting
 any ceiling is `budget-exhausted`: the run stops, says so in the report, and
 exits `11` — it has neither converged nor cleared anything.
+
+### Token budget
+
+`--max-tokens N` caps the tokens a run spends. A CLI reports its usage only
+when it finishes, so a call in flight cannot be stopped by the budget
+(`--timeout` stays the backstop for a runaway friend). Instead, before each
+round the run adds the tokens spent so far to that round's estimate, and does
+not start a round that would take it past `N`: the run stops with exit `11`,
+`stop_reason` and `ceiling_hit` `max-tokens`, and the downgrade names the
+round, the spend and the estimate. A resume keeps the budget the run started
+with and counts the tokens the halted process already spent.
+
+The estimate for each friend is, first that applies: for a critique round, the
+history estimate the startup roster prints (the median of that friend's past
+round-1 runs); that friend's own tokens per call so far in this run; this
+run's tokens per call so far. With none of them — the first round of a run on
+a machine with no history — the round is not refused, and `run.json` and the
+report record that the check had no estimate.
+
+The budget comes from, in order: `--max-tokens`, the profile's `max_tokens`
+(`afriend profiles create NAME --max-tokens N`), then user configuration
+(`afriend providers set-run-max-tokens N`). `afriend providers set-max-tokens
+NAME N` also caps each friend of provider `NAME` at `N` tokens per run: once a
+friend has used its cap it is not dispatched again this run, and the skip is a
+recorded downgrade. Both live in user configuration only, never in the
+reviewed repository. `afriend doctor`, the bare `afriend` home screen,
+`run.json` (`token_budget`) and `report.md` show the effective budget.
+
+Tokens, not money: afriend has no pricing data. A friend whose CLI reports no
+usage, or only part of it (kimi, some opencode runs), counts what it did
+report; the spent total is then labelled as an estimate.
 
 ## Gate
 
@@ -434,6 +466,10 @@ afriend providers set-ports pi 8080       # extra outbound ports for one provide
 afriend providers set-default-ports 3128  # ... or for every provider
 afriend providers clear-ports pi
 afriend providers clear-default-ports
+afriend providers set-max-tokens pi 1500000  # cap each pi friend per run
+afriend providers clear-max-tokens pi
+afriend providers set-run-max-tokens 3000000 # every run's --max-tokens
+afriend providers clear-run-max-tokens
 ```
 
 Ports are the outbound TCP ports an OS-confined friend may connect to, beyond
@@ -573,7 +609,7 @@ the runner cannot know what an unvalidated flag re-enabled. Use the `=` form:
 **There is no `--max-spend-usd`.** Bounding spend in dollars needs per-CLI
 cost reporting nobody has captured, and a flag that silently never fires is
 worse than none — you would set it and believe you were protected. Use
-`--max-calls`, which is derived from your roster and actually enforced.
+`--max-tokens` or `--max-calls`, which are actually enforced.
 
 ### Token usage
 
@@ -657,7 +693,7 @@ every command in this build:
 | `2` | usage/config error | `afriend doctor` when a plain `afriend run` would refuse its roster as a usage or authority error (for example a roster naming an ungranted `uncontrolled` provider); a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
 | `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when a plain `afriend run` would find no usable friend in its effective roster |
 | `10` | needs orchestrator | `--merge orchestrator` halting for merge adjudication; resume with `afriend run --resume` |
-| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, or `--max-loop-iterations` |
+| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations` |
 | `12` | below quorum | `--require-friends N` set, and fewer than `N` friends produced a usable answer this run |
 
 A ceiling outranks every outcome below it, quorum included: a truncated run

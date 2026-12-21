@@ -1,0 +1,310 @@
+"""Token ceilings (#22): a run's `--max-tokens` and each provider's per-friend cap.
+
+A friend's CLI reports its usage only when it finishes, so an in-flight call
+cannot be stopped by a token budget -- `--timeout` stays the backstop for
+that. What the budget can do is refuse to START a round that would cross it.
+Before each round the run compares the tokens spent so far plus that round's
+estimate against `--max-tokens`; a round that would not fit is not
+dispatched, and the run stops with exit 11 and `max-tokens` as its ceiling,
+exactly like `--max-calls`.
+
+The estimate for one friend in the next round, first that applies:
+
+* the critique round only: the history estimate the startup roster prints
+  (estimate.py), the median of past round-1 runs of the same friend;
+* that friend's own tokens per call so far in this run;
+* this run's tokens per call so far, over every friend that reported.
+
+With none of them -- the first round of a run with no history -- there is
+no estimate. The round is not refused (that would refuse every first run on
+a new machine), and the check is recorded as having had no estimate, in
+run.json and the report.
+
+The per-friend cap comes from user configuration only (`afriend providers
+set-max-tokens NAME N`), never from the reviewed repository. Each friend of
+that provider has its own cap: once a friend has used it, the repeat tracker
+disables it with a `token budget:` reason, so it is not dispatched again
+this run, the skip is audited like any disabled friend, and the disabling
+survives a resume with the rest of the tracker.
+
+Tokens, not money: afriend has no pricing data. A friend whose CLI reported
+no usage, or only part of it (`total_tokens` unknown), counts what it did
+report and makes the spent total an estimate, labelled incomplete.
+"""
+
+import argparse
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .adapters import FriendSpec
+from .failures import TOKEN_CAP_PREFIX
+from .reportescape import _escape_cell as escape_cell, _sanitize_display as sanitize
+
+if TYPE_CHECKING:
+    from .failures import RepeatTracker
+    from .providerconfig import ProviderPolicy
+
+# Checks kept in run.json: one per round is a handful for any real run, and a
+# bound keeps a long loop from growing metadata without limit.
+MAX_CHECKS = 64
+NO_ESTIMATE = "no estimate"
+
+
+def resolve_run_budget(args: argparse.Namespace, policy: "ProviderPolicy") -> None:
+    """Settle a fresh run's token budget on `args`, where run.json freezes it.
+
+    Precedence: `--max-tokens`, then the profile's `max_tokens` (the profile
+    resolution already applied it and named itself as the source), then the
+    user configuration's `run_max_tokens`, then none. The per-friend caps are
+    the user configuration's alone. A resumed run keeps what it saved.
+    """
+    if getattr(args, "_resume_dir", None) is not None:
+        return
+    if getattr(args, "max_tokens", None) is not None:
+        if getattr(args, "max_tokens_source", None) is None:
+            args.max_tokens_source = "--max-tokens"
+    elif policy.run_max_tokens is not None:
+        args.max_tokens = policy.run_max_tokens
+        args.max_tokens_source = "user config"
+    else:
+        args.max_tokens_source = None
+    args.provider_max_tokens = policy.token_caps() or None
+
+
+def describe_budget(max_tokens: int | None, source: str | None, caps: Mapping[str, int]) -> str:
+    """One line for doctor, the home screen and the report."""
+    run = f"{max_tokens:,} tokens per run ({source})" if max_tokens else "no run token budget"
+    if not caps:
+        return f"{run}; no per-friend caps"
+    each = ", ".join(f"{name} {cap:,}" for name, cap in sorted(caps.items()))
+    return f"{run}; per-friend caps: {each}"
+
+
+def row_tokens(row: Mapping[str, Any]) -> tuple[int, bool]:
+    """Tokens one friend row reported, and whether that count is complete."""
+    found = row.get("usage")
+    if type(found) is not dict:
+        return 0, False
+    total = found.get("total_tokens")
+    if type(total) is int and total >= 0:
+        return total, True
+    parts = (found.get("input_tokens"), found.get("output_tokens"))
+    return sum(part for part in parts if type(part) is int and part >= 0), False
+
+
+def _skipped(row: Mapping[str, Any]) -> bool:
+    status = row.get("status")
+    return isinstance(status, str) and status.startswith("skipped: ")
+
+
+@dataclass
+class TokenLedger:
+    """What a run has spent in tokens, and the ceilings it spends against."""
+
+    max_tokens: int | None = None
+    # Where max_tokens came from: "--max-tokens", "profile NAME", "user config".
+    source: str | None = None
+    # Provider name -> per-friend cap, frozen from user config at run start.
+    provider_caps: dict[str, int] = field(default_factory=dict)
+    # Friend name -> the history estimate for its critique round.
+    critique_estimates: dict[str, int] = field(default_factory=dict)
+    spent: int = 0
+    by_friend: dict[str, int] = field(default_factory=dict)
+    # Calls whose usage was reported, per friend: the denominator of an average.
+    reported_calls: dict[str, int] = field(default_factory=dict)
+    incomplete: set[str] = field(default_factory=set)
+    # Friend name -> provider, so the payload can show each friend's cap.
+    friend_cli: dict[str, str] = field(default_factory=dict)
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    _seen: set[tuple[str, object]] = field(default_factory=set)
+
+    @property
+    def complete(self) -> bool:
+        return not self.incomplete
+
+    def spend(self, rows: Iterable[Mapping[str, Any]]) -> None:
+        """Charge every row not charged before; offering a row twice is harmless."""
+        for row in rows:
+            name = row.get("name")
+            if not isinstance(name, str) or _skipped(row):
+                continue
+            identity = (name, row.get("round"))
+            if identity in self._seen:
+                continue
+            self._seen.add(identity)
+            if isinstance(row.get("cli"), str):
+                self.friend_cli[name] = str(row["cli"])
+            tokens, complete = row_tokens(row)
+            self.spent += tokens
+            self.by_friend[name] = self.by_friend.get(name, 0) + tokens
+            if type(row.get("usage")) is dict:
+                self.reported_calls[name] = self.reported_calls.get(name, 0) + 1
+            if not complete:
+                self.incomplete.add(name)
+
+    def _per_call(self, name: str | None = None) -> float | None:
+        if name is not None:
+            calls = self.reported_calls.get(name, 0)
+            return self.by_friend.get(name, 0) / calls if calls else None
+        calls = sum(self.reported_calls.values())
+        reported = sum(self.by_friend[n] for n in self.reported_calls)
+        return reported / calls if calls else None
+
+    def estimate(
+        self, specs: Sequence[FriendSpec], *, critique: bool
+    ) -> tuple[int | None, list[str]]:
+        """The next round's tokens, and the friends it has no estimate for."""
+        run_average = self._per_call()
+        total = 0.0
+        known = False
+        missing: list[str] = []
+        for spec in specs:
+            value: float | None = self.critique_estimates.get(spec.name) if critique else None
+            if value is None:
+                value = self._per_call(spec.name)
+            if value is None:
+                value = run_average
+            if value is None:
+                missing.append(spec.name)
+                continue
+            total += value
+            known = True
+        return (round(total) if known else None), missing
+
+    def check(self, specs: Sequence[FriendSpec], label: str, *, critique: bool) -> str | None:
+        """Why the round `label` must not start, or None when it may."""
+        if self.max_tokens is None or not specs:
+            return None
+        estimate, missing = self.estimate(specs, critique=critique)
+        entry: dict[str, Any] = {
+            "before": label,
+            "spent": self.spent,
+            "estimate": estimate,
+            "calls": len(specs),
+        }
+        if missing and estimate is not None:
+            entry["without_estimate"] = sorted(missing)
+        reason = None
+        if self.spent >= self.max_tokens:
+            reason = (
+                f"--max-tokens={self.max_tokens} reached before {label} ({self.spent} tokens spent)"
+            )
+        elif estimate is not None and self.spent + estimate > self.max_tokens:
+            reason = (
+                f"--max-tokens={self.max_tokens} reached before {label} "
+                f"({self.spent} tokens spent, ~{estimate} estimated for its "
+                f"{len(specs)} calls)"
+            )
+        entry["result"] = "stopped" if reason else ("ok" if estimate is not None else NO_ESTIMATE)
+        self.checks = [*self.checks, entry][-MAX_CHECKS:]
+        return reason
+
+    def cap_for(self, spec: FriendSpec) -> int | None:
+        return self.provider_caps.get(spec.cli)
+
+    def disable_capped(self, specs: Sequence[FriendSpec], tracker: "RepeatTracker | None") -> None:
+        """Disable each friend that has used its provider's per-friend cap."""
+        if tracker is None:
+            return
+        for spec in specs:
+            self.friend_cli[spec.name] = spec.cli
+            cap = self.cap_for(spec)
+            used = self.by_friend.get(spec.name, 0)
+            if cap is None or used < cap or tracker.is_disabled(spec.name):
+                continue
+            tracker.disable(
+                spec.name,
+                f"{TOKEN_CAP_PREFIX} {spec.name} used {used:,} of its {cap:,}-token cap "
+                f"(`afriend providers set-max-tokens {spec.cli}`)",
+            )
+
+    def payload(self) -> dict[str, Any]:
+        """run.json's `token_budget`."""
+        names = sorted(set(self.by_friend) | set(self.incomplete))
+        caps = {name: self.provider_caps.get(self.friend_cli.get(name, "")) for name in names}
+
+        def capped(name: str) -> bool:
+            cap = caps[name]
+            return cap is not None and self.by_friend.get(name, 0) >= cap
+
+        return {
+            "max_tokens": self.max_tokens,
+            "source": self.source,
+            "spent_tokens": self.spent,
+            "complete": self.complete,
+            "incomplete_friends": sorted(self.incomplete),
+            "provider_caps": dict(sorted(self.provider_caps.items())),
+            "friends": {
+                name: {
+                    "spent": self.by_friend.get(name, 0),
+                    "cap": caps[name],
+                    "capped": capped(name),
+                }
+                for name in names
+            },
+            "checks": list(self.checks),
+        }
+
+
+def _cell(value: object) -> str:
+    return escape_cell(sanitize(str(value), single_line=True))
+
+
+def _check_line(check: Mapping[str, Any]) -> str:
+    spent = check.get("spent")
+    estimate = check.get("estimate")
+    before = _cell(check.get("before", "?"))
+    spent_text = f"{spent:,}" if type(spent) is int else "?"
+    if estimate is None:
+        return (
+            f"- before {before}: {spent_text} spent; **no estimate** (no history for "
+            "these friends and nothing spent yet), so the round was not checked"
+        )
+    result = "stopped the run" if check.get("result") == "stopped" else "dispatched"
+    line = f"- before {before}: {spent_text} spent + ~{estimate:,} estimated: {result}"
+    missing = check.get("without_estimate")
+    if isinstance(missing, list) and missing:
+        line += f" (no estimate for {_cell(', '.join(map(str, missing)))}; counted as 0)"
+    return line
+
+
+def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
+    """report.md's token budget section: the effective budget, what was
+    spent against it, and each check made before a round."""
+    budget = run_meta.get("token_budget")
+    if not isinstance(budget, dict):
+        return []
+    max_tokens = budget.get("max_tokens")
+    caps = budget.get("provider_caps") or {}
+    spent = budget.get("spent_tokens", 0)
+    lines = ["## Token budget", ""]
+    if type(max_tokens) is int:
+        lines.append(
+            f"Run budget: **{max_tokens:,} tokens** ({_cell(budget.get('source') or 'unknown')}); "
+            f"{spent:,} spent."
+        )
+    else:
+        lines.append(f"No token budget was set for this run; {spent:,} tokens spent.")
+    if isinstance(caps, dict) and caps:
+        each = ", ".join(f"{_cell(name)} {cap:,}" for name, cap in sorted(caps.items()))
+        lines.append(f"Per-friend caps from user configuration: {each}.")
+    incomplete = budget.get("incomplete_friends") or []
+    if incomplete:
+        lines.append(
+            f"Estimated: {_cell(', '.join(map(str, incomplete)))} reported no or partial "
+            "usage, so the spent total counts only what was reported."
+        )
+    capped = [
+        name
+        for name, row in sorted((budget.get("friends") or {}).items())
+        if isinstance(row, dict) and row.get("capped")
+    ]
+    if capped:
+        lines.append(f"Reached their per-friend cap: {_cell(', '.join(capped))}.")
+    checks = budget.get("checks") or []
+    if checks:
+        lines.extend(["", "Checks before each round:", ""])
+        lines.extend(_check_line(check) for check in checks if isinstance(check, dict))
+    lines.append("")
+    return lines

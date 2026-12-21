@@ -115,6 +115,7 @@ def planned_run(found: dict[str, Any]) -> dict[str, Any]:
         "downgrades": list(check["downgrades"]),
         "egress": network["egress"],
         "ports": list(network["base_ports"]) + list(network["default_ports"]),
+        "token_budget": check.get("token_budget"),
     }
 
 
@@ -184,6 +185,8 @@ def _run_lines(plan: dict[str, Any]) -> list[str]:
         f"roster {plan['roster_source'] or 'discovery'} · egress {plan['egress']}, ports {ports}"
     )
     lines += _wrap(meta, "  ")
+    if plan.get("token_budget"):
+        lines += _wrap(f"token budget: {plan['token_budget']['summary']}", "  ")
     for note in plan["downgrades"]:
         lines += _wrap(f"note: {note}", "    ", "  ")
     return lines
@@ -249,6 +252,7 @@ def unsurveyed(problem: AfError) -> dict[str, Any]:
             "downgrades": [],
             "egress": None,
             "ports": [],
+            "token_budget": None,
         },
         "commands": [{"usage": usage, "description": text} for usage, text in HOME_COMMANDS],
         "next": "fix the problem above, then afriend doctor",

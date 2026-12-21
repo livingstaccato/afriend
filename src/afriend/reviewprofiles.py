@@ -45,6 +45,7 @@ SAFE_FIELDS: Final[frozenset[str]] = frozenset(
         "max_calls",
         "max_wall_clock",
         "max_loop_iterations",
+        "max_tokens",
         "qualification_policy",
         "judging_effort",
         "critique_tool_budget",

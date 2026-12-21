@@ -18,7 +18,7 @@ import sys
 import threading
 from typing import Any
 
-from .. import grants, netpolicy, providerconfig, roundcontrols
+from .. import grants, netpolicy, providerconfig, roundcontrols, tokenbudget
 from ..adapters import Adapter, FriendSpec, load_adapters, validate_effort
 from ..authority import AuthorityPolicy, enforce_extra_args
 from ..paths import ADAPTER_DIR
@@ -58,6 +58,7 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
     """
     registry = load_adapters(ADAPTER_DIR)
     provider_policy = providerconfig.load(registry)
+    tokenbudget.resolve_run_budget(args, provider_policy)
     # This run's flags plus the operator's standing grants (grants.py).
     authority_policy = grants.effective_policy(args, registry, provider_policy)
     if getattr(args, "_resume_authority_policy", None) is not None:

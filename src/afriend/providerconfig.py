@@ -10,6 +10,11 @@ the operator's standing grant of that provider's own MCP servers, plugins and
 tools -- what `run --allow-external-tools=NAME` grants for one run. It lives
 here for the same reason: neither the reviewed repository nor a host agent
 can write it.
+
+`max_tokens` (per provider) caps each of that provider's friends at that many
+tokens per run, and `run_max_tokens` is every run's `--max-tokens` unless a
+flag or the profile sets one (see tokenbudget). Here for the same reason
+again: a repository under review must not be able to lift a spending limit.
 """
 
 from collections.abc import Iterable, Iterator, Mapping
@@ -24,8 +29,10 @@ from .trust import MODEL_RE
 
 CONFIG_VERSION = 1
 _TOP_LEVEL_KEYS = frozenset({"version", "providers"})
-_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"default_ports"})
-_PROVIDER_KEYS = frozenset({"enabled", "model", "ports", "allow_external_tools"})
+_OPTIONAL_TOP_LEVEL_KEYS = frozenset({"default_ports", "run_max_tokens"})
+_PROVIDER_KEYS = frozenset({"enabled", "model", "ports", "allow_external_tools", "max_tokens"})
+# The largest integer JSON consumers read exactly.
+_MAX_TOKENS_VALUE = 2**53 - 1
 _NO_VALUE = object()
 MAX_PROVIDER_CONFIG_BYTES = 256 * 1024
 
@@ -36,12 +43,18 @@ class ProviderSetting:
     model: str | None = None
     ports: tuple[int, ...] | None = None
     allow_external_tools: bool = False
+    max_tokens: int | None = None
 
 
 @dataclass(frozen=True)
 class ProviderPolicy:
     providers: dict[str, ProviderSetting]
     default_ports: tuple[int, ...] = ()
+    run_max_tokens: int | None = None
+
+    def token_caps(self) -> dict[str, int]:
+        """Provider -> per-friend token cap, for every provider that has one."""
+        return {name: s.max_tokens for name, s in sorted(self.providers.items()) if s.max_tokens}
 
     def net_ports(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
         """(provider-or-"*", ports) pairs, the shape AuthorityPolicy carries."""
@@ -89,6 +102,14 @@ def _validate_ports(path: Path, field: str, ports: object) -> tuple[int, ...] | 
     if any(isinstance(port, bool) or not isinstance(port, int) for port in ports):
         raise _invalid(path, field, "ports must be integers from 1 to 65535", got=ports)
     return netpolicy.normalize_ports(ports, source=f"{path}: {field}")
+
+
+def _validate_tokens(path: Path, field: str, value: object) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or not 0 < value <= _MAX_TOKENS_VALUE:
+        raise _invalid(path, field, "must be null or a positive integer", got=value)
+    return value
 
 
 def load(known: Iterable[str], env: Mapping[str, str] | None = None) -> ProviderPolicy:
@@ -150,10 +171,15 @@ def load(known: Iterable[str], env: Mapping[str, str] | None = None) -> Provider
         if not isinstance(grant, bool):
             raise _invalid(path, f"{field}.allow_external_tools", "must be a boolean", got=grant)
         settings[name] = ProviderSetting(
-            enabled=enabled, model=model, ports=ports, allow_external_tools=grant
+            enabled=enabled,
+            model=model,
+            ports=ports,
+            allow_external_tools=grant,
+            max_tokens=_validate_tokens(path, f"{field}.max_tokens", raw_setting.get("max_tokens")),
         )
     default_ports = _validate_ports(path, "default_ports", data.get("default_ports"))
-    return ProviderPolicy(settings, default_ports or ())
+    run_tokens = _validate_tokens(path, "run_max_tokens", data.get("run_max_tokens"))
+    return ProviderPolicy(settings, default_ports or (), run_tokens)
 
 
 def setting_payload(setting: ProviderSetting) -> dict[str, object]:
@@ -162,6 +188,8 @@ def setting_payload(setting: ProviderSetting) -> dict[str, object]:
         payload["ports"] = list(setting.ports)
     if setting.allow_external_tools:
         payload["allow_external_tools"] = True
+    if setting.max_tokens is not None:
+        payload["max_tokens"] = setting.max_tokens
     return payload
 
 
@@ -174,6 +202,8 @@ def _payload(policy: ProviderPolicy) -> dict[str, object]:
     }
     if policy.default_ports:
         payload["default_ports"] = list(policy.default_ports)
+    if policy.run_max_tokens is not None:
+        payload["run_max_tokens"] = policy.run_max_tokens
     return payload
 
 
@@ -269,4 +299,29 @@ def set_external_tools(
         policy = load(known_names, env)
         settings = dict(policy.providers)
         settings[name] = replace(policy.setting(name), allow_external_tools=allowed)
+        _write_locked(replace(policy, providers=settings), env)
+
+
+def set_max_tokens(
+    name: str | None,
+    tokens: int | None,
+    *,
+    known: Iterable[str],
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Set (or, with None, clear) one provider's per-friend token cap, or with
+    `name` None the run default `run_max_tokens`."""
+    known_names = set(known)
+    path = config_path(env)
+    if name is not None:
+        _known_provider(name, known_names, path)
+    field = "run_max_tokens" if name is None else f"providers.{name}.max_tokens"
+    validated = _validate_tokens(path, field, tokens)
+    with _update_lock(env):
+        policy = load(known_names, env)
+        if name is None:
+            _write_locked(replace(policy, run_max_tokens=validated), env)
+            return
+        settings = dict(policy.providers)
+        settings[name] = replace(policy.setting(name), max_tokens=validated)
         _write_locked(replace(policy, providers=settings), env)

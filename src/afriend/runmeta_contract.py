@@ -60,6 +60,12 @@ _RESUMABLE_ARGS = (
     "qualification_policy",
     "judging_effort",
     "critique_tool_budget",
+    # The token budget (#22), frozen with its source and the per-friend caps
+    # user configuration held at the start: a resume keeps the budget the
+    # run began under rather than re-reading configuration mid-run.
+    "max_tokens",
+    "max_tokens_source",
+    "provider_max_tokens",
 )
 
 # Invocation-local authority grants are recorded for audit and continuity,
@@ -83,6 +89,7 @@ _OPTIONAL_STRINGS = {
     "roster",
     "qualification_policy",
     "judging_effort",
+    "max_tokens_source",
 }
 _STRING_SETTINGS = {"mode", "merge"}
 _BOOL_SETTINGS = {"attributed", "keep"}
@@ -93,6 +100,7 @@ _OPTIONAL_INTS = {
     "max_calls",
     "require_friends",
     "critique_tool_budget",
+    "max_tokens",
 }
 _INT_SETTINGS = {
     "timeout",
@@ -146,6 +154,17 @@ def _validate_saved_setting(name: str, value: object) -> None:
     ):
         raise _resume_type_error(name, value)
     if name in _INT_SETTINGS and (isinstance(value, bool) or not isinstance(value, int)):
+        raise _resume_type_error(name, value)
+    if (
+        name == "provider_max_tokens"
+        and value is not None
+        and (
+            not isinstance(value, dict)
+            or not all(
+                isinstance(key, str) and type(cap) is int and cap > 0 for key, cap in value.items()
+            )
+        )
+    ):
         raise _resume_type_error(name, value)
     choices: tuple[str, ...] | None = None
     if name == "mode":

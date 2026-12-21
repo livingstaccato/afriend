@@ -25,6 +25,7 @@ _POSITIVE_SETTINGS = frozenset(
         "max_rounds",
         "max_wall_clock",
         "max_loop_iterations",
+        "max_tokens",
     }
 )
 

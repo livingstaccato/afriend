@@ -313,6 +313,9 @@ _JUDGEMENTS = {
     "judge_theme_variant": lambda: _judge("upheld"),
     "judge_theme_new_late": lambda: _judge("upheld"),
     "judge_uphold": lambda: _judge("upheld"),
+    # Upholds like judge_uphold, and reports token usage on every call, in
+    # critique and judging alike (the token budget, #22).
+    "judge_usage": lambda: _judge("upheld"),
     # The right verdict objects in the wrong container: a bare list, as a
     # real judge once returned. Salvage must accept it and say so.
     # (No shared prefix with judge_uphold.)
@@ -428,6 +431,9 @@ def main() -> int:
             _theme_finding(mode)
         else:
             _own_finding()
+        if mode.startswith("judge_usage"):
+            usage = {"input_tokens": 1500, "cache_read_tokens": 0, "output_tokens": 250}
+            print(json.dumps({"type": "fake.usage", "usage": usage}))
         return 0
 
     if mode == "hang":

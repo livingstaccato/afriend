@@ -30,6 +30,7 @@ from ..snapshots import (
     resume_frozen_artifact,
     select_snapshot,
 )
+from ..tokenbudget import TokenLedger
 from .critique import run_critique
 from .crossexam import run_rounds
 from .environment import (
@@ -167,18 +168,42 @@ def _initialize_store_inputs(
 
 
 def _announce_estimates(
-    setup: RunSetup, specs: list[FriendSpec], artifact_text: str, store: RunStore
-) -> None:
-    """Print each friend's predicted token usage (#7); informational only.
+    setup: RunSetup,
+    specs: list[FriendSpec],
+    artifact_text: str,
+    store: RunStore,
+    *,
+    budgeted: bool = False,
+) -> dict[str, int]:
+    """Print each friend's predicted token usage (#7), and return the
+    estimates a token budget checks the critique round against (#22).
 
-    Skipped when progress is off, so a quiet run does not scan history.
+    Skipped when progress is off and no budget needs it, so a quiet,
+    unbudgeted run does not scan history.
     """
+    if not (setup.reporter.enabled or budgeted):
+        return {}
+    estimates = roster_estimates(
+        specs, len(artifact_text.encode("utf-8")), store.root, exclude=store.run_dir.name
+    )
     if setup.reporter.enabled:
-        setup.reporter.token_estimates(
-            roster_estimates(
-                specs, len(artifact_text.encode("utf-8")), store.root, exclude=store.run_dir.name
-            )
-        )
+        setup.reporter.token_estimates(estimates)
+    return {e.name: e.tokens for e in estimates if e.tokens is not None}
+
+
+def _token_ledger(
+    args: argparse.Namespace, estimates: dict[str, int], resume_meta: dict[str, Any] | None
+) -> TokenLedger:
+    """The run's token budget, charged with what a halted process already spent."""
+    ledger = TokenLedger(
+        max_tokens=getattr(args, "max_tokens", None),
+        source=getattr(args, "max_tokens_source", None),
+        provider_caps=dict(getattr(args, "provider_max_tokens", None) or {}),
+        critique_estimates=estimates,
+    )
+    if resume_meta is not None:
+        ledger.spend(row for row in resume_meta.get("friends", []) if isinstance(row, dict))
+    return ledger
 
 
 def _prepare_run_context(
@@ -273,7 +298,9 @@ def _prepare_run_context(
         ),
         qualification=setup.resolved.qualification,
     )
-    _announce_estimates(setup, specs, artifact_text, store)
+    estimates = _announce_estimates(
+        setup, specs, artifact_text, store, budgeted=getattr(args, "max_tokens", None) is not None
+    )
     setup.reporter.run_started(
         args.mode,
         str(getattr(args, "profile", None) or "none"),
@@ -296,6 +323,7 @@ def _prepare_run_context(
         calls=int(getattr(args, "_resume_spent_calls", 0)),
         started=run_started,
         prior_elapsed_s=float(getattr(args, "_resume_active_elapsed_s", 0.0)),
+        tokens=_token_ledger(args, estimates, resume_meta),
     )
     unreachable = warn_if_unreachable(len(specs), args.max_rounds, budget.max_calls, max_iterations)
     if unreachable:
