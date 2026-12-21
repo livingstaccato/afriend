@@ -637,7 +637,8 @@ def main() -> int:
                 "reasoning_tokens": 20,
             },
         ):
-            print(json.dumps({"type": "fake.usage", "usage": step}))
+            # The model the CLI reports, as reportedmodel.FAKE_SPEC reads it.
+            print(json.dumps({"type": "fake.usage", "usage": step, "model": "fake-model-1"}))
         return 0
     if mode == "usage_zero":
         MODES["good"]()

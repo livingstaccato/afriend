@@ -17,6 +17,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from .. import reportedmodel
 from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import DENY_ALL, AuthorityPolicy
 from ..dispatch import argv_size_warning
@@ -320,6 +321,7 @@ def _record_round_results(
                 transport,
                 provider_policy,
                 usage_spec=spec_for(spec.cli, registry),
+                model_spec=reportedmodel.spec_for(spec.cli, registry),
                 effort_report=effort_report_for(spec.cli, registry),
             )
         )

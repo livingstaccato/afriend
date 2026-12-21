@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 from typing import Any
 
-from . import __version__
+from . import __version__, reportedmodel
 from .claimschema import SEVERITIES
 from .commands import status
 from .errors import UsageError
@@ -219,10 +219,15 @@ def _friend(
         outcome = "ok"
     # The model a friend last ran with, else the one its roster entry named.
     models = [row.get("model") for row in reversed(rows)] + [entry.get("model")]
+    # What its CLI said it ran: None when no row recorded it (older runs).
+    recorded = [found for row in rows if (found := reportedmodel.models_of(row)) is not None]
     return {
         "label": label,
         "provider": provider if isinstance(provider, str) else None,
         "model": next((model for model in models if isinstance(model, str)), None),
+        "reported_models": _unique(name for found in recorded for name in found)
+        if recorded
+        else None,
         "lens": lens,
         "status": outcome,
         "failed_rounds": sorted(
@@ -320,8 +325,10 @@ def _finding(
     judging: bool,
     resolution: Resolution | None,
     snapshots: list[dict[str, object]],
+    friend_models: dict[str, list[str]],
 ) -> dict[str, object]:
     friends, amended_by = _authors(claim, state, labels)
+    reported = {label: friend_models[label] for label in friends if friend_models.get(label)}
     location = parse_location(claim.location)
     index = _snapshot_index(claim.round, snapshots)
     placed = (
@@ -332,6 +339,7 @@ def _finding(
     return {
         "id": claim.id,
         "friends": friends,
+        "friend_models": reported,
         "amended_by": amended_by,
         "round": claim.round,
         "snapshot_index": index,
@@ -380,6 +388,11 @@ def build_export(run_dir: Path, *, root: Path) -> dict[str, object]:
     claim_states = status._claim_states(meta)
     resolutions = {resolution.claim_id: resolution for resolution in state.resolutions}
     labels = _labels(meta)
+    friends = _friends(meta)
+    friend_models: dict[str, list[str]] = {}
+    for friend in friends:
+        if isinstance(friend["reported_models"], list) and friend["reported_models"]:
+            friend_models.setdefault(str(friend["label"]), friend["reported_models"])
     snapshot, snapshots = _snapshots(meta)
     by_state: Counter[str] = Counter()
     by_severity: Counter[str] = Counter()
@@ -399,6 +412,7 @@ def build_export(run_dir: Path, *, root: Path) -> dict[str, object]:
                 judging=judging,
                 resolution=resolutions.get(claim.id),
                 snapshots=snapshots,
+                friend_models=friend_models,
             )
         )
     findings.sort(key=_order)
@@ -416,7 +430,7 @@ def build_export(run_dir: Path, *, root: Path) -> dict[str, object]:
             "by_state": _ranked(by_state, _STATE_RANK, _UNRANKED_STATE + 1),
             "by_severity": _ranked(by_severity, _SEVERITY_RANK, len(_SEVERITY_RANK)),
         },
-        "friends": _friends(meta),
+        "friends": friends,
         "summary_markdown": "",
         "findings": findings,
     }

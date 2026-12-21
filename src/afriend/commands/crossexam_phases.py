@@ -13,7 +13,7 @@ from pathlib import Path
 import threading
 from typing import TYPE_CHECKING
 
-from .. import verdicts as vd
+from .. import reportedmodel, verdicts as vd
 from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import AuthorityPolicy
 from ..ceilings import Budget, within_deadline
@@ -543,6 +543,7 @@ def _apply_round_results(
             transport,
             provider_policy,
             usage_spec=spec_for(spec.cli, registry),
+            model_spec=reportedmodel.spec_for(spec.cli, registry),
             effort_report=effort_report_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)

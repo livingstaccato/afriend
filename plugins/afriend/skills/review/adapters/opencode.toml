@@ -263,3 +263,9 @@ input = ["part.tokens.input", "part.tokens.cache.read", "part.tokens.cache.write
 cache_read = ["part.tokens.cache.read"]
 output = ["part.tokens.output", "part.tokens.reasoning"]
 reasoning = ["part.tokens.reasoning"]
+
+# None of the 90 opencode runs in the author's run store names a model in
+# `run --format json` output: its step_start/text/step_finish events carry
+# session, message and part ids, tokens and cost, never a model or provider id.
+[reported_model]
+unavailable = "opencode's --format json output names no model"

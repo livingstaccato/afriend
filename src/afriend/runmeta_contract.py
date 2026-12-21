@@ -19,6 +19,7 @@ from .guarantees import row_error as guarantees_row_error
 from .outcomes import MAX_JSON_SAFE_INTEGER
 from .presets import PRESETS
 from .readiness import can_be_host_provider
+from .reportedmodel import row_error as reported_model_error
 from .trust import validate_roster_entry
 from .usage import row_usage_error
 from .workspaceassets import normalize_workspace_asset_audits
@@ -512,7 +513,7 @@ def normalize_friend_rows(
             if type(item) is not list or any(type(entry) is not str for entry in item):
                 raise _friend_error(index, f"{field} must be a list of strings")
         # Optional: rows written before #6 recorded no usage, and must load.
-        usage_error = row_usage_error(row) or guarantees_row_error(row)
+        usage_error = row_usage_error(row) or guarantees_row_error(row) or reported_model_error(row)
         if usage_error is not None:
             raise _friend_error(index, usage_error)
         if "workspace_assets" in row:

@@ -389,8 +389,25 @@ def test_summary_names_failed_friends_when_nothing_found() -> None:
     assert "codex · security failed (round 1, 2)" in summary
     assert "gemini · design did not run" in summary
     assert "claude · perf failed" not in summary
-    assert "codex · security: provider `codex`, model `m-1`, **failed** in round 1, 2" in summary
+    assert (
+        "codex · security: provider `codex`, model `m-1`, reported model not recorded, "
+        "**failed** in round 1, 2"
+    ) in summary
     assert "|" not in summary.split("**Run details**")[0]
+
+
+def test_summary_and_body_name_the_model_each_cli_reported() -> None:
+    friend = _friend("pi · spec") | {"reported_models": ["kimi-k3-1-pro"]}
+    silent = _friend("opencode · ops") | {"reported_models": []}
+    summary = render_summary(_export([], friends=[friend, silent]))
+    assert "pi · spec: provider `pi`, model `m-1`, reported `kimi-k3-1-pro`" in summary
+    assert "opencode · ops: provider `opencode`, model `m-1`, no model reported" in summary
+    body = render_finding_body(
+        {"friends": ["pi · spec"], "friend_models": {"pi · spec": ["kimi-k3-1-pro"]}},
+        evidence="e",
+        failure_scenario="f",
+    )
+    assert "raised by **pi · spec (kimi-k3-1-pro)**" in body
 
 
 def test_summary_without_failures_is_not_alarming() -> None:

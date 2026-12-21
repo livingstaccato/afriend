@@ -24,7 +24,7 @@ import tempfile
 import threading
 from typing import Any
 
-from . import gitproc, guarantees, isolation, usage, worktreeledger
+from . import gitproc, guarantees, isolation, reportedmodel, usage, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -41,6 +41,7 @@ from .errors import AfError, UsageError
 from .failures import AUTH, QUOTA, RepeatTracker, auth_abort_message, classify, quota_downgrade
 from .outputcontrols import EffortReport
 from .progress import Progress, disabled
+from .reportedmodel import ModelSpec
 from .runstore import RunStore
 from .spawn import MAX_CAPTURE_BYTES, SpawnResult
 from .usage import UsageSpec
@@ -689,6 +690,7 @@ def persist_result(
     external_tool_policy: ExternalToolPolicy | None,
     usage_spec: UsageSpec | None = None,
     effort_report: EffortReport | None = None,
+    model_spec: ModelSpec | None = None,
 ) -> dict[str, Any]:
     """Write one friend's raw output, stderr and metadata; return its row.
 
@@ -735,7 +737,10 @@ def persist_result(
     token_usage = usage.row_fields(
         usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
     )
-    meta_text += usage.meta_lines(token_usage)
+    reported = reportedmodel.row_fields(
+        reportedmodel.source_text(model_spec, outcome.stdout, outcome.usage_log), model_spec
+    )
+    meta_text += usage.meta_lines(token_usage) + reportedmodel.meta_lines(reported)
     effort = outcome.dispatched_effort or spec.effort
     held = guarantees.row_fields(capability, effort, outcome.stdout, effort_report, token_usage)
     meta_text += guarantees.meta_line(held)
@@ -811,6 +816,7 @@ def persist_result(
         "diagnostics": diagnostics,
         "diagnostics_path": diagnostics_path,
         **token_usage,
+        **reported,
         **held,
     }
     if capability.workspace_assets:

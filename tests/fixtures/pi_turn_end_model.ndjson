@@ -1,0 +1,2 @@
+{"type":"turn_end","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"verda","model":"kimi-k3-1-pro","usage":{"input":3980,"output":112,"cacheRead":1216,"cacheWrite":0,"reasoning":56,"totalTokens":5308},"stopReason":"toolUse"},"toolResults":[]}
+{"type":"turn_end","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"verda","model":"kimi-k3-1-pro","usage":{"input":412,"output":96,"cacheRead":5184,"cacheWrite":0,"reasoning":40,"totalTokens":5692},"stopReason":"stop"},"toolResults":[]}

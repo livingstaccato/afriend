@@ -276,3 +276,12 @@ count_turns = true
 #     kimi-k3-1-pro at `off` whatever it is asked (its catalog entry says
 #     thinking: no), so whole runs saved about 5% -- under the 20% bar for a
 #     default. Opt in per run or profile with --judging-effort low.
+
+# The model pi names on every `turn_end`, as omp does: `message.model`
+# ("kimi-k3-1-pro" under provider "verda"; tests/fixtures/
+# pi_turn_end_model.ndjson, trimmed from a real run). The provider prefix a
+# roster requests (`verda/kimi-k3-1-pro`) is not part of it.
+[reported_model]
+match_field = "type"
+match = "turn_end"
+paths = ["message.model"]

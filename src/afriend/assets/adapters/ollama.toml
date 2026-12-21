@@ -84,3 +84,8 @@ remediation = "the endpoint requires authentication; ollama itself holds no cred
 [usage]
 input = ["prompt_eval_count"]
 output = ["eval_count"]
+
+# /api/generate answers with the model that served it at top level
+# (tests/fixtures/ollama_generate_schema_think.json: "qwen3:0.6b").
+[reported_model]
+paths = ["model"]

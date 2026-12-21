@@ -217,3 +217,16 @@ input = ["usage.input_tokens"]
 cache_read = ["usage.cached_input_tokens"]
 output = ["usage.output_tokens"]
 reasoning = ["usage.reasoning_output_tokens"]
+
+# `codex exec --json` stdout names no model. codex does write it to the
+# session rollout it keeps under CODEX_HOME --
+# sessions/YYYY/MM/DD/rollout-<time>-<thread_id>.jsonl, where each
+# `turn_context` event carries `payload.model` (read from a real codex_exec
+# rollout, tests/fixtures/codex_rollout_turn_context.jsonl). CodexRuntime
+# finds the rollout from the `thread.started` id on stdout and reads it
+# before the per-run CODEX_HOME is removed, keeping only the model.
+[reported_model]
+source = "session-log"
+match_field = "type"
+match = "turn_context"
+paths = ["payload.model"]

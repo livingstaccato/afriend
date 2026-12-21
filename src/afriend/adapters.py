@@ -23,6 +23,7 @@ from .cliserver import ServerDecl, parse as parse_server
 from .envelopes import Envelope, parse_envelope
 from .errors import UsageError
 from .outputcontrols import OutputControls, parse_output_controls
+from .reportedmodel import ModelSpec, parse_spec as parse_reported_model
 from .roundcontrols import RoundControls, parse_round_controls
 from .usage import UsageSpec, parse_usage
 from .workspaceassets import WorkspaceAsset, WorkspaceAssetAudit, parse_workspace_assets
@@ -172,6 +173,8 @@ class Adapter:
     # (see usage.py). None only for an Adapter built in code; every shipped
     # TOML declares one or the other.
     usage: UsageSpec | None = None
+    # Where its output names the model that answered (see reportedmodel.py).
+    reported_model: ModelSpec | None = None
     # Schema and effort routes other than a plain flag: effort read back from
     # the output, effort as a model variant, and HTTP request-body fields.
     controls: OutputControls = field(default_factory=OutputControls)
@@ -654,6 +657,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         structured_output=structured_output,
         envelope=parse_envelope(data.get("envelope")),
         usage=parse_usage(data.get("usage"), source=path),
+        reported_model=parse_reported_model(data.get("reported_model"), source=path),
         controls=controls,
         external_tools=external_tools,
         deny_external_tools_argv=tuple(deny_argv),

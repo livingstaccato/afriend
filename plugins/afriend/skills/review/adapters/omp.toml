@@ -261,3 +261,13 @@ cache_read = ["message.usage.cacheRead"]
 output = ["message.usage.output"]
 reasoning = ["message.usage.reasoningTokens"]
 count_turns = true
+
+# The model omp names, read from the same `turn_end` events as [usage]:
+# `message.model` beside `message.provider` (captured: "gemini-4-neon" under
+# provider "gemini-vertex", tests/fixtures/omp_turn_end_usage.ndjson, and on
+# every turn_end of the 36 omp runs in the author's run store). What omp
+# said, not proof of the backend model.
+[reported_model]
+match_field = "type"
+match = "turn_end"
+paths = ["message.model"]

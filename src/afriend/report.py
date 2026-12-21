@@ -31,7 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
-from . import egresshint, guarantees, netpolicy, stopadvice, tokenbudget
+from . import egresshint, guarantees, netpolicy, reportedmodel, stopadvice, tokenbudget
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -326,6 +326,7 @@ def _render_verdict_sections(
     in this tool is entitled to decide it for them.
     """
     advisory_judges = _advisory_judge_keys(run_meta)
+    reported = reportedmodel.by_identity(run_meta)
     lines: list[str] = ["## Cross-examination", ""]
     if any(friend.get("host_self_review", False) for friend in run_meta.get("friends", [])):
         lines.extend(
@@ -399,7 +400,8 @@ def _render_verdict_sections(
                 advisory = " *(advisory)*" if verdict.judge in advisory_judges else ""
                 lines.append(
                     f"- **{_escape_cell(verdict.verdict)}** by "
-                    f"{_code_span(verdict.judge)}{advisory} "
+                    f"{_code_span(verdict.judge)}"
+                    f"{_escape_cell(reportedmodel.suffix(verdict.judge, reported))}{advisory} "
                     f"(confidence {_escape_cell(verdict.confidence)}, "
                     f"evidence {_escape_cell(verdict.evidence_assessment or 'not stated')}): "
                     f"{_escape_block(verdict.reasoning)}"
@@ -508,6 +510,7 @@ def _qualification_lines(run_meta: dict[str, Any]) -> list[str]:
         "",
         _QUALIFICATION_LIMITS.get(policy, ""),
         "",
+        *(_escape_block(line) for line in reportedmodel.qualification_lines(run_meta)),
     ]
 
 
@@ -553,7 +556,7 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
             f"| {_escape_cell(friend['name'])} | "
             f"{_escape_cell(role)} | "
             f"{_escape_cell(independent)} | "
-            f"{_escape_cell(_model_display(friend, run_meta))} | "
+            f"{_escape_cell(reportedmodel.cell(_model_display(friend, run_meta), friend))} | "
             f"{_escape_cell(_model_source_label(friend))} | "
             f"{_escape_cell(friend['effort'] or 'inherited')} | "
             f"{_escape_cell(transport)} | "
@@ -564,6 +567,8 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
         )
     if not run_meta["friends"]:
         lines.append("| _(no friends were spawned)_ |  |  |  |  |  |  |  |  |  |  |")
+    else:
+        lines.extend(["", reportedmodel.CAVEAT])
     read_exposed: list[str] = []
     exposed_seen: set[str] = set()
     for friend in run_meta["friends"]:
@@ -759,6 +764,7 @@ def _findings_lines(
     claims: list[Claim],
     aliases: list[Alias],
     states: dict[str, str] | None,
+    reported: dict[str, list[str]],
 ) -> list[str]:
     lines = ["## Findings", ""]
     if not claims:
@@ -793,7 +799,8 @@ def _findings_lines(
             corroborated = (
                 f" *(corroborated by {len(claim.origin)} friends)*" if len(claim.origin) > 1 else ""
             )
-            lines.append(f"**Raised by:** {_escape_block(', '.join(claim.origin))}{corroborated}")
+            raised = ", ".join(reportedmodel.attribute(key, reported) for key in claim.origin)
+            lines.append(f"**Raised by:** {_escape_block(raised)}{corroborated}")
         lines.append("")
 
     if aliases:
@@ -837,5 +844,5 @@ def render(
     if states is not None:
         lines.extend(_render_verdict_sections(claims, verdicts or [], states, run_meta))
     lines.extend(_theme_proposals_lines(run_meta))
-    lines.extend(_findings_lines(claims, aliases, states))
+    lines.extend(_findings_lines(claims, aliases, states, reportedmodel.by_identity(run_meta)))
     return "\n".join(lines) + "\n"

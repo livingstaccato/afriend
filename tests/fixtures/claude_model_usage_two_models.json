@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"num_turns":6,"result":"","stop_reason":"end_turn","usage":{"input_tokens":60,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":30744},"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":26507,"outputTokens":24},"claude-opus-5[1m]":{"inputTokens":60,"outputTokens":30744}}}

@@ -253,3 +253,8 @@ cache_read = ["result.usage.cache_read_tokens"]
 output = ["result.usage.output_tokens"]
 reasoning = ["result.usage.thinking_tokens"]
 turns = ["result.num_turns"]
+
+# agy's stream-json events (init, step_update, result) were read in both
+# captured runs and name no model anywhere.
+[reported_model]
+unavailable = "agy's stream-json output names no model"

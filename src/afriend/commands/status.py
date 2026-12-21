@@ -9,7 +9,7 @@ import sys
 import time
 from typing import Any, NamedTuple
 
-from .. import egresshint, stopadvice
+from .. import egresshint, reportedmodel, stopadvice
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
@@ -454,6 +454,7 @@ def _metadata_rows(meta: dict[str, Any], rows: dict[str, dict[str, object]]) -> 
             "scope": scope,
             "round": round_no,
             "status": status,
+            **reportedmodel.status_fields(entry),
         }
         # Validated digits only; a hand-edited value is dropped, not shown.
         blocked = egresshint.recorded(entry)
@@ -475,8 +476,7 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
         provider = payload["provider"]
         round_no = payload["round"]
         event_status = payload["status"]
-        assert isinstance(name, str)
-        assert isinstance(provider, str)
+        assert isinstance(name, str) and isinstance(provider, str)
         assert isinstance(round_no, int)
         assert isinstance(event_status, str)
         row = rows.setdefault(
@@ -760,7 +760,7 @@ def _render(summary: dict[str, object]) -> str:
             if isinstance(row, dict) and isinstance(row.get("status"), str):
                 lines.append(
                     f"friend: {row['name']} {row['status']} "
-                    f"scope={row['scope']} round={row['round']}"
+                    f"scope={row['scope']} round={row['round']}{reportedmodel.status_suffix(row)}"
                 )
                 blocked = row.get("blocked_ports")
                 if isinstance(blocked, list) and blocked:
