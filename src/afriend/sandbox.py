@@ -118,7 +118,8 @@ What the sandbox removes is the rest of the filesystem -- other
 repositories, SSH and cloud key FILES, the rest of the home directory -- the
 rest of the environment, and TCP egress outside the allowed ports (cloud
 metadata, loopback services, and on Linux with Landlock ABI 6 host abstract
-UNIX sockets); on Linux, UDP egress is not filtered.
+UNIX sockets); on Linux, the seccomp filter above refuses UDP and other
+non-TCP sockets wherever the kernel and CPU can take it.
 
 The macOS profile below is built from measurement rather than documentation:
 each allowance was added because removing it stopped a process from starting
