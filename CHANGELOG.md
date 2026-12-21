@@ -126,7 +126,7 @@ show the effective budget. A call in flight cannot be stopped, since CLIs
 report usage when they finish; tokens, not money; and a friend with no or
 partial usage counts what it reported, labelled as an estimate.
 
-**pi critique friends are asked for at most 8 tool calls, and judging can run
+**Critique friends can be asked for at most N tool calls, and judging can run
 at its own effort (#20).** Two per-round controls, each declared per provider
 in its adapter's `[rounds]` table and overridable per run or profile:
 `critique_tool_budget` (`--critique-tool-budget N`, `0` for none) adds one
@@ -137,7 +137,9 @@ rounds only, without changing a judge's ledger identity. Measured on pi 1.4.0
 with kimi-k3-1-pro and glm-5-4: in repo scope the budget cut critique tokens by
 about 89% (a 127 KB diff fell from 5.43M and 2.47M tokens to 0.43M and 0.39M,
 and the 45-turn timeout went away) while friend-eval recall stayed at 5 of 21
-against a 5.25 baseline mean, so pi ships with `critique_tool_budget = 8`.
+against a 5.25 baseline mean. Neither is on by default, so reviews stay
+thorough: the eval gives a friend nothing to explore, and on the large diff the
+budgeted friends raised fewer findings (5 and 4 against 5 and 7).
 `--judging-effort low` cut glm's judging output per verdict by 85% with 20 of
 21 paired verdicts unchanged, but whole runs saved only about 5% because pi
 runs kimi-k3-1-pro at `off` regardless, so no adapter sets it by default. The

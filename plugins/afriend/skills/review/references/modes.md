@@ -390,8 +390,10 @@ adapter's `[rounds]` table and overridable per run (flag or profile field):
   Judging rounds get no budget. `--critique-tool-budget 0` switches an
   adapter default off.
 
-**Shipped defaults.** pi asks its critique friends for at most 8 tool calls
-(`critique_tool_budget = 8` in `pi.toml`); no adapter sets a judging effort.
+**Shipped defaults.** Neither control is on by default, so reviews stay
+thorough. Opt in per run (`--critique-tool-budget 8`, `--judging-effort low`)
+or save either in a profile (`afriend profiles`); an adapter's `[rounds]` table
+can also set a provider default.
 Both were measured on 2026-12-20 with pi 1.4.0 on Verda, a two-friend pi roster
 (`verda/kimi-k3-1-pro` under spec-vs-reality, `verda/glm-5-4` under security).
 The adoption rule was: recall may drop by at most one of the friend eval's 21
