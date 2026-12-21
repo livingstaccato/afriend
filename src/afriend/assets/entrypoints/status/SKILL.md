@@ -14,7 +14,10 @@ afriend doctor
 Explain effective provider states: `ready`, `reachable-unconfigured`,
 `unavailable`, `disabled`, `host-excluded`, and `policy-blocked`. Disabled
 providers are not probed. `afriend doctor` is not run inspection: doctor is
-readiness only. When the user supplies a named run ID or path, inspect it with:
+readiness only. `afriend skills` reports, read-only, which afriend skills
+each host harness loads, their version and source; changing them is
+afriend:configure's `afriend skills update`. When the user supplies a named run
+ID or path, inspect it with:
 
 ```bash
 afriend status <run-id-or-path>

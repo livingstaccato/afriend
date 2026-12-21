@@ -1,0 +1,237 @@
+"""`afriend skills` and `afriend skills update`, as data.
+
+`survey` probes every host in parallel (each probe is one or two short host
+CLI calls or a directory read). `update` refreshes only hosts that already
+have afriend: it writes the CLI's payload to the data root, runs each host's
+plan step by step, stops a host at its first failed step, and probes it
+again so the reported version is what the host now says, not what the steps
+were meant to do. With `dry_run` nothing is written or run.
+
+`behind` backs the one line `afriend doctor` and bare `afriend` show when a
+host's skills are older than the CLI. `AFRIEND_SKILLS_CHECK=0` turns that
+line, and the host CLI calls behind it, off.
+"""
+
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from typing import Any
+
+from . import __version__, pluginpayload
+from .hostskills import (
+    UPDATE_TIMEOUT_S,
+    Context,
+    Host,
+    HostPlan,
+    HostStatus,
+    Install,
+    is_behind,
+    matches,
+    run_cli,
+    tail,
+)
+from .hostskills_dirs import HOSTS_DIRS
+from .hostskills_plugins import ClaudeHost, CodexHost
+
+HOSTS: tuple[Host, ...] = (ClaudeHost(), CodexHost(), *HOSTS_DIRS)
+_OFF = ("0", "false", "no", "off")
+
+
+def _context(environ: Mapping[str, str]) -> Context:
+    return Context(environ, pluginpayload.describe(environ))
+
+
+def _probe(host: Host, ctx: Context) -> HostStatus:
+    try:
+        return host.probe(ctx)
+    except Exception as exc:  # a host's odd state must not hide the others
+        return HostStatus(host.name, host.label, problem=f"{type(exc).__name__}: {exc}")
+
+
+def probe_all(hosts: Sequence[Host], ctx: Context) -> list[HostStatus]:
+    with ThreadPoolExecutor(max_workers=max(1, len(hosts))) as pool:
+        return list(pool.map(lambda host: _probe(host, ctx), hosts))
+
+
+def _install_row(install: Install, cli: str) -> dict[str, Any]:
+    row = asdict(install)
+    row["matches"] = matches(install.version, cli)
+    return row
+
+
+def status_rows(statuses: Sequence[HostStatus], cli: str = __version__) -> list[dict[str, Any]]:
+    """One entry per host, with each place it loads afriend from."""
+    return [
+        {
+            "host": status.host,
+            "label": status.label,
+            "installed": None if status.problem else status.installed,
+            "problem": status.problem,
+            "note": status.note,
+            "installs": [_install_row(install, cli) for install in status.installs],
+        }
+        for status in statuses
+    ]
+
+
+def survey(
+    environ: Mapping[str, str], hosts: Sequence[Host] = HOSTS
+) -> tuple[pluginpayload.Payload, list[HostStatus]]:
+    ctx = _context(environ)
+    return ctx.payload, probe_all(hosts, ctx)
+
+
+def check_enabled(environ: Mapping[str, str]) -> bool:
+    return environ.get("AFRIEND_SKILLS_CHECK", "").strip().lower() not in _OFF
+
+
+def behind(statuses: Sequence[HostStatus], cli: str = __version__) -> list[dict[str, Any]]:
+    return [
+        {"host": status.host, "version": install.version, "kind": install.kind}
+        for status in statuses
+        for install in status.installs
+        if is_behind(install.version, cli)
+    ]
+
+
+def behind_line(found: Sequence[dict[str, Any]], cli: str = __version__) -> str | None:
+    """The doctor/home line, or None when no installed host is behind."""
+    if not found:
+        return None
+    hosts = ", ".join(dict.fromkeys(f"{item['host']} {item['version']}" for item in found))
+    line = f"skills: {hosts} behind afriend {cli}; run `afriend skills update`"
+    if any(item["kind"] != "managed" for item in found):
+        line += " (add --migrate for hosts loading from a checkout)"
+    return line
+
+
+def check_behind(environ: Mapping[str, str]) -> list[dict[str, Any]] | None:
+    """`behind` for doctor and the home screen; None when switched off or the
+    check itself failed, so neither ever fails because of it."""
+    if not check_enabled(environ):
+        return None
+    try:
+        _payload, statuses = survey(environ)
+    except Exception:
+        return None
+    return behind(statuses)
+
+
+# ── update ───────────────────────────────────────────────────────────────────
+
+
+def _payload_state(payload: pluginpayload.Payload, dry_run: bool) -> str:
+    # Written even when no host has afriend yet: it is the CLI's own copy,
+    # and the directory a first, manual host install points at.
+    if dry_run:
+        return "in place" if pluginpayload.is_materialized(payload) else "would write"
+    return "written" if pluginpayload.materialize(payload) else "in place"
+
+
+def _run_plan(plan: HostPlan, dry_run: bool) -> tuple[list[dict[str, Any]], str | None]:
+    """Run the steps in order; the first failure stops the rest."""
+    results: list[dict[str, Any]] = []
+    failure = None
+    for step in plan.steps:
+        kind = "command" if step.argv is not None else "file"
+        if dry_run or failure is not None:
+            status = "planned" if dry_run else "not run"
+            results.append({"text": step.text, "kind": kind, "status": status, "detail": None})
+            continue
+        if step.argv is not None:
+            ran = run_cli(step.argv, timeout=UPDATE_TIMEOUT_S)
+            ok, detail = ran.code == 0, tail(ran.err or ran.out) or None
+            if not ok:
+                detail = f"exited {ran.code}: {detail or 'no output'}"
+        else:
+            try:
+                assert step.apply is not None
+                step.apply()
+                ok, detail = True, None
+            except Exception as exc:  # report it as this host's failure
+                ok, detail = False, f"{type(exc).__name__}: {exc}"
+        status = "done" if ok else "failed"
+        results.append({"text": step.text, "kind": kind, "status": status, "detail": detail})
+        if not ok:
+            failure = f"`{step.text}` failed: {detail}"
+    return results, failure
+
+
+def _versions(status: HostStatus) -> list[str]:
+    return [install.version or "unknown" for install in status.installs]
+
+
+def _outcome(
+    host: Host, status: HostStatus, ctx: Context, dry_run: bool, migrate: bool
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "host": host.name,
+        "label": host.label,
+        "installed": None if status.problem else status.installed,
+        "before": _versions(status),
+        "after": None,
+        "steps": [],
+        "notes": [],
+        "restart": None,
+    }
+    if status.problem:
+        return entry | {"outcome": "failed", "message": f"could not check: {status.problem}"}
+    if not status.installed:
+        return entry | {"outcome": "not installed", "message": status.note or "afriend not found"}
+    plan = host.plan(status, ctx, migrate)
+    entry["notes"] = list(plan.notes)
+    if plan.skip is not None:
+        return entry | {"outcome": "skipped", "message": plan.skip}
+    steps, failure = _run_plan(plan, dry_run)
+    entry["steps"] = steps
+    cli = ctx.payload.version
+    already = all(i.current and matches(i.version, cli) for i in status.installs)
+    if dry_run:
+        outcome = "up to date" if already and not steps else "would update"
+        return entry | {"outcome": outcome, "message": None}
+    if failure is not None:
+        return entry | {"outcome": "failed", "message": failure}
+    after = _probe(host, ctx)
+    entry["after"] = _versions(after)
+    if after.problem or not after.installed:
+        problem = after.problem or "afriend is no longer listed"
+        return entry | {"outcome": "failed", "message": f"after the update: {problem}"}
+    stale = [v for v in entry["after"] if not matches(v, cli)]
+    if stale:
+        return entry | {
+            "outcome": "failed",
+            "message": f"the steps ran but {host.label} still reports {', '.join(stale)}",
+        }
+    if already and not steps:
+        return entry | {"outcome": "up to date", "message": None}
+    return entry | {"outcome": "updated", "message": None, "restart": plan.restart}
+
+
+def update(
+    environ: Mapping[str, str],
+    *,
+    dry_run: bool,
+    migrate: bool,
+    hosts: Sequence[Host] = HOSTS,
+) -> dict[str, Any]:
+    ctx = _context(environ)
+    statuses = probe_all(hosts, ctx)
+    payload = ctx.payload
+    state = _payload_state(payload, dry_run)
+    results = [
+        _outcome(host, status, ctx, dry_run, migrate)
+        for host, status in zip(hosts, statuses, strict=True)
+    ]
+    return {
+        "cli_version": payload.version,
+        "dry_run": dry_run,
+        "migrate": migrate,
+        "payload": {
+            "root": str(payload.root),
+            "current": str(payload.current),
+            "version_dir": str(payload.version_dir),
+            "state": state,
+        },
+        "hosts": results,
+        "ok": not any(result["outcome"] == "failed" for result in results),
+    }

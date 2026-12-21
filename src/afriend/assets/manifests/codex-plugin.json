@@ -1,0 +1,36 @@
+{
+  "name": "afriend",
+  "version": "0.14.0",
+  "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory.",
+  "author": {
+    "name": "Tim Perkins",
+    "url": "https://github.com/livingstaccato"
+  },
+  "homepage": "https://github.com/livingstaccato/afriend",
+  "repository": "https://github.com/livingstaccato/afriend",
+  "license": "MIT",
+  "keywords": [
+    "review",
+    "adversarial",
+    "multi-agent"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "afriend",
+    "shortDescription": "Adversarial review with agent CLIs; host self-review is advisory.",
+    "longDescription": "afriend dispatches an artifact to agent CLIs and merges their critiques. Whichever harness runs it (Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity) stays the orchestrator and may contribute only advisory self-review; independent admission and judging authority come only from friends other than the host session.",
+    "developerName": "livingstaccato",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/livingstaccato/afriend",
+    "defaultPrompt": [
+      "$afriend:review README.md",
+      "$afriend:status",
+      "$afriend:configure",
+      "$afriend:resolve"
+    ]
+  }
+}

@@ -66,6 +66,20 @@ For the full detail, `afriend doctor` reports each provider's effective readines
 `reachable-unconfigured`, `unavailable`, `disabled`, `host-excluded`,
 `policy-blocked`) and what controls it can genuinely enforce.
 
+**Upgrading.** The CLI and the skills a host harness loads are installed
+separately. After `uv tool upgrade afriend`, bring every host that already has
+afriend to the same version from the CLI's own copy:
+
+```bash
+afriend skills                    # each host: installed?, version, where it loads from
+afriend skills update --dry-run   # every command and file change, none run
+afriend skills update             # refresh hosts that already have afriend
+```
+
+It never installs into a host that lacks afriend. A host loading from a git
+checkout is left alone until you pass `--migrate`. `afriend doctor` and bare
+`afriend` print one line when an installed host is behind the CLI.
+
 <details>
 <summary>Other install methods &amp; platform notes</summary>
 
@@ -425,16 +439,34 @@ cross-provider` (two independent non-host friends from distinct provider
 families), with explicit alternatives `distinct-sessions` and
 `distinct-models`.
 
-**Installing the plugin:** The skill payload ships inside the Python wheel and
-is mirrored under [`plugins/`](plugins/) for host loaders:
+**Installing the plugin:** The skill payload ships inside the Python wheel,
+manifests included, and is mirrored under [`plugins/`](plugins/) for host
+loaders. `afriend skills update` writes the installed CLI's copy to
+`$XDG_DATA_HOME/afriend/plugins/current` (default
+`~/.local/share/afriend/plugins/current`); the first install into a host is
+yours to make, from there or from a checkout:
 
 ```bash
 # Claude Code
-/plugin marketplace add /path/to/afriend/plugins
+claude plugin marketplace add ~/.local/share/afriend/plugins/current
+claude plugin install afriend@afriend
+
+# Codex
+codex plugin marketplace add ~/.local/share/afriend/plugins/current
+codex plugin add afriend@afriend
 
 # Kimi Code (then /reload or /new)
-/plugins install /path/to/afriend/plugins/afriend
+/plugins install ~/.local/share/afriend/plugins/current/afriend
 ```
+
+Run `afriend skills update` once first so that directory exists. After that,
+`afriend skills update` keeps each of these hosts on the CLI's version: it
+updates through `claude plugin` and `codex plugin`, replaces Kimi Code's
+managed copy, and refreshes afriend's skill folders for OpenCode
+(`~/.config/opencode/skills`), pi (`~/.pi/agent/skills`) and omp
+(`~/.omp/agent/skills`), linking each to `current` or replacing a copy with a
+fresh one. Each host's outcome is reported, failures included, and `--json`
+prints the same as data.
 
 See [installation and plugin troubleshooting](docs/installation-troubleshooting.md)
 for marketplace verification and recovery.

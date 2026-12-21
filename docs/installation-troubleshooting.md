@@ -3,12 +3,63 @@
 `afriend` has two separate installation surfaces:
 
 - `uv tool install afriend` installs the `afriend` command-line tool.
-- A Claude Code marketplace installs the `review`, `status`, `configure`,
-  and `resolve` skills.
+- A host harness's plugin or skill folder installs the `review`, `status`,
+  `configure`, and `resolve` skills.
 
-The Python wheel contains the portable skill payload used by the command-line
-tool. Claude Code marketplaces use the repository's `plugins/` projection, so
-they need a durable Git checkout.
+The Python wheel carries the whole skill payload, host manifests included.
+`afriend skills update` writes it to `$XDG_DATA_HOME/afriend/plugins/current`
+(default `~/.local/share/afriend/plugins/current`), a complete marketplace
+directory for Claude Code and Codex, so a host no longer needs a Git checkout.
+A checkout's `plugins/` directory still works as a marketplace too.
+
+## Keeping host skills on the CLI's version
+
+Upgrading the CLI does not touch the skills a host loads. Afterwards:
+
+```bash
+afriend skills                    # read-only status per host
+afriend skills update --dry-run   # each command and file change, none run
+afriend skills update             # refresh hosts that already have afriend
+afriend skills update --migrate   # also move hosts off a checkout
+```
+
+`afriend skills` lists Claude Code, Codex, Kimi Code, OpenCode, pi and omp:
+whether afriend is installed, its version, the kind of source (`managed`,
+`checkout`, `git`, `copy`, `path`) and where it is, and whether it matches the
+CLI. `afriend skills update`:
+
+- writes the CLI's payload to `versions/<version>-<digest>/` under the data
+  root (temporary name, then a rename) and points `current` at it. Old
+  versions are kept; delete them by hand when no host uses them;
+- for Claude Code, runs `claude plugin marketplace update afriend` and
+  `claude plugin update afriend@afriend --scope user`. A project- or
+  local-scope install is named, not updated: run the printed command inside
+  that project;
+- for Codex, runs `codex plugin add afriend@afriend`, after removing and
+  re-adding the `afriend` marketplace when it names an older payload (Codex
+  records the resolved directory, not `current`);
+- for Kimi Code, which has no plugin command outside its TUI, replaces the
+  copy under `~/.kimi-code/plugins/managed/afriend` and records the CLI's copy
+  as its source in `plugins/installed.json`;
+- for OpenCode, pi and omp, points afriend's skill folder links at `current`
+  or replaces a copied folder with a fresh copy, and adds any afriend skill
+  the folder lacks. A folder of the same name that is not afriend's is left
+  alone.
+
+It never installs into a host without afriend. A host loading from a Git
+checkout, a Git marketplace or another directory is reported as `skipped`
+with the reason, until you pass `--migrate`, which switches it: Claude Code
+gets `plugin uninstall --keep-data`, `marketplace remove`, `marketplace add`
+of `current` and `plugin install`; Codex gets `plugin remove`, `marketplace
+remove` of the old marketplace (for example `afriend-local`), then the managed
+marketplace and `plugin add afriend@afriend`. A failed step stops that host
+only; each host's outcome, failures included, is printed (or `--json`), and
+the exit status is 1 when any host failed. Restart the host or start a new
+session to load the new skills.
+
+`afriend doctor` and bare `afriend` add one line when an installed host is
+behind the CLI. Set `AFRIEND_SKILLS_CHECK=0` to skip that check and the host
+CLI calls behind it.
 
 ## Claude Code: “Marketplace file not found”
 
