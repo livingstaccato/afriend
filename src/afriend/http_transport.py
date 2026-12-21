@@ -62,6 +62,23 @@ _ABORT_POLL_S = 0.05
 # not of some CLI's output wrapper.
 _OLLAMA_RESPONSE_KEY = "response"
 
+
+def response_text(body: str) -> str:
+    """The model's answer inside ollama's reply wrapper, else the whole body.
+
+    The text `normalize` reads for an http friend. Shared with judging
+    recovery, which re-reads a captured body and must see what the live
+    round saw.
+    """
+    try:
+        parsed_body = json.loads(body)
+    except json.JSONDecodeError:
+        return body
+    if isinstance(parsed_body, dict) and isinstance(parsed_body.get(_OLLAMA_RESPONSE_KEY), str):
+        return cast(str, parsed_body[_OLLAMA_RESPONSE_KEY])
+    return body
+
+
 # Only these schemes are ever dispatched to. An adapter record is
 # repository-controlled data (the allowlist trust model): a `file://` or
 # `gopher://` endpoint slipping through urllib would be a capability the
@@ -474,14 +491,7 @@ def run_request(
     # envelope yields nothing: a body that happens to contain a valid
     # findings object must not be discarded because its wrapper was
     # unexpected.
-    text = body
-    try:
-        parsed_body = json.loads(body)
-        if isinstance(parsed_body, dict) and isinstance(parsed_body.get(_OLLAMA_RESPONSE_KEY), str):
-            text = parsed_body[_OLLAMA_RESPONSE_KEY]
-    except json.JSONDecodeError:
-        pass
-
+    text = response_text(body)
     result = normalize(
         text,
         envelope=adapter.envelope,

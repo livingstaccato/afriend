@@ -21,6 +21,7 @@ from ..dispatch import argv_size_warning
 from ..errors import UsageError
 from ..failures import RepeatTracker
 from ..guarantees import effort_report_for
+from ..judgeanswer import screen_judge_answer
 from ..judgebatch import (
     RecoveredJudgeBatch,
     persist_judging_batch,
@@ -45,7 +46,6 @@ from ..usage import spec_for
 from ..verdictschema import VERDICT_CONTRACT
 from .judging import (
     _never_reported,
-    _parse_verdicts,
     _prior_verdicts_by_claim,
     _slice_for,
 )
@@ -174,6 +174,7 @@ def _apply_captured_batches(
         if captured is None:
             continue
         outcome.downgrades.extend(prompt_downgrades_for.get(spec.name, []))
+        outcome.downgrades.extend(captured.downgrades)
         for verdict in captured.verdicts:
             identity = _verdict_identity(verdict)
             durable = durable_verdicts.get(identity)
@@ -272,6 +273,7 @@ def _recover_round_state(
             spec,
             [claim.id for claim in full_slice],
             full_prompt,
+            adapter=registry.get(spec.cli),
             verdicts_already_durable=all(
                 (claim.id, judge, round_no) in durable_verdicts for claim in full_slice
             ),
@@ -556,52 +558,27 @@ def _apply_round_results(
                         f"{spec.name} had {result.failure_reason}."
                     )
             continue
-        if result.result.salvaged is not None:
-            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.result.salvaged}")
-        cast = _parse_verdicts(result.result.payload or {}, friend_key(spec), round_no)
-        # The rewrite, applied before anything counts the verdict: an
-        # unverifiable dispositive verdict is not dispositive.
-        cast = [vd.downgrade_unverifiable(v) for v in cast]
         shown_order = [c.id for c in pending_for[spec.name]]
-        shown = set(shown_order)
-        omitted = shown - {v.claim_id for v in cast}
-        if omitted:
+        screened = screen_judge_answer(
+            spec, round_no, result.result, shown_order, store.ledger.rejection_reason
+        )
+        if screened.salvage_note is not None:
+            outcome.downgrades.append(screened.salvage_note)
+        if screened.omitted_note is not None:
+            outcome.downgrades.append(screened.omitted_note)
+        outcome.downgrades.extend(screened.discard_notes)
+        unjudged = screened.omitted | screened.dropped
+        if unjudged:
             any_failed = any_failed or spec.independent
-            _never_reported(missing, spec, [contested_ids[c] for c in omitted])
-            outcome.downgrades.append(
-                f"round {round_no}: {spec.name} was shown {len(shown)} claim(s) "
-                f"and returned no verdict on {sorted(omitted)}; those claims "
-                "were not judged by it."
-            )
-        accepted: list[Verdict] = []
-        dropped_claims: set[str] = set()
-        for verdict in cast:
-            if verdict.claim_id not in shown:
-                outcome.downgrades.append(
-                    f"round {round_no}: {spec.name} returned a verdict on "
-                    f"{verdict.claim_id!r}, which was not in its slice; discarded."
-                )
-                continue
-            refusal = store.ledger.rejection_reason(verdict)
-            if refusal is not None:
-                dropped_claims.add(verdict.claim_id)
-                outcome.downgrades.append(
-                    f"round {round_no}: {spec.name}'s verdict on {verdict.claim_id} "
-                    f"was dropped and is not in the ledger or the report -- {refusal}"
-                )
-                continue
-            accepted.append(verdict)
-        if dropped_claims:
-            any_failed = any_failed or spec.independent
-            _never_reported(missing, spec, [contested_ids[c] for c in dropped_claims])
-        unjudged = omitted | dropped_claims
+            _never_reported(missing, spec, [contested_ids[c] for c in sorted(unjudged)])
+        accepted = list(screened.accepted)
         persist_judging_batch(
             store,
             round_no,
             spec,
             row,
             shown_order,
-            [claim_id for claim_id in shown_order if claim_id in unjudged],
+            screened.unjudged(shown_order),
             accepted,
         )
         round_verdicts.extend(accepted)

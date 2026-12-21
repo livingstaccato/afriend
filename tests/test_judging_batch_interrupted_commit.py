@@ -20,6 +20,16 @@ from afriend.runstore import RunStore
 from afriend.spawn import SpawnResult
 
 CLAIM_IDS = ["c-0001@1", "c-0002@1"]
+# What the judge printed; the recovered verdict is rebuilt from it.
+VOTE = {
+    "claim_id": CLAIM_IDS[0],
+    "verdict": "upheld",
+    "confidence": "high",
+    "evidence_assessment": "confirmed",
+    "reasoning": "stands",
+    "counter_evidence": None,
+    "amended_claim": None,
+}
 
 
 class _Crash(BaseException):
@@ -33,7 +43,7 @@ def _interrupted_commit(monkeypatch, tmp_path):
     result = SpawnResult(
         argv=["fake"],
         exit_code=0,
-        stdout="raw",
+        stdout=json.dumps({"verdicts": [VOTE]}),
         stderr="",
         duration_s=0.1,
         timed_out=False,
@@ -67,7 +77,7 @@ def _interrupted_commit(monkeypatch, tmp_path):
 def test_v1_audit_with_parsed_batch_recovers_and_completes_the_commit(monkeypatch, tmp_path):
     store, spec, row, verdict = _interrupted_commit(monkeypatch, tmp_path)
 
-    recovered = recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+    recovered = recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt", adapter=None)
 
     assert recovered is not None
     assert recovered.verdicts == (verdict,)
@@ -75,14 +85,14 @@ def test_v1_audit_with_parsed_batch_recovers_and_completes_the_commit(monkeypatc
     assert recovered.row["status"] == row["status"]
     audit = json.loads(store.friend_audit_path(2, spec.name).read_text())
     assert audit["version"] == 2
-    again = recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+    again = recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt", adapter=None)
     assert again == recovered
 
 
 def test_interrupted_commit_still_refuses_a_different_prompt(monkeypatch, tmp_path):
     store, spec, _row, _verdict = _interrupted_commit(monkeypatch, tmp_path)
     with pytest.raises(UsageError, match="prompt disagrees"):
-        recover_judging_batch(store, 2, spec, CLAIM_IDS, "different prompt")
+        recover_judging_batch(store, 2, spec, CLAIM_IDS, "different prompt", adapter=None)
     assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
 
 
@@ -93,7 +103,7 @@ def test_interrupted_commit_refuses_a_parsed_batch_for_another_row(monkeypatch, 
     parsed["row"]["status"] = "ok (forged)"
     parsed_path.write_text(json.dumps(parsed, sort_keys=True))
     with pytest.raises(UsageError, match="parsed batch"):
-        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt", adapter=None)
     assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
 
 
@@ -104,7 +114,7 @@ def test_interrupted_commit_refuses_a_forged_verdict_identity(monkeypatch, tmp_p
     parsed["judging"]["verdicts"][0]["judge"] = "other/judge"
     parsed_path.write_text(json.dumps(parsed, sort_keys=True))
     with pytest.raises(UsageError, match="wrong identity"):
-        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt", adapter=None)
     assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
 
 
@@ -112,7 +122,7 @@ def test_interrupted_commit_refuses_a_modified_raw_capture(monkeypatch, tmp_path
     store, spec, _row, _verdict = _interrupted_commit(monkeypatch, tmp_path)
     store.friend_paths(2, spec.name)[0].write_text("tampered raw")
     with pytest.raises(UsageError, match="raw capture was modified"):
-        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt", adapter=None)
     assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
 
 
@@ -160,5 +170,5 @@ def test_a_failed_judge_never_gains_verdicts_from_a_planted_parsed_batch(tmp_pat
     store, spec = _failed_judge_with_planted_batch(tmp_path)
 
     with pytest.raises(UsageError, match="failed judge"):
-        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt")
+        recover_judging_batch(store, 2, spec, CLAIM_IDS, "prompt", adapter=None)
     assert json.loads(store.friend_audit_path(2, spec.name).read_text())["version"] == 1
