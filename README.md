@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4082-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4113-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -519,7 +519,7 @@ transcript-safe triage; `runs list` retains all runs; `runs prune` previews
 terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 `PLAN.md` proposal.
 
-**Exit codes** (there is no `--max-spend-usd`; use `--max-calls`):
+**Exit codes** (there is no `--max-spend-usd`; use `--max-tokens` or `--max-calls`):
 
 | Code | Meaning |
 |---|---|
@@ -528,7 +528,7 @@ terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 | `2` | Usage or validation error |
 | `3` | No usable friends found, or judging qualification policy not met (refused before a run directory) |
 | `10` | `--merge orchestrator` halted waiting for `RESPONSE.json` |
-| `11` | Ceiling reached (`--max-calls`, `--max-wall-clock`, `--max-loop-iterations`) |
+| `11` | Ceiling reached (`--max-calls`, `--max-wall-clock`, `--max-tokens`, `--max-loop-iterations`) |
 | `12` | `--require-friends N` quorum not met |
 | `128+N` | Aborted by signal `N` (isolation torn down, child trees reaped) |
 

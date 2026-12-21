@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**A run can be capped in tokens (#22).** `afriend run --max-tokens N` joins
+`--max-calls` and `--max-wall-clock`: before each round the run adds the tokens
+spent so far to that round's estimate (the startup history estimate for a
+critique round, otherwise this run's own tokens per call), and a round that
+would cross `N` is not started -- the run stops with exit 11 and `max-tokens`
+as its stop reason, and a resume keeps both the budget and what was already
+spent. With no estimate yet (a first run with no history) the round runs and
+the report says it was unchecked. `max_tokens` can be saved in a profile, and
+`afriend providers set-run-max-tokens N` sets every run's default (flag beats
+profile beats user default). `afriend providers set-max-tokens pi 1500000`
+caps each pi friend per run: a friend that has used its cap is not dispatched
+again, recorded as a downgrade. Both caps live in user configuration only.
+`afriend doctor`, the home screen, `run.json` (`token_budget`) and `report.md`
+show the effective budget. A call in flight cannot be stopped, since CLIs
+report usage when they finish; tokens, not money; and a friend with no or
+partial usage counts what it reported, labelled as an estimate.
+
 **pi critique friends are asked for at most 8 tool calls, and judging can run
 at its own effort (#20).** Two per-round controls, each declared per provider
 in its adapter's `[rounds]` table and overridable per run or profile:
