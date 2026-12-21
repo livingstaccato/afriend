@@ -579,6 +579,33 @@ from the `usage.record` events in the session log the run's
 `session.resume_hint` names, before a confined friend's private home is
 removed. A row whose usage is `unavailable` says why in `usage_unavailable`.
 
+## Which model a friend reported
+
+Each friend row in `run.json` records `reported_model`: the model names the
+CLI printed in its own output (`models`), where they were read
+(`source`), and `mixed` when one call named more than one (claude lists a
+haiku helper beside the requested model in `modelUsage`). It is `null` with a
+`reported_model_unavailable` reason when the CLI named none, and absent on
+runs recorded before it existed (`not recorded`). Each adapter declares where
+to look in its `[reported_model]` table.
+
+| provider | where the model is named |
+|---|---|
+| claude | the keys of `modelUsage` in its result object |
+| omp, pi | `message.model` on each `turn_end` event |
+| kimi | `model` on each `usage.record` in its session log |
+| ollama | `model` in the `/api/generate` response |
+| codex | `payload.model` on each `turn_context` in the session rollout under `CODEX_HOME`, read before the per-run home is removed (stdout names none) |
+| opencode, agy | nowhere: their JSON output names no model |
+
+The report's friends table shows the requested model and the reported one side
+by side, and marks `(differs from requested)` when no reported name matches the
+request after dropping any provider prefix (up to the last `/`), a bracketed
+suffix such as `[1m]` and letter case; a requested alias without digits
+(`opus`) matches a reported name that contains it. The reported name is what
+the CLI said, not proof of the backend model, and qualification policies still
+compare requested identifiers only.
+
 ## kimi fails before the model is called
 
 `kimi-<lens>-N failed: exit 1` with nothing but a version line on stdout means

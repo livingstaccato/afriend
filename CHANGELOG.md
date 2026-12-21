@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Reports name the model each friend's CLI said it ran.** The friends table
+showed `Codex CLI default (no --model passed; exact model not verified)` even
+when the CLI's own output named its model. Each friend row in `run.json` now
+records `reported_model` (the names, where they were read, and whether one call
+named several), declared per adapter in a `[reported_model]` table: claude's
+`modelUsage`, omp's and pi's `turn_end`, kimi's session log, ollama's response,
+and codex's session rollout, read before its per-run `CODEX_HOME` is removed;
+opencode and agy print none. The friends table shows requested and reported
+side by side and flags a real difference; findings, verdicts, `afriend export`
+and `afriend status` attribute friends with it, e.g. `omp/security
+(gemini-4-neon)`. The name is the CLI's claim, not proof of the backend model,
+and qualification still compares requested identifiers. Older runs show `not
+recorded`.
+
 **A run stopped by a ceiling or a signal no longer says to resume it.**
 `--max-calls`, `--max-wall-clock`, `--max-loop-iterations` and signal stops
 gave `resume` as the next action, but each writes a terminal run that

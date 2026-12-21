@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4368-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4409-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -215,6 +215,14 @@ level the CLI says it ran at; "explicit only" means `--preset` leaves it alone
 because the levels depend on the model. `afriend doctor` shows all three, and
 each run's `report.md` has an **Output guarantees** table saying what every
 friend actually had.
+
+**Reported model.** Beside the model afriend asked for, `report.md`'s friends
+table shows the model each CLI named in its own output (`CLI default → reported
+gemini-4-neon`), and findings and verdicts are attributed with it
+(`omp/security (gemini-4-neon)`). It is what the CLI said, not proof of the
+backend model that answered. claude, omp, pi, kimi (from its session log),
+ollama and codex (from the session rollout it writes under its per-run
+`CODEX_HOME`) name one; opencode and agy print none, shown as `not reported`.
 
 <details>
 <summary>Per-provider setup &amp; security notes (Antigravity, OpenCode, Kimi Code, oh-my-pi)</summary>
