@@ -363,7 +363,6 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
     run_p.add_argument(
         "--max-tokens",
         type=int,
-        default=None,
         metavar="N",
         action=_ExplicitProfileSettingAction,
         help="stop before a round whose estimate would take the run past N tokens",
