@@ -353,9 +353,13 @@ def seccomp_available(machine: str | None = None) -> bool:
     a kernel built without seccomp filters, or a filter already refusing the
     `seccomp` syscall, answers no.
     """
+    # The platform check comes first: `ctypes.CDLL(None)` raises TypeError,
+    # not OSError, on Windows.
+    if not sys.platform.startswith("linux"):
+        return False
     arch = seccomp_arch(machine)
     libc = _libc()
-    if not sys.platform.startswith("linux") or arch is None or libc is None:
+    if arch is None or libc is None:
         return False
     action = ctypes.c_uint32(SECCOMP_RET_ERRNO)
     return bool(libc.syscall(arch.seccomp, SECCOMP_GET_ACTION_AVAIL, 0, ctypes.byref(action)) == 0)

@@ -26,12 +26,16 @@ from afriend.errors import UsageError
 X86 = netconfine.seccomp_arch("x86_64")
 ARM = netconfine.seccomp_arch("aarch64")
 ALLOW = "allow"
-EACCES = errno.EACCES
-ENOSYS = errno.ENOSYS
+# Linux's numbers, spelled out: the filter only ever runs on Linux, and the
+# host's errno and socket modules differ elsewhere (macOS ENOSYS is 78, its
+# AF_INET6 is 30; Windows has no AF_UNIX at all).
+EACCES, ENOSYS = 13, 38
 
+AF_UNIX, AF_INET, AF_INET6 = 1, 2, 10
 AF_PACKET, AF_TIPC, AF_VSOCK = 17, 30, 40
+IPPROTO_TCP = 6
 IPPROTO_ICMP, IPPROTO_UDP, IPPROTO_SCTP, IPPROTO_MPTCP = 1, 17, 132, 262
-SOCK_DGRAM, SOCK_RAW, SOCK_SEQPACKET = 2, 3, 5
+SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SOCK_SEQPACKET = 1, 2, 3, 5
 NONBLOCK_CLOEXEC = 0o4000 | 0o2000000
 
 
@@ -81,6 +85,18 @@ def test_an_architecture_whose_numbers_are_not_known_gets_no_filter(machine):
     assert netconfine.seccomp_available(machine) is False
 
 
+@pytest.mark.parametrize("platform_name", ["win32", "darwin"])
+def test_no_filter_is_available_off_linux_without_loading_libc(monkeypatch, platform_name):
+    """`ctypes.CDLL(None)` raises TypeError on Windows; never reach it there."""
+
+    def no_libc():
+        raise TypeError("argument of type 'NoneType' is not iterable")
+
+    monkeypatch.setattr(sys, "platform", platform_name)
+    monkeypatch.setattr(netconfine, "_libc", no_libc)
+    assert netconfine.seccomp_available("x86_64") is False
+
+
 def test_a_big_endian_host_gets_no_filter(monkeypatch):
     """The filter reads each argument's low half at a little-endian offset."""
     monkeypatch.setattr(sys, "byteorder", "big")
@@ -99,11 +115,11 @@ def test_installing_on_an_unknown_architecture_raises():
 @pytest.mark.parametrize(
     ("domain", "kind", "proto"),
     [
-        (socket.AF_INET, socket.SOCK_STREAM, 0),
-        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP),
-        (socket.AF_INET6, socket.SOCK_STREAM | NONBLOCK_CLOEXEC, 0),
-        (socket.AF_UNIX, socket.SOCK_DGRAM, 0),
-        (socket.AF_UNIX, socket.SOCK_STREAM | NONBLOCK_CLOEXEC, 0),
+        (AF_INET, SOCK_STREAM, 0),
+        (AF_INET, SOCK_STREAM, IPPROTO_TCP),
+        (AF_INET6, SOCK_STREAM | NONBLOCK_CLOEXEC, 0),
+        (AF_UNIX, SOCK_DGRAM, 0),
+        (AF_UNIX, SOCK_STREAM | NONBLOCK_CLOEXEC, 0),
         (netconfine.AF_NETLINK, SOCK_RAW, 0),
     ],
 )
@@ -115,21 +131,21 @@ def test_tcp_unix_and_netlink_sockets_are_allowed(arch, domain, kind, proto):
 @pytest.mark.parametrize(
     ("domain", "kind", "proto"),
     [
-        (socket.AF_INET, SOCK_DGRAM, 0),
-        (socket.AF_INET, SOCK_DGRAM | NONBLOCK_CLOEXEC, IPPROTO_UDP),
-        (socket.AF_INET6, SOCK_DGRAM, 0),
-        (socket.AF_INET, SOCK_DGRAM, IPPROTO_ICMP),
-        (socket.AF_INET, SOCK_RAW, IPPROTO_ICMP),
-        (socket.AF_INET6, SOCK_RAW, 0),
+        (AF_INET, SOCK_DGRAM, 0),
+        (AF_INET, SOCK_DGRAM | NONBLOCK_CLOEXEC, IPPROTO_UDP),
+        (AF_INET6, SOCK_DGRAM, 0),
+        (AF_INET, SOCK_DGRAM, IPPROTO_ICMP),
+        (AF_INET, SOCK_RAW, IPPROTO_ICMP),
+        (AF_INET6, SOCK_RAW, 0),
         # Landlock checks TCP only: an SCTP or MPTCP stream got past it.
-        (socket.AF_INET, socket.SOCK_STREAM, IPPROTO_SCTP),
-        (socket.AF_INET, socket.SOCK_STREAM, IPPROTO_MPTCP),
-        (socket.AF_INET, SOCK_SEQPACKET, IPPROTO_SCTP),
+        (AF_INET, SOCK_STREAM, IPPROTO_SCTP),
+        (AF_INET, SOCK_STREAM, IPPROTO_MPTCP),
+        (AF_INET, SOCK_SEQPACKET, IPPROTO_SCTP),
         # An unknown flag bit must not turn a stream into a pass.
-        (socket.AF_INET, socket.SOCK_STREAM | 0x100, 0),
+        (AF_INET, SOCK_STREAM | 0x100, 0),
         (AF_PACKET, SOCK_RAW, 0),
         (AF_TIPC, SOCK_DGRAM, 0),
-        (AF_VSOCK, socket.SOCK_STREAM, 0),
+        (AF_VSOCK, SOCK_STREAM, 0),
     ],
 )
 def test_every_other_socket_is_refused_with_eacces(arch, domain, kind, proto):
@@ -140,19 +156,19 @@ def test_every_other_socket_is_refused_with_eacces(arch, domain, kind, proto):
 def test_allowing_udp_admits_udp_and_nothing_else(arch):
     """For a CLI whose resolver can only use UDP (codex's static musl)."""
     for kind, proto in ((SOCK_DGRAM, 0), (SOCK_DGRAM | NONBLOCK_CLOEXEC, IPPROTO_UDP)):
-        for domain in (socket.AF_INET, socket.AF_INET6):
+        for domain in (AF_INET, AF_INET6):
             assert socket_call(arch, domain, kind, proto, allow_udp=True) == ALLOW
     for kind, proto in ((SOCK_DGRAM, IPPROTO_ICMP), (SOCK_RAW, IPPROTO_UDP)):
-        assert socket_call(arch, socket.AF_INET, kind, proto, allow_udp=True) == EACCES
+        assert socket_call(arch, AF_INET, kind, proto, allow_udp=True) == EACCES
     assert socket_call(arch, AF_PACKET, SOCK_RAW, 0, allow_udp=True) == EACCES
-    assert socket_call(arch, socket.AF_INET, socket.SOCK_STREAM, 0, allow_udp=True) == ALLOW
+    assert socket_call(arch, AF_INET, SOCK_STREAM, 0, allow_udp=True) == ALLOW
 
 
 @pytest.mark.parametrize("arch", [X86, ARM], ids=["x86_64", "aarch64"])
 def test_socketpair_is_unix_only(arch):
     program = netconfine.seccomp_program(arch)
     pair = arch.socketpair
-    assert run_bpf(program, pair, arch.audit_arch, (socket.AF_UNIX, 1, 0, 0, 0, 0)) == ALLOW
+    assert run_bpf(program, pair, arch.audit_arch, (AF_UNIX, 1, 0, 0, 0, 0)) == ALLOW
     assert run_bpf(program, pair, arch.audit_arch, (AF_TIPC, 2, 0, 0, 0, 0)) == EACCES
 
 
@@ -174,7 +190,7 @@ def test_a_foreign_abi_is_refused_whole(arch):
 def test_x32_syscalls_are_refused_on_x86_64():
     program = netconfine.seccomp_program(X86)
     x32_socket = 0x40000000 + 41
-    assert run_bpf(program, x32_socket, X86.audit_arch, (socket.AF_INET, 2, 0, 0, 0, 0)) == ENOSYS
+    assert run_bpf(program, x32_socket, X86.audit_arch, (AF_INET, 2, 0, 0, 0, 0)) == ENOSYS
 
 
 @pytest.mark.parametrize("arch", [X86, ARM], ids=["x86_64", "aarch64"])
@@ -187,8 +203,8 @@ def test_unrelated_syscalls_pass(arch):
 
 def test_the_high_half_of_an_argument_is_ignored_as_the_kernel_does():
     """socket() takes ints; the kernel truncates, so the filter must too."""
-    assert socket_call(X86, socket.AF_INET | (1 << 32), SOCK_DGRAM) == EACCES
-    assert socket_call(X86, socket.AF_INET | (1 << 32), socket.SOCK_STREAM) == ALLOW
+    assert socket_call(X86, AF_INET | (1 << 32), SOCK_DGRAM) == EACCES
+    assert socket_call(X86, AF_INET | (1 << 32), SOCK_STREAM) == ALLOW
 
 
 # --- DNS: glibc's resolver over TCP ---------------------------------------------
