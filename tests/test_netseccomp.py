@@ -103,6 +103,20 @@ def test_a_big_endian_host_gets_no_filter(monkeypatch):
     assert netconfine.seccomp_arch("x86_64") is None
 
 
+def test_installing_where_libc_cannot_be_loaded_raises_oserror(monkeypatch):
+    """`ctypes.CDLL(None)` raises TypeError on Windows, not OSError."""
+
+    def windows_cdll(name, *args, **kwargs):
+        if name is None:
+            raise TypeError("argument of type 'NoneType' is not iterable")
+        return original(name, *args, **kwargs)
+
+    original = netconfine.ctypes.CDLL
+    monkeypatch.setattr(netconfine.ctypes, "CDLL", windows_cdll)
+    with pytest.raises(OSError, match="not defined"):
+        netconfine.block_non_tcp(machine="x86_64")
+
+
 def test_installing_on_an_unknown_architecture_raises():
     with pytest.raises(OSError, match="not defined"):
         netconfine.block_non_tcp(machine="mips")

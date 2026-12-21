@@ -122,7 +122,7 @@ def syscall_numbers(machine: str | None = None) -> tuple[int, int, int] | None:
 def _libc() -> ctypes.CDLL | None:
     try:
         return ctypes.CDLL(None, use_errno=True)
-    except OSError:
+    except (OSError, TypeError):  # Windows: CDLL(None) is a TypeError
         return None
 
 
