@@ -117,8 +117,16 @@ def test_a_profile_refuses_a_nonpositive_budget(config, capsys):
     assert main(["profiles", "create", "bad", "--base", "quick", "--max-tokens", "0"]) != 0
 
 
-def test_doctor_s_run_check_carries_the_effective_budget(config):
+def test_doctor_s_run_check_carries_the_effective_budget(config, monkeypatch):
     registry = doctor_module.load_adapters(doctor_module.ADAPTER_DIR)
+    # The roster is stubbed so the check does not depend on which provider
+    # CLIs this machine has installed: with none ready, run would refuse and
+    # a refused run carries no budget.
+    monkeypatch.setattr(
+        doctor_module,
+        "roster_for_run",
+        lambda *_args, **_kwargs: (argparse.Namespace(source=None), []),
+    )
     providerconfig.set_max_tokens(None, 7000, known=registry)
     providerconfig.set_max_tokens("pi", 1500, known=registry)
     check = doctor_module._run_check(registry, policy=providerconfig.load(registry))
