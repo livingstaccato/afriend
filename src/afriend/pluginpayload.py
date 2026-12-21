@@ -193,13 +193,31 @@ def _point_current(payload: Payload, files: Mapping[str, bytes]) -> bool:
     except OSError:
         _swap_directory(payload, files)
         return True
+    old = payload.root / f".tmp-old-current-{payload.digest[:12]}"
     if current.exists() and not current.is_symlink():
-        old = payload.root / f".tmp-old-current-{payload.digest[:12]}"
         current.rename(old)
         link.replace(current)
         shutil.rmtree(old, ignore_errors=True)
-    else:
+        return True
+    try:
         link.replace(current)
+    except OSError:
+        # Windows will not replace a directory symlink in one step; move the
+        # old link aside first. A reader in between finds no `current` for a
+        # moment, which beats leaving it on the old version.
+        if not current.is_symlink():
+            _remove(link)
+            raise
+        if old.is_symlink() or old.exists():
+            _remove(old)
+        current.rename(old)
+        try:
+            link.rename(current)
+        except OSError:
+            old.rename(current)
+            _remove(link)
+            raise
+        old.unlink()
     return True
 
 

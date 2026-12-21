@@ -53,6 +53,7 @@ def test_the_data_root_follows_xdg_data_home(tmp_path):
 
 def test_the_data_root_defaults_under_local_share(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Path.home() reads on Windows
     assert pluginpayload.data_root({}) == tmp_path / ".local/share/afriend/plugins"
 
 
@@ -95,6 +96,32 @@ def test_a_new_payload_repoints_current_and_keeps_the_old_version(tmp_path, monk
     assert pluginpayload.materialize(new) is True
     assert new.current.resolve() == new.version_dir.resolve()
     assert old.version_dir.is_dir(), "a host may still be loading the old copy"
+
+
+def test_current_is_repointed_where_a_directory_symlink_cannot_be_replaced(tmp_path, monkeypatch):
+    """Windows refuses `os.replace` onto a directory symlink (WinError 5)."""
+    env = {"XDG_DATA_HOME": str(tmp_path)}
+    old = pluginpayload.describe(env)
+    pluginpayload.materialize(old)
+    original_files, original_replace = pluginpayload.payload_files, Path.replace
+
+    def changed():
+        files = original_files()
+        files["afriend/skills/review/SKILL.md"] += b"\nchanged\n"
+        return files
+
+    def windows_replace(self, target):
+        if Path(target).is_symlink():
+            raise PermissionError(5, "Access is denied")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(pluginpayload, "payload_files", changed)
+    monkeypatch.setattr(Path, "replace", windows_replace)
+    new = pluginpayload.describe(env)
+    assert pluginpayload.materialize(new) is True
+    assert new.current.is_symlink()
+    assert new.current.resolve() == new.version_dir.resolve()
+    assert not [p for p in new.root.iterdir() if p.name.startswith(".tmp")]
 
 
 @pytest.mark.posix_only(reason="exercises the symlink-free fallback on a POSIX filesystem")
