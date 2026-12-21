@@ -355,6 +355,15 @@ def test_agy_seeds_the_token_where_its_file_storage_reads_it(tmp_path):
 
     seeded = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
     assert seeded.read_text(encoding="utf-8") == '{"token":"abc"}'
+
+
+@pytest.mark.posix_only(reason="Windows has no owner-only mode bits to check")
+def test_agy_s_seeded_token_is_owner_only(tmp_path):
+    gemini = _operator_gemini(tmp_path / "operator")
+
+    home = cli_homes.seed_agy_home(tmp_path / "private", gemini)
+
+    seeded = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
     assert seeded.stat().st_mode & 0o777 == 0o600
 
 
