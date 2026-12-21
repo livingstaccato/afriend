@@ -227,6 +227,9 @@ def _network(policy: providerconfig.ProviderPolicy) -> dict[str, Any]:
     ports configured for it (`run --allow-port` adds more per run)."""
     return {
         "egress": netpolicy.egress_for(sandbox.detect()),
+        # What the Linux launcher's seccomp filter does to non-TCP sockets of
+        # a friend whose resolver can use TCP; null off bwrap.
+        "non_tcp": netpolicy.non_tcp_for(sandbox.detect()),
         "base_ports": list(netpolicy.BASE_PORTS),
         "default_ports": list(policy.default_ports),
         "provider_ports": {
@@ -456,7 +459,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f" {name}:+{','.join(map(str, value))}"
             for name, value in network["provider_ports"].items()
         )
-        print(f"network: egress={network['egress']} ports={ports}{extra}")
+        non_tcp = f" non_tcp={network['non_tcp']}" if network["non_tcp"] else ""
+        print(f"network: egress={network['egress']}{non_tcp} ports={ports}{extra}")
         if host_only_blocked is not None:
             print(f"host-only: no fallback: {host_only_blocked}")
         if host_only is not None:

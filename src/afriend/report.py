@@ -613,17 +613,19 @@ def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
     run under a different allowlist (the egress hint's own remedy does just
     that); the line names the round each one took effect in.
     """
-    seen: dict[str, list[tuple[object, str]]] = {}
+    seen: dict[str, list[tuple[object, str, str]]] = {}
     for friend in friends:
         egress = friend.get("network_egress")
         if not isinstance(egress, str):
             continue
+        non_tcp = friend.get("non_tcp_egress")
+        non_tcp = non_tcp if isinstance(non_tcp, str) else None
         summary = netpolicy.egress_summary(
-            egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", [])
+            egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", []), non_tcp
         )
         history = seen.setdefault(friend["name"], [])
         if not history or history[-1][1] != summary:
-            history.append((friend.get("round"), summary))
+            history.append((friend.get("round"), summary, netpolicy.non_tcp_note(egress, non_tcp)))
     if not seen:
         return []
     lines = ["", "**Network egress of OS-confined friends:**", ""]
@@ -631,14 +633,17 @@ def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
         if len(history) == 1:
             text = history[0][1]
         else:
-            # The non-TCP caveat holds for every round alike: say it once.
-            note = netpolicy.NON_TCP_NOTE
-            shared = all(summary.endswith(note) for _, summary in history)
-            text = "; ".join(
-                f"{'round' if index == 0 else 'from round'} {round_no}: "
-                f"{summary.removesuffix(note) if shared else summary}"
-                for index, (round_no, summary) in enumerate(history)
-            ) + (note if shared else "")
+            # A non-TCP clause every round shares is said once, at the end.
+            notes = {note for _, _, note in history}
+            note = notes.pop() if len(notes) == 1 else ""
+            text = (
+                "; ".join(
+                    f"{'round' if index == 0 else 'from round'} {round_no}: "
+                    f"{summary.replace(note, '', 1) if note else summary}"
+                    for index, (round_no, summary, _) in enumerate(history)
+                )
+                + note
+            )
         lines.append(
             f"- {_escape_cell(_sanitize_display(name, single_line=True))}: "
             f"{_escape_cell(_sanitize_display(text, single_line=True))}"

@@ -11,8 +11,9 @@ host on an allowed port, and to nothing else.
 The allowed set is the union of:
 
 * `BASE_PORTS` -- 443 for the model API, 53 for DNS (a resolver is often on
-  loopback, e.g. systemd-resolved's 127.0.0.53, and falls back to TCP for a
-  large answer);
+  loopback, e.g. systemd-resolved's 127.0.0.53; it falls back to TCP for a
+  large answer, and on Linux the seccomp filter on non-TCP sockets sends
+  every query over TCP -- see netconfine);
 * the port of every `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` (any case) in
   the friend's own environment, so a corporate proxy keeps working;
 * the operator's user-level configuration (`afriend providers set-ports`),
@@ -30,6 +31,7 @@ import functools
 from ipaddress import ip_address
 from pathlib import Path
 import stat
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -47,6 +49,21 @@ LANDLOCK = "landlock"
 LANDLOCK_TCP_ONLY = "landlock-tcp-only"
 SBPL = "sbpl"
 UNFILTERED = "unfiltered"
+
+# Values of the `non_tcp_egress` field recorded per bwrap friend: what the
+# launcher's seccomp filter did to sockets Landlock cannot see (#19).
+NON_TCP_BLOCKED = "seccomp"
+NON_TCP_ALLOW_UDP = "seccomp-allows-udp"
+NON_TCP_UNFILTERED = "unfiltered"
+# The friend ran in its own network namespace behind the launcher's CONNECT
+# proxy, with the full filter on as well: nothing but proxied TCP left it.
+NON_TCP_NETNS_PROXY = "netns-proxy"
+NON_TCP_VALUES = frozenset(
+    {NON_TCP_BLOCKED, NON_TCP_ALLOW_UDP, NON_TCP_UNFILTERED, NON_TCP_NETNS_PROXY}
+)
+# Where a system interpreter for the in-sandbox helper may live: directories
+# the sandbox binds read-only (sandbox._LINUX_SYSTEM_READ).
+_SYSTEM_PYTHON_ROOTS = ("/usr", "/bin", "/opt")
 
 
 def parse_port(raw: object, *, source: str) -> int:
@@ -137,6 +154,9 @@ class LinuxSupport:
     abi: int
     egress: str
     reason: str | None = None
+    # Whether the launcher can also install its seccomp filter on non-TCP
+    # sockets. Meaningful only where the launcher runs at all.
+    seccomp: bool = False
 
     @property
     def filters_tcp(self) -> bool:
@@ -168,17 +188,38 @@ def linux_support() -> LinuxSupport:
     # namespaces at all. Better an unfiltered network than no friend.
     if _setuid(execresolve.safe_which("bwrap")):
         return LinuxSupport(abi, UNFILTERED, "bwrap is setuid-root, which no_new_privs breaks")
+    seccomp = netconfine.seccomp_available()
     if abi < netconfine.SCOPE_ABI:
         return LinuxSupport(
             abi,
             LANDLOCK_TCP_ONLY,
             f"Landlock ABI {abi} cannot scope abstract UNIX sockets or signals (needs ABI 6)",
+            seccomp,
         )
-    return LinuxSupport(abi, LANDLOCK)
+    return LinuxSupport(abi, LANDLOCK, None, seccomp)
 
 
-def launcher_prefix(ports: Iterable[int], ranges: Iterable[tuple[int, int]] = ()) -> list[str]:
-    """argv that applies the ruleset, then execs what follows; [] if unsupported."""
+_LAUNCHER_MODES = {
+    NON_TCP_BLOCKED: "block",
+    NON_TCP_ALLOW_UDP: "allow-udp",
+    NON_TCP_NETNS_PROXY: "proxy",
+}
+
+
+def launcher_prefix(
+    ports: Iterable[int],
+    ranges: Iterable[tuple[int, int]] = (),
+    *,
+    allow_udp: bool = False,
+    netns_proxy: bool = False,
+) -> list[str]:
+    """argv that applies the ruleset, then execs what follows; [] if unsupported.
+
+    Where the kernel takes a seccomp filter the launcher also refuses
+    non-TCP sockets -- all of them, all but UDP for a CLI whose resolver
+    cannot use TCP (`allow_udp`), or all of them with the friend in its own
+    network namespace behind the launcher's proxy (`netns_proxy`).
+    """
     if not linux_support().filters_tcp:
         return []
     argv = [sys.executable, "-I", str(Path(netconfine.__file__).resolve())]
@@ -186,7 +227,66 @@ def launcher_prefix(ports: Iterable[int], ranges: Iterable[tuple[int, int]] = ()
         argv += ["--allow-port", str(port)]
     for low, high in sorted(set(ranges)):
         argv += ["--allow-port-range", f"{low}-{high}"]
+    mode = _LAUNCHER_MODES.get(
+        non_tcp_for("bwrap", allow_udp=allow_udp, netns_proxy=netns_proxy) or ""
+    )
+    if mode is not None:
+        argv += [netconfine.NON_TCP_FLAG, mode]
     return [*argv, "--"]
+
+
+@functools.lru_cache(maxsize=1)
+def sandbox_python() -> str | None:
+    """A system interpreter the sandbox can see, for the netns helper, or None.
+
+    afriend's own interpreter often lives in a virtualenv under the home
+    directory, which the sandbox does not bind; a system one does. It must
+    have `socket.send_fds` (3.9+), so it is asked, once.
+    """
+    candidates = [str(Path(sys.executable).resolve()), "/usr/bin/python3"]
+    for candidate in dict.fromkeys(candidates):
+        if not any(candidate.startswith(root + "/") for root in _SYSTEM_PYTHON_ROOTS):
+            continue
+        try:
+            probe = subprocess.run(
+                [candidate, "-I", "-S", "-c", "import socket; socket.send_fds"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if probe.returncode == 0:
+            return candidate
+    return None
+
+
+def wants_netns_proxy(honors_https_proxy: bool, env: Mapping[str, str]) -> bool:
+    """Whether a UDP-resolver friend should run behind the launcher's proxy.
+
+    Not when its own environment names a proxy: the launcher's does not
+    chain to another, so that friend keeps the shared network (and UDP).
+    """
+    return honors_https_proxy and not proxy_endpoints(env)
+
+
+def non_tcp_for(
+    mechanism: str | None, *, allow_udp: bool = False, netns_proxy: bool = False
+) -> str | None:
+    """The `non_tcp_egress` value for a friend confined by `mechanism`.
+
+    None off bwrap: Seatbelt's per-port rules already cover UDP, and an
+    unconfined friend has no record at all. `netns_proxy` falls back to
+    keeping UDP where no system interpreter can run the helper.
+    """
+    if mechanism != "bwrap":
+        return None
+    support = linux_support()
+    if not support.filters_tcp or not support.seccomp:
+        return NON_TCP_UNFILTERED
+    if netns_proxy and sandbox_python() is not None:
+        return NON_TCP_NETNS_PROXY
+    return NON_TCP_ALLOW_UDP if allow_udp or netns_proxy else NON_TCP_BLOCKED
 
 
 def egress_for(mechanism: str | None) -> str:
@@ -254,10 +354,38 @@ def darwin_rules(
 
 
 # Appended to every Landlock summary; report.md states it once per friend.
+# The first is what a run without the seccomp filter -- and every run
+# recorded before it existed -- gets.
 NON_TCP_NOTE = "; UDP and other non-TCP traffic is not filtered"
+_NON_TCP_NOTES = {
+    NON_TCP_BLOCKED: (
+        "; UDP and other non-TCP network sockets are refused (seccomp), so DNS goes over TCP"
+    ),
+    NON_TCP_ALLOW_UDP: (
+        "; UDP is not filtered, because this CLI's resolver cannot use TCP; "
+        "other non-TCP network sockets are refused (seccomp)"
+    ),
+    NON_TCP_NETNS_PROXY: (
+        "; it ran in its own network namespace, so nothing it sent left the sandbox "
+        "except TCP through afriend's CONNECT proxy to those ports (names resolved on "
+        "the host); UDP and other non-TCP network sockets are refused (seccomp)"
+    ),
+}
 
 
-def egress_summary(egress: str, ports: Iterable[int], ranges: Iterable[Iterable[int]] = ()) -> str:
+def non_tcp_note(egress: str, non_tcp: str | None = None) -> str:
+    """The summary's clause on non-TCP traffic; empty where Seatbelt rules it."""
+    if egress in {SBPL, UNFILTERED}:
+        return ""
+    return _NON_TCP_NOTES.get(non_tcp or "", NON_TCP_NOTE)
+
+
+def egress_summary(
+    egress: str,
+    ports: Iterable[int],
+    ranges: Iterable[Iterable[int]] = (),
+    non_tcp: str | None = None,
+) -> str:
     """One report line's worth: what the friend could connect to."""
     listed = ", ".join(str(port) for port in sorted(set(ports)))
     spans = [list(span) for span in ranges]
@@ -271,10 +399,9 @@ def egress_summary(egress: str, ports: Iterable[int], ranges: Iterable[Iterable[
             "Landlock cannot tell loopback from any other host, so host loopback and LAN "
             "services on those ports are reachable too"
         )
-    if egress != SBPL:
-        # Landlock rules TCP connect only (ABI 4+); Seatbelt's `remote ip`
-        # covers UDP as well.
-        text += NON_TCP_NOTE
+    # Landlock rules TCP connect only (ABI 4+), so what happened to the rest
+    # is the seccomp filter's doing; Seatbelt's `remote ip` covers UDP too.
+    text += non_tcp_note(egress, non_tcp)
     if METADATA_PORT in set(ports):
         text += "; port 80 admits cloud metadata (169.254.169.254:80)"
     return text

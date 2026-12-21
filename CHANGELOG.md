@@ -45,6 +45,35 @@ way: that judge counts as failed for the round, with a downgrade naming it.
 A recovered judge whose answer needed salvage now records the same salvage
 downgrade the live round did. A batch beside a failed judge is still refused
 outright (#17).
+**A confined friend on Linux can no longer send UDP or other non-TCP traffic
+(#19).** Landlock rules TCP connect only, so a datagram from a bwrap-confined
+friend reached host loopback services and any host on any port -- and so did
+an SCTP stream, which a probe connected to 127.0.0.1 past the TCP filter.
+The Landlock launcher now also installs a seccomp-BPF filter, built in pure
+Python, on x86_64 and aarch64: `socket()` for UDP, raw, ICMP, SCTP and every
+family other than TCP, UNIX and netlink fails with `EACCES`, io_uring (which
+can create sockets the filter cannot see) is refused, and so is every
+syscall of a foreign ABI (i386, x32). DNS keeps working because the launcher
+sets `RES_OPTIONS=use-vc`, which sends glibc's queries -- and node's, bun's
+and a cgo Go binary's -- over TCP to the already allowed port 53; measured
+inside the real sandbox with `getent`, Python, node, bun and Go, and with a
+pi review. Codex is a static musl binary whose resolver can only use UDP
+(under the full filter it loops on "waiting for network"), so it runs in its
+own network namespace instead (`bwrap --unshare-net`) with the full filter
+on: a helper inside opens a listening socket on the namespace's loopback and
+hands it out, and the launcher serves HTTP CONNECT on it to codex's allowed
+ports only, resolving names on the host. Nothing else codex sends -- UDP,
+direct TCP, host abstract sockets -- leaves the namespace; measured with a
+codex review, which answered through the proxy. Without a system `python3`
+for the helper, or with a proxy in codex's own environment, codex keeps UDP
+instead (`seccomp-allows-udp`), and the report says so. Adapter keys:
+`[sandbox] udp_resolver` and `honors_https_proxy`. Each bwrap friend's
+`non_tcp_egress` in run.json (`seccomp`, `netns-proxy`,
+`seccomp-allows-udp` or `unfiltered`) records what applied,
+report.md's egress line states it in words in place of the old "UDP and other
+non-TCP traffic is not filtered", and `afriend doctor` prints `non_tcp=...`.
+A kernel without seccomp filters, another CPU, or a run recorded before this
+change keeps the old line.
 
 ## 0.14.0
 

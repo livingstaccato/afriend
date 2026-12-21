@@ -300,11 +300,36 @@ def _confined_policy(
         net_listen_ports=server_ports,
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
+        allow_udp=adapter.sandbox_udp_resolver,
+        netns_proxy=adapter.sandbox_udp_resolver
+        and netpolicy.wants_netns_proxy(adapter.sandbox_https_proxy, friend_env),
     )
 
 
-def _ports_of(policy: sandbox.SandboxPolicy) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
-    return policy.net_ports, policy.net_port_ranges
+# How a friend's network was filtered: egress, TCP ports, port ranges, and
+# what happened to non-TCP sockets. All empty for a friend not OS-confined.
+_Network = tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...], str | None]
+_NO_NETWORK: _Network = (None, (), (), None)
+
+
+def _network_of(mechanism: str, policy: sandbox.SandboxPolicy) -> _Network:
+    return (
+        netpolicy.egress_for(mechanism),
+        policy.net_ports,
+        policy.net_port_ranges,
+        netpolicy.non_tcp_for(
+            mechanism, allow_udp=policy.allow_udp, netns_proxy=policy.netns_proxy
+        ),
+    )
+
+
+def _record_network(outcome: SpawnResult, network: _Network) -> None:
+    (
+        outcome.network_egress,
+        outcome.allowed_ports,
+        outcome.allowed_port_ranges,
+        outcome.non_tcp_egress,
+    ) = network
 
 
 def _isolates_external_tools(adapter: Adapter, capability: Capability) -> bool:
@@ -377,9 +402,6 @@ def _dispatch_http(
     )
 
 
-_Network = tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]]
-
-
 @dataclass
 class _Placement:
     """What a launch's argv and network depend on, finished per server port.
@@ -400,10 +422,10 @@ class _Placement:
 
     def _wrap(self, argv: list[str], port: int | None, suffix: str) -> tuple[list[str], _Network]:
         if self.policy_for is None or self.mechanism is None:
-            return argv, (None, (), ())
+            return argv, _NO_NETWORK
         policy = self.policy_for(port)
         wrapped = sandbox.wrap(argv, self.mechanism, policy, self.prompt_file.with_suffix(suffix))
-        return wrapped, (netpolicy.egress_for(self.mechanism), *_ports_of(policy))
+        return wrapped, _network_of(self.mechanism, policy)
 
     def server_argv(self, server: cliserver.Plan, port: int) -> list[str]:
         return self._wrap(server.argv(port), port, ".server.sandbox")[0]
@@ -823,7 +845,7 @@ def _dispatch(
                 outcome, failure_reason=f"review access failure: {marker}"
             )
     outcome.os_confined = os_confined
-    outcome.network_egress, outcome.allowed_ports, outcome.allowed_port_ranges = network
+    _record_network(outcome, network)
     # Read back, never acted on: only the user can widen a later run's ports.
     endpoint = (
         endpointport.configured_port(spec.cli, spec.model, os.environ)

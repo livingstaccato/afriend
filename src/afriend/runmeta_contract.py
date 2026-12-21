@@ -10,7 +10,7 @@ definition of the persisted metadata contract.
 from collections.abc import Mapping
 from typing import Any
 
-from . import egresshint
+from . import egresshint, netpolicy
 from .adapters import MODEL_SOURCES
 from .cliargs import MERGE_CHOICES, RUN_MODES
 from .dispatch import STDERR_TAIL_CHARS, _stderr_tail, failure_summary
@@ -478,6 +478,9 @@ def normalize_friend_rows(
             for span in spans
         ):
             raise _friend_error(index, "allowed_port_ranges must be a list of [low, high]")
+        non_tcp = row.get("non_tcp_egress", netpolicy.NON_TCP_UNFILTERED)
+        if type(non_tcp) is not str or non_tcp not in netpolicy.NON_TCP_VALUES:
+            raise _friend_error(index, "non_tcp_egress is not a recorded non-TCP filter")
         blocked_error = egresshint.check_recorded(row)
         if blocked_error is not None:
             raise _friend_error(index, blocked_error)

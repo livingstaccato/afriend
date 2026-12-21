@@ -186,6 +186,22 @@ readonly_workdir = true
 read = ["~/.agents/skills"]
 access_failure_stderr = ["codex_skills_extension::loader::host: failed to scan skill path"]
 write = []
+# On Linux the launcher's seccomp filter refuses UDP and every other non-TCP
+# socket, and points glibc's resolver at TCP (RES_OPTIONS=use-vc). Codex is a
+# static musl binary: its resolver ignores that option and has no other TCP
+# mode, so with UDP refused it never resolves a host and loops on
+# "Reconnecting... waiting for network" (measured, codex-cli 0.179.0). So
+# codex runs in its own network namespace instead (bwrap --unshare-net), with
+# the full filter on and its HTTPS going through the launcher's CONNECT proxy
+# to its allowed ports; the proxy resolves names on the host, so codex needs
+# no DNS. It honors HTTPS_PROXY: measured, every connection it made
+# (api.openai.com, chatgpt.com, ab.chatgpt.com, files.openai.com, GitHub)
+# went through the proxy. Where that cannot be set up -- no system python3
+# for the in-sandbox helper, or a proxy in codex's own environment, which the
+# launcher's does not chain to -- UDP stays open for it instead and the
+# report says so.
+udp_resolver = true
+honors_https_proxy = true
 
 # Token usage (#6): one `turn.completed` event per turn, captured in
 # tests/fixtures/codex_stdout_captured.jsonl and
