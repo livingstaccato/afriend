@@ -25,7 +25,8 @@ def spec(**over):
 
 
 def _adapter_dir(tmp_path: Path, rounds: str) -> Path:
-    source = (ADAPTER_DIR / "pi.toml").read_text(encoding="utf-8")
+    # The shipped [rounds] table is the last one in pi.toml; replace it.
+    source = (ADAPTER_DIR / "pi.toml").read_text(encoding="utf-8").split("\n[rounds]\n")[0]
     directory = tmp_path / "adapters"
     directory.mkdir()
     (directory / "pi.toml").write_text(source + "\n[rounds]\n" + rounds, encoding="utf-8")
@@ -170,3 +171,12 @@ def test_resume_restores_round_controls_and_checks_their_types():
         _validate_saved_setting("judging_effort", 3)
     with pytest.raises(UsageError):
         _validate_saved_setting("critique_tool_budget", "8")
+
+
+def test_shipped_defaults_follow_the_measurements(registry):
+    """#20: pi asks critique friends for at most 8 tool calls; judging effort
+    ships off everywhere (it missed the 20% token bar on the eval)."""
+    assert registry["pi"].rounds == roundcontrols.RoundControls(critique_tool_budget=8)
+    for name, adapter in registry.items():
+        if name != "pi":
+            assert adapter.rounds == roundcontrols.RoundControls(), name
