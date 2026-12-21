@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"01a294d9-32ef-71a6-857c-068584ec1ac2","timestamp":"2026-12-20T19:06:32.047Z","cwd":"/tmp/work"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"assistant","content":[],"api":"google-vertex","provider":"gemini-vertex","model":"gemini-4-neon","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1797794476700}}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"google-vertex","provider":"gemini-vertex","model":"gemini-4-neon","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","errorMessage":"Deadline exceeded","timestamp":1797794492068,"completedAt":1797794492070}}
+{"type":"turn_end","message":{"role":"assistant","content":[],"api":"google-vertex","provider":"gemini-vertex","model":"gemini-4-neon","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","errorMessage":"Deadline exceeded","timestamp":1797794492068},"toolResults":[]}
+{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}

@@ -74,6 +74,41 @@ report.md's egress line states it in words in place of the old "UDP and other
 non-TCP traffic is not filtered", and `afriend doctor` prints `non_tcp=...`.
 A kernel without seccomp filters, another CPU, or a run recorded before this
 change keeps the old line.
+**A friend that stops itself at its own deadline is reported as a timeout.**
+omp and agy get afriend's `--timeout` on their own deadline flag
+(`--max-time`, `--print-timeout`). When omp's fired it aborted its last turn
+with "Deadline exceeded" and exited 1 with an empty stderr, and the report
+said only `failed: exit 1`. A failure at or past that deadline now reads
+`timeout: the CLI stopped itself at its own --max-time 900s deadline (exit 1)`,
+says that rerunning unchanged will likely time out again, and omp's row also
+carries `provider: Deadline exceeded` (#21).
+
+**A confined agy signs in again on Linux.** The sandbox has no D-Bus session
+bus, so agy cannot reach the desktop keyring and falls back to its token file,
+`~/.gemini/antigravity-cli/antigravity-oauth-token`. afriend seeded only
+`antigravity-oauth-token-unified`, so a confined agy failed with
+`authentication required` while `agy` worked in the operator's shell. That
+file is now seeded, with `-unified` copied under its name when it is the only
+one present. The session bus is still not passed in: any client on it can read
+every unlocked keyring secret and start processes outside the sandbox (#21).
+
+**The Claude skill-selection eval grades `/afriend:` selectors.** Claude
+Code expands a typed slash selector itself, so it is never a Skill tool call,
+and the first live run of the slash cases scored all seven 0.00 while each had
+loaded and followed the right skill. That failure also stopped
+`make eval-claude` before its checker ran. Selector cases now use an `llm`
+grader, and `scripts/check_eval_skill_selection.py` reads the selection from
+the kept session transcript, counting it only when the command and the
+skill's own load agree. Live on Claude Code 2.1.353: 18 of 18 cases scored
+1.00 and all 13 positive cases selected the expected skill in all 26 runs
+(#21).
+
+**The Twine publication test no longer times out on a cold uv cache.** It
+ran `uvx --from twine==7.0.0` inside each 60 s upload, and the suite points
+XDG_CACHE_HOME at a fresh directory per test, so a machine without
+UV_CACHE_DIR set downloaded Twine again inside every upload. Twine is now
+installed once per session from the real cache and each timed upload talks
+only to the loopback index (#21).
 
 ## 0.14.0
 

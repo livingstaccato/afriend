@@ -54,6 +54,7 @@ usable marker has to come from a run with working network and bad
 credentials, which is the capture nobody has made yet.
 """
 
+import dataclasses
 import json
 
 from .adapters import Adapter, AuthMarkers
@@ -101,6 +102,37 @@ def classify(outcome: SpawnResult, adapter: Adapter | None) -> str:
     if adapter is not None and _matches(outcome, adapter.auth):
         return AUTH
     return UNKNOWN
+
+
+def own_deadline(outcome: SpawnResult, flag: str, timeout_s: int) -> SpawnResult:
+    """A failure at the deadline afriend handed the CLI, named as a timeout.
+
+    An adapter with an `internal_timeout_flag` gets exactly `timeout_s` on
+    that flag, and the runner's own kill waits `KILL_GRACE_S` longer so the
+    CLI can stop itself cleanly. omp did: under `--max-time 900s` it aborted
+    its last turn with "Deadline exceeded" after 902 s and exited 1. afriend
+    then reported `failed: exit 1` and nothing else, which reads as a crash
+    and gives no hint that rerunning unchanged will most likely time out
+    again (#21).
+
+    The CLI's clock starts after the runner's, so a failure it reports at or
+    past `timeout_s` of runner time is that deadline firing -- not a guess
+    from its output. A success is never touched, and neither is a runner
+    timeout, which already says so.
+    """
+    if (
+        not flag
+        or outcome.failure_reason is None
+        or outcome.timed_out
+        or outcome.duration_s < timeout_s
+    ):
+        return outcome
+    reason = (
+        f"timeout: the CLI stopped itself at its own {flag} {timeout_s}s deadline "
+        f"({outcome.failure_reason}); rerunning unchanged will likely time out "
+        "again -- raise --timeout or review a smaller artifact"
+    )
+    return dataclasses.replace(outcome, timed_out=True, failure_reason=reason)
 
 
 def _ndjson_objects(raw: str) -> list[dict[str, object]]:

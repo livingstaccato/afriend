@@ -23,6 +23,7 @@ from . import (
     egresshint,
     endpointport,
     execresolve,
+    failures,
     http_transport,
     kimihome as kimihome,
     managedruntime as managedruntime,
@@ -451,6 +452,7 @@ def _launch(
     envelope: Envelope | None,
     structured_output: bool,
     contract: PayloadContract,
+    deadline_flag: str,
 ) -> tuple[SpawnResult, _Network]:
     """Seed, start the adapter's own server if it has one, run the friend,
     then stop the server and remove what was seeded -- in that order, and
@@ -503,6 +505,7 @@ def _launch(
         if confined_setup is not None:
             cleanup_error = runtime.cleanup_after_launch(confined_setup)
     outcome.orphans_suspected = outcome.orphans_suspected or server_leaked
+    outcome = failures.own_deadline(outcome, deadline_flag, spec.timeout)
     if cleanup_error is not None:
         outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
     return outcome, network
@@ -824,6 +827,8 @@ def _dispatch(
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
     placement.argv = argv
+    # The fake cli has no adapter, so no deadline of its own.
+    deadline_flag = registry[spec.cli].internal_timeout_flag if spec.cli in registry else ""
     outcome, network = _launch(
         runtime,
         confined_setup,
@@ -837,6 +842,7 @@ def _dispatch(
         envelope,
         structured_output,
         contract,
+        deadline_flag,
     )
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)

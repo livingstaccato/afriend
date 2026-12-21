@@ -315,3 +315,52 @@ def test_an_ordinary_opencode_error_is_not_an_auth_failure():
     result = NormalizeResult(payload=_opencode_payload("UnknownError"), errors=[], succeeded=False)
     cast = dataclasses.replace(outcome(exit_code=1), result=result)
     assert failures.classify(cast, _opencode()) != failures.AUTH
+
+
+# --- A CLI's own deadline (#21) ----------------------------------------
+
+
+def _late(duration_s, reason="exit 1", payload=None):
+    result = outcome(reason=reason, payload=payload)
+    result.duration_s = duration_s
+    return result
+
+
+def test_a_failure_at_the_clis_own_deadline_is_reported_as_a_timeout():
+    """omp ran 902 s under `--max-time 900s`, aborted its last turn with
+    "Deadline exceeded" and exited 1. afriend said `failed: exit 1` and
+    nothing else, which read as a crash. The CLI's clock starts after
+    afriend's, so a failure at or past the deadline afriend handed it is
+    that deadline firing."""
+    marked = failures.own_deadline(_late(902.25), "--max-time", 900)
+
+    assert marked.timed_out is True
+    assert marked.failure_reason is not None
+    assert marked.failure_reason.startswith("timeout: ")
+    assert "--max-time 900s" in marked.failure_reason
+    assert "--timeout" in marked.failure_reason
+
+
+def test_an_early_failure_keeps_its_own_reason():
+    plain = _late(12.0)
+
+    assert failures.own_deadline(plain, "--max-time", 900) is plain
+
+
+def test_an_adapter_without_an_internal_deadline_is_left_alone():
+    plain = _late(902.0)
+
+    assert failures.own_deadline(plain, "", 900) is plain
+
+
+def test_a_late_success_is_left_alone():
+    answered = _late(905.0, reason=None, payload={"findings": []})
+
+    assert failures.own_deadline(answered, "--max-time", 900) is answered
+
+
+def test_a_runner_timeout_is_left_alone():
+    killed = _late(960.0, reason="timeout")
+    killed.timed_out = True
+
+    assert failures.own_deadline(killed, "--max-time", 900) is killed
