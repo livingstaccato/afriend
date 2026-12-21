@@ -8,7 +8,7 @@ estimate against `--max-tokens`; a round that would not fit is not
 dispatched, and the run stops with exit 11 and `max-tokens` as its ceiling,
 exactly like `--max-calls`. That stop is terminal: `afriend run --resume`
 refuses it, so the next action is a new run with a higher `--max-tokens` (or
-none), and every place that reports the stop says so (`stop_advice`).
+none), and every place that reports the stop says so (stopadvice.py).
 
 The estimate for one friend in the next round, first that applies:
 
@@ -42,6 +42,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from . import stopadvice
 from .adapters import FriendSpec
 from .failures import TOKEN_CAP_PREFIX
 from .reportescape import _escape_cell as escape_cell, _sanitize_display as sanitize
@@ -87,36 +88,10 @@ def describe_budget(max_tokens: int | None, source: str | None, caps: Mapping[st
 
 
 def stop_advice(max_tokens: object) -> str:
-    """What to do about a run its `--max-tokens` stopped.
-
-    The stop is terminal, and `afriend run --resume` accepts only a run
-    halted for the orchestrator, so resuming is not an option at any budget.
-    """
-    budget = f" than {max_tokens:,}" if type(max_tokens) is int else ""
-    return (
-        "A run stopped by its token budget cannot be resumed; to review further, "
-        f"start a new run with a higher `--max-tokens`{budget}, or with none"
-    )
-
-
-def status_next(run_meta: Mapping[str, Any], reported: str | None) -> tuple[str | None, str | None]:
-    """`afriend status`'s next action and advice for a run its --max-tokens
-    stopped; any other run keeps `reported` and gets no advice.
-
-    Keyed on the saved stop reason, which only a terminal run carries, so a
-    run that recorded `resume` for this stop before that was corrected gets
-    the right action too.
-    """
-    if run_meta.get("stop_reason") != "max-tokens":
-        return reported, None
-    budget = run_meta.get("token_budget")
-    return "retry", stop_advice(budget.get("max_tokens") if isinstance(budget, dict) else None)
-
-
-def step_lines(summary: Mapping[str, object]) -> list[str]:
-    """The status text's line under `next:` for a summary carrying advice."""
-    step = summary.get("next_step")
-    return [f"  {sanitize(step, single_line=True)}"] if isinstance(step, str) else []
+    """What to do about a run its `--max-tokens` stopped (stopadvice.advice)."""
+    advice = stopadvice.advice("max-tokens", max_tokens)
+    assert advice is not None
+    return advice
 
 
 def row_tokens(row: Mapping[str, Any]) -> tuple[int, bool]:
@@ -377,8 +352,6 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
             "Not dispatched again once their provider's shared cap was reached: "
             f"{_cell(', '.join(capped))}."
         )
-    if run_meta.get("stop_reason") == "max-tokens":
-        lines.append(f"{stop_advice(max_tokens)}.")
     checks = budget.get("checks") or []
     if checks:
         lines.extend(["", "Checks before each round:", ""])

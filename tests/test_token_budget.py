@@ -223,7 +223,8 @@ def test_a_token_stop_says_to_start_a_new_run_not_to_resume():
     """A run stopped by --max-tokens is terminal: `afriend run --resume`
     refuses it, so neither the event nor the report may say resume."""
     from afriend.commands.runmeta_outcome import _terminal_event_summary
-    from afriend.tokenbudget import report_lines, stop_advice
+    from afriend.report import _outcome_lines
+    from afriend.tokenbudget import stop_advice
 
     assert _terminal_event_summary("max-tokens") == ("incomplete", "retry")
     advice = stop_advice(5_000)
@@ -231,9 +232,12 @@ def test_a_token_stop_says_to_start_a_new_run_not_to_resume():
     assert "start a new run with a higher `--max-tokens`" in advice and "5,000" in advice
     assert "resume" not in advice.replace("cannot be resumed", "")
     lines = "\n".join(
-        report_lines(
+        _outcome_lines(
             {
+                "lifecycle_state": "terminal",
                 "stop_reason": "max-tokens",
+                "exit_code": 11,
+                "converged": False,
                 "token_budget": {"max_tokens": 5_000, "spent_tokens": 3_500, "checks": []},
             }
         )

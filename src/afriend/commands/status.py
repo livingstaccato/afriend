@@ -9,7 +9,7 @@ import sys
 import time
 from typing import Any, NamedTuple
 
-from .. import egresshint, tokenbudget
+from .. import egresshint, stopadvice
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
@@ -588,8 +588,9 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(started.payload.get("profile"), str):
             profile = started.payload["profile"]
     state, outcome, reported_action = _state(meta, events)
-    # A token stop is final, whatever its event said: `retry`, and why.
-    reported_action, next_step = tokenbudget.status_next(meta, reported_action)
+    # A ceiling or signal stop is final, whatever its event said: `retry`,
+    # and what to run instead.
+    reported_action, next_step = stopadvice.status_next(meta, reported_action)
     if state == "live" and not _writer_alive(run_dir, root=root):
         # The writer holds .lock for its whole lifetime and the OS drops it on
         # any exit, SIGKILL included: unfinished events without a holder mean
@@ -739,7 +740,7 @@ def _render(summary: dict[str, object]) -> str:
             detail = "; ".join(rendered_findings) if rendered_findings else "none"
             lines.append(f"final findings: {detail}  unresolved={unresolved}")
     lines.append(f"next: {summary['next_action']}")
-    lines.extend(tokenbudget.step_lines(summary))
+    lines.extend(stopadvice.step_lines(summary))
     rounds = summary["rounds"]
     if isinstance(rounds, dict):
         lines.append(f"rounds: current={rounds['current']} final={rounds['final']}")

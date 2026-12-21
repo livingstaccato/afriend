@@ -31,7 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
-from . import egresshint, guarantees, netpolicy, tokenbudget
+from . import egresshint, guarantees, netpolicy, stopadvice, tokenbudget
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -473,6 +473,9 @@ def _outcome_lines(run_meta: dict[str, Any]) -> list[str]:
             f"Converged: `{_escape_cell(run_meta['converged'])}`",
             "",
         ]
+        advice = stopadvice.for_run(run_meta)
+        if advice is not None:
+            lines.extend([f"**Next:** {_escape_block(advice)}.", ""])
         if run_meta.get("mode") == "gate":
             lines.extend(_gate_lines(run_meta))
         return lines

@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import tokenbudget
+from .. import stopadvice
 from ..adapters import FriendSpec, independent_friend_keys
 from ..authority import AuthorityPolicy
 from ..ceilings import Budget
@@ -460,9 +460,9 @@ def finish_run(
         print(store.run_dir)
 
     detail = runtime_error or auth_abort
-    if detail is None and outcome.ceiling_hit == "max-tokens":
-        advice = tokenbudget.stop_advice(getattr(args, "max_tokens", None))
-        detail = f"max-tokens -- {advice[0].lower()}{advice[1:]}"
+    advice = stopadvice.for_run(meta) if outcome.ceiling_hit is not None else None
+    if detail is None and advice is not None:
+        detail = f"{outcome.ceiling_hit} -- {advice[0].lower()}{advice[1:]}"
     elif quorum_failed and outcome.exit_code == 12:
         detail = (
             f"only {succeeded_friends} of {args.require_friends} required friends "

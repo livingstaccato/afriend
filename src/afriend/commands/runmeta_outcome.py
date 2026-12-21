@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .. import stopadvice
 from ..ceilings import BUDGET_EXHAUSTED, Budget
 from ..ledger import Claim
 from ..outcomes import RunOutcome, terminal_outcome
@@ -137,17 +138,10 @@ def _terminal_event_summary(stop_reason: str) -> tuple[str, str]:
         return "completed", "inspect_report"
     if stop_reason == "gate-blocked":
         return "blocked", "resolve"
-    if stop_reason == "max-tokens":
+    if stop_reason in stopadvice.FINAL_STOPS:
         # Terminal, so `run --resume` refuses it: the way on is a new run
-        # with a higher --max-tokens (tokenbudget.stop_advice).
+        # with a higher ceiling, or the same review again (stopadvice).
         return "incomplete", "retry"
-    if stop_reason in {
-        "max-loop-iterations",
-        "max-calls",
-        "max-wall-clock",
-        "interrupted",
-    }:
-        return "incomplete", "resume"
     if stop_reason == "auth-abort":
         return "halted", "fix_configuration"
     if stop_reason == "runtime-error":

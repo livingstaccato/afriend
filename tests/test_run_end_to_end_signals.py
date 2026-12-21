@@ -201,6 +201,20 @@ def _assert_signal_tears_everything_down(tmp_path, sig: int):
     meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert meta["stop_reason"] == "interrupted"
     assert meta["exit_code"] == proc.returncode
+    # A signal stop is terminal, which `afriend run --resume` refuses, so
+    # nothing may advertise a resume: the way on is running the review again.
+    assert "next action: resume" not in stderr
+    assert "run the review again with `afriend run`" in stderr, stderr
+    finished = json.loads((run_dir / "events.jsonl").read_text().splitlines()[-1])
+    assert finished["payload"]["next_action"] == "retry"
+    resumed = subprocess.run(
+        [sys.executable, str(AF), "run", "--resume", run_dir.name, "--out", str(run_dir.parent)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert resumed.returncode == 2 and "cannot resume" in resumed.stderr, resumed.stderr
+    assert "run the review again" in (run_dir / "report.md").read_text()
 
     worktrees_after = subprocess.run(
         ["git", "worktree", "list"],
