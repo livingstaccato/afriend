@@ -329,6 +329,66 @@ Precedence, strongest last: adapter default → `--preset` → roster entry →
 `--friend`. Each layer fills only what the one above left unset, so you can
 keep a roster and still override a single run from the command line.
 
+### Per-round cost controls
+
+Critique and judging are different jobs, and one effort level for both pays
+for the wrong one. Two settings split them, each declared per provider in its
+adapter's `[rounds]` table and overridable per run (flag or profile field):
+
+- **`judging_effort`** is the effort a judging round runs at. An adapter
+  default applies only to a friend that inherits its effort; a level chosen by
+  a roster, `--effort` or `--preset` wins. `--judging-effort LEVEL` applies to
+  every judge whose provider has that level (others keep their own, with a
+  note), and `--judging-effort inherit` switches an adapter default off. Only
+  the dispatched flag changes: a judge's ledger identity stays the one its
+  claims were written under, and its round row records the effort it ran at.
+- **`critique_tool_budget`** adds one sentence to the critique prompt asking
+  the friend to answer after that many tool calls. No provider CLI afriend
+  drives exposes a turn or tool-call cap (pi 1.4.0 has none), so this is
+  guidance, not enforcement; each round row's `turns` shows whether it held.
+  Judging rounds get no budget. `--critique-tool-budget 0` switches an
+  adapter default off.
+
+**Shipped defaults.** pi asks its critique friends for at most 8 tool calls
+(`critique_tool_budget = 8` in `pi.toml`); no adapter sets a judging effort.
+Both were measured on 2026-12-20 with pi 1.4.0 on Verda, a two-friend pi roster
+(`verda/kimi-k3-1-pro` under spec-vs-reality, `verda/glm-5-4` under security).
+The adoption rule was: recall may drop by at most one of the friend eval's 21
+findings, and tokens must drop by at least 20%.
+
+The friend eval (`make eval-friends` artifact, crossexam, scored with
+`--method 3`) runs in doc scope, where a friend has nothing to explore:
+
+| arm | runs | recall of 21 (each run) | mean total tokens | glm judge output per verdict |
+|---|---|---|---|---|
+| defaults | 4 | 6, 6, 3, 6 | 107,900 | 1,468 |
+| `--judging-effort low` | 3 | 5, 2, 2 | 102,900 | 221 |
+| `--judging-effort low --critique-tool-budget 8` | 3 | 5, 5, 5 | 116,900 | 221 |
+
+The budget acts in repo scope, so it was measured there on real diffs from
+this repository, critique only (`--mode report`):
+
+| artifact | budget | input tokens (kimi + glm) | turns (kimi / glm) | timeouts | claims | wall |
+|---|---|---|---|---|---|---|
+| 8 KB diff, kimi only | none | 523K, 483K | 15, 11 | 0 of 2 | 1, 1 | 275 s, 172 s |
+| 8 KB diff, kimi only | 8 | 59K, 42K | 4, 3 | 0 of 2 | 1, 1 (same defect) | 54 s, 84 s |
+| 127 KB diff | none | 5.43M, 2.47M | 45 / 14, 18 / 13 | 1 of 4 calls | 5, 7 | 961 s, 386 s |
+| 127 KB diff | 8 | 0.43M, 0.39M | 6 / 7, 4 / 4 | 0 of 4 calls | 5, 4 | 679 s, 214 s |
+
+So the budget cut repo-scope critique tokens by about 89% and removed the
+timeout, with eval recall inside the rule; it ships on for pi. Its cost is
+depth: on the large diff the budgeted friends raised the same themes (UDP not
+filtered, the opencode port range) but fewer findings. Judging at `low` cut
+glm-5-4's output per verdict by 85%, and re-judging three identical baseline
+prompts at both levels gave the same verdict on 20 of 21 claims (one upheld
+became amended). It ships off because whole runs saved only about 5%: pi runs
+`kimi-k3-1-pro` at `off` whatever it is asked, since its catalog entry says it
+does not think, so only glm's share of judging shrank. The eval's recall swing
+between arms is critique variance -- judging effort does not reach the
+critique round, and one `low` run lost a critique friend to an output-length
+stop at the default effort. Turn `low` on per run or in a profile when your pi
+models think.
+
 ### When a friend's output cannot be parsed
 
 Repair is a pure transformation — fenced-block extraction, brace balancing,
@@ -428,6 +488,8 @@ behalf.
 | Flag | Effect |
 |---|---|
 | `--model NAME`, `--effort LEVEL` | Override every friend; outranks `--friend`, a roster and provider defaults |
+| `--judging-effort LEVEL` | Effort for judging rounds only, for every friend whose provider has that level; `inherit` drops an adapter default. See [Per-round cost controls](#per-round-cost-controls) |
+| `--critique-tool-budget N` | Ask critique-round friends for at most `N` tool calls (prompt guidance, not enforced); `0` drops an adapter default |
 | `--lens NAME` (repeatable) | Restrict which lenses discovery assigns |
 | `--max-friends N` | Cap the roster; reports what it dropped |
 | `--require-friends N` | Fail the run (exit 12) if fewer than `N` friends answered; opt-in, unset by default |

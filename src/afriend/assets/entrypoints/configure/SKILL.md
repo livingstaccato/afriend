@@ -72,7 +72,7 @@ afriend profiles set-default focused
 
 Custom profiles inherit a built-in or custom base and can hold review-safe
 mode, preset, lenses, `max_friends`, `require_friends`, timeout,
-`qualification_policy`, and
+`qualification_policy`, `judging_effort`, `critique_tool_budget`, and
 round/iteration ceilings, plus one authority field: `allow_external_tools`,
 the providers a run with this profile grants external tools
 (`--allow-external-tools NAME`, repeatable; `--no-external-tools` clears it).
