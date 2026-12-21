@@ -123,8 +123,13 @@ when it finishes, so a call in flight cannot be stopped by the budget
 round the run adds the tokens spent so far to that round's estimate, and does
 not start a round that would take it past `N`: the run stops with exit `11`,
 `stop_reason` and `ceiling_hit` `max-tokens`, and the downgrade names the
-round, the spend and the estimate. A resume keeps the budget the run started
-with and counts the tokens the halted process already spent.
+round, the spend and the estimate. That stop is final: `afriend run --resume`
+accepts only a run halted for the orchestrator, so a run stopped by its token
+budget cannot be resumed at any budget. To review further, start a new run
+with a higher `--max-tokens`, or with none; the stop message, the
+`run_finished` event and `afriend status` give `retry` as the next action and
+say so. A run halted for the orchestrator does resume, and keeps the budget it
+started with and counts the tokens the halted process already spent.
 
 The estimate for each friend is, first that applies: for a critique round, the
 history estimate the startup roster prints (the median of that friend's past
@@ -136,9 +141,12 @@ report record that the check had no estimate.
 The budget comes from, in order: `--max-tokens`, the profile's `max_tokens`
 (`afriend profiles create NAME --max-tokens N`), then user configuration
 (`afriend providers set-run-max-tokens N`). `afriend providers set-max-tokens
-NAME N` also caps each friend of provider `NAME` at `N` tokens per run: once a
-friend has used its cap it is not dispatched again this run, and the skip is a
-recorded downgrade. Both live in user configuration only, never in the
+NAME N` also caps provider `NAME` at `N` tokens per run, one total shared by
+all of its friends: once their tokens together reach `N`, none of that
+provider's friends is dispatched again this run, and each skip is a recorded
+downgrade naming the provider and its total. A resume counts the tokens its
+friends spent before it. `run.json`'s `token_budget.providers` holds each
+capped provider's `spent`, `cap` and `capped`. Both live in user configuration only, never in the
 reviewed repository. `afriend doctor`, the bare `afriend` home screen,
 `run.json` (`token_budget`) and `report.md` show the effective budget.
 
@@ -477,7 +485,7 @@ afriend providers set-ports pi 8080       # extra outbound ports for one provide
 afriend providers set-default-ports 3128  # ... or for every provider
 afriend providers clear-ports pi
 afriend providers clear-default-ports
-afriend providers set-max-tokens pi 1500000  # cap each pi friend per run
+afriend providers set-max-tokens pi 1500000  # cap pi per run, shared by its friends
 afriend providers clear-max-tokens pi
 afriend providers set-run-max-tokens 3000000 # every run's --max-tokens
 afriend providers clear-run-max-tokens

@@ -114,13 +114,17 @@ only to the loopback index (#21).
 spent so far to that round's estimate (the startup history estimate for a
 critique round, otherwise this run's own tokens per call), and a round that
 would cross `N` is not started -- the run stops with exit 11 and `max-tokens`
-as its stop reason, and a resume keeps both the budget and what was already
-spent. With no estimate yet (a first run with no history) the round runs and
+as its stop reason. That stop cannot be resumed, so its next action is
+`retry`: start a new run with a higher `--max-tokens`, or with none, as the
+stop message, `afriend status` and the report say. A run halted for the
+orchestrator resumes with both the budget and what was already spent. With no estimate yet (a first run with no history) the round runs and
 the report says it was unchecked. `max_tokens` can be saved in a profile, and
 `afriend providers set-run-max-tokens N` sets every run's default (flag beats
 profile beats user default). `afriend providers set-max-tokens pi 1500000`
-caps each pi friend per run: a friend that has used its cap is not dispatched
-again, recorded as a downgrade. Both caps live in user configuration only.
+caps pi at 1.5M tokens per run, one total shared by all pi friends: once
+they have used it together, no pi friend is dispatched again, recorded as a
+downgrade naming the provider and its total, and a resume counts what they
+spent before it. Both caps live in user configuration only.
 `afriend doctor`, the home screen, `run.json` (`token_budget`) and `report.md`
 show the effective budget. A call in flight cannot be stopped, since CLIs
 report usage when they finish; tokens, not money; and a friend with no or

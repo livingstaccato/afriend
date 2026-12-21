@@ -36,8 +36,10 @@ A run whose writer died before its terminal event (nothing holds its
 waiting forever. Its next action is `resume` only when its `run.json` holds a
 checkpoint `afriend run --resume` accepts (a halt, or a response being
 applied); a run that died mid-round has none, so its next action is `retry`:
-run the review again (`afriend doctor --gc` removes the abandoned run). It
-falls back to `run.json` and `claims.jsonl` for what can still be
+run the review again (`afriend doctor --gc` removes the abandoned run). A
+run its `--max-tokens` stopped is final too: its next action is `retry`, and
+`next_step` says to start a new run with a higher `--max-tokens`, or with
+none, because `afriend run --resume` refuses it. It falls back to `run.json` and `claims.jsonl` for what can still be
 summarized when a run has no events; it never invents a run identity or
 reads a report as lifecycle evidence.
 

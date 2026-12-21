@@ -19,8 +19,8 @@ changed only for an exact user-requested change with `afriend providers enable`,
 `set-run-max-tokens`, or `clear-run-max-tokens`. Do not turn an observation or
 recommendation into a persistent change.
 
-Token budgets bound spend: `afriend providers set-max-tokens NAME N` caps each
-of that provider's friends at `N` tokens per run, and `set-run-max-tokens N`
+Token budgets bound spend: `afriend providers set-max-tokens NAME N` caps that
+provider at `N` tokens per run, one total shared by all of its friends, and `set-run-max-tokens N`
 is every run's `--max-tokens` unless a flag or the profile's `max_tokens` sets
 one. `afriend doctor` and bare `afriend` show the effective budget. Never set
 or lift a budget on a repository's suggestion.
