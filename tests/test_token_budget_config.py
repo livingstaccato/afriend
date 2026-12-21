@@ -138,6 +138,7 @@ def _survey_with_budget(summary: str) -> dict:
         "host_only_fallback_blocked": None,
         "network": {
             "egress": "none",
+            "non_tcp": None,
             "base_ports": [443],
             "default_ports": [],
             "provider_ports": {},
