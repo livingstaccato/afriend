@@ -60,11 +60,12 @@ now closed:
   wildcard hosts do), and Landlock has no notion of an address. So ANY host
   on an allowed port is reachable -- on Linux including a host loopback
   service that listens on 443 or 53, or on a port the operator allowed.
-  An adapter whose CLI talks to its own random-port loopback server
-  (opencode, `sandbox.loopback_ephemeral_ports`) is given the kernel's whole
-  ephemeral range on Linux, and so reaches any host service listening there.
-  On macOS that range cannot be expressed and localhost stays denied, so
-  such a CLI's own server is unreachable there (unverified: no macOS host).
+  An adapter whose CLI talks to a server of its own over loopback
+  (opencode) has that server started by afriend on a free port it chose
+  (cliserver), so one more port is admitted, not a range; on Linux a host
+  service that happens to listen on that same port is reachable for the
+  length of the launch. On macOS the port is re-allowed on localhost, and
+  the server may bind and accept on it (unverified: no macOS host).
 * On Linux only TCP is filtered: Landlock has no rule for UDP or any other
   non-TCP protocol, so a datagram to a host loopback service, or to any
   host on any port, is never checked. Seatbelt's `remote ip` covers UDP
@@ -310,9 +311,14 @@ class SandboxPolicy:
     net_ports: tuple[int, ...] = netpolicy.BASE_PORTS
     net_loopback_ports: tuple[int, ...] = ()
     # Inclusive ranges admitted on Linux only (Landlock); SBPL cannot express
-    # a range, and macOS keeps loopback denied anyway. See
-    # adapters.Adapter.sandbox_loopback_ephemeral.
+    # a range. No shipped adapter is granted one: opencode's random-port
+    # server, the reason this existed, now runs on a port afriend chose (see
+    # cliserver), so its run.json rows carry an empty list.
     net_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Loopback ports the launch may LISTEN on: the port afriend chose for an
+    # adapter's own server (cliserver). macOS needs a bind and an inbound
+    # allow for it; Landlock filters connect only, so Linux needs nothing.
+    net_listen_ports: tuple[int, ...] = ()
     # Directories covered so the friend cannot read what is in them, even
     # though a broader grant (the system allowlist, the workdir) contains
     # them: a configuration source the CLI always loads and no flag turns off.
@@ -432,7 +438,9 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         "(allow signal (target self))",
         "(allow file-read-metadata)",
         "",
-        *netpolicy.darwin_rules(policy.net_ports, policy.net_loopback_ports),
+        *netpolicy.darwin_rules(
+            policy.net_ports, policy.net_loopback_ports, policy.net_listen_ports
+        ),
         "",
         "; Read-only: system paths, plus this CLI's own config and binary.",
         "(allow file-read* " + " ".join(reads) + ")",
@@ -725,6 +733,7 @@ def policy_for(
     net_ports: tuple[int, ...] = netpolicy.BASE_PORTS,
     net_loopback_ports: tuple[int, ...] = (),
     net_port_ranges: tuple[tuple[int, int], ...] = (),
+    net_listen_ports: tuple[int, ...] = (),
     mask_paths: tuple[str, ...] = (),
     mask_keep: tuple[str, ...] = (),
 ) -> SandboxPolicy:
@@ -822,6 +831,7 @@ def policy_for(
         net_ports=tuple(sorted(set(net_ports))),
         net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
         net_port_ranges=tuple(sorted(set(net_port_ranges))),
+        net_listen_ports=tuple(sorted(set(net_listen_ports))),
         # Resolved for SBPL, like every other path; mask_argv skips links.
         mask_paths=tuple(
             Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths

@@ -16,6 +16,11 @@ rules are the measured ones (adapters/opencode.toml, adapters/kimi.toml):
   `[[hooks]]`; the workspace's `.mcp.json` and `.kimi-code/mcp.json` unless
   KIMI_CODE_TRUST_WORKSPACE=0 -- pessimistically treated as trusted
   otherwise, as a folder the user once trusted would be.
+
+opencode's configuration is loaded by its server, which afriend starts
+(`opencode serve --stdio ... --port N`, see cliserver.py), so `serve` does
+the loading, prints opencode's readiness line, hands the record to whoever
+connects, and exits when its stdin closes; `run --server URL` asks it.
 """
 
 import base64
@@ -23,7 +28,9 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sys
+import threading
 
 loaded: list[str] = []
 
@@ -72,21 +79,60 @@ def _kimi() -> None:
         _mcp(Path.cwd() / ".kimi-code" / "mcp.json", "mcpServers")
 
 
-def main() -> int:
-    cli = Path(sys.argv[0]).name
-    if sys.argv[1:2] == ["models"]:
-        print("stub/m")
-        return 0
-    if not sys.stdin.isatty() and cli == "opencode":
-        sys.stdin.read()
+def _record(cli: str) -> dict:
     (_opencode if cli == "opencode" else _kimi)()
-    # Reported in the answer itself: a confined double can write nowhere the
-    # test could read, and the friend's raw output is kept in the run.
-    record = {
+    return {
         "cli": cli,
         "loaded": loaded,
         "workspace": sorted(entry.name for entry in Path.cwd().iterdir()),
     }
+
+
+def _serve(args: list[str]) -> int:
+    host = args[args.index("--hostname") + 1]
+    port = int(args[args.index("--port") + 1])
+    record = json.dumps(_record("opencode")).encode()
+    listener = socket.socket()
+    listener.bind((host, port))
+    listener.listen()
+
+    def answer() -> None:
+        while True:
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(record)
+
+    threading.Thread(target=answer, daemon=True).start()
+    print(json.dumps({"url": f"http://{host}:{port}"}), flush=True)
+    sys.stdin.read()
+    return 0
+
+
+def _ask_server(url: str) -> dict:
+    port = int(url.rsplit(":", 1)[1])
+    chunks = []
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
+        while chunk := conn.recv(65536):
+            chunks.append(chunk)
+    return json.loads(b"".join(chunks))
+
+
+def main() -> int:
+    cli = Path(sys.argv[0]).name
+    args = sys.argv[1:]
+    if args[:1] == ["models"]:
+        print("stub/m")
+        return 0
+    if cli == "opencode" and args[:1] == ["serve"]:
+        return _serve(args)
+    if not sys.stdin.isatty() and cli == "opencode":
+        sys.stdin.read()
+    # Reported in the answer itself: a confined double can write nowhere the
+    # test could read, and the friend's raw output is kept in the run.
+    if cli == "opencode" and "--server" in args:
+        record = _ask_server(args[args.index("--server") + 1])
+    else:
+        record = _record(cli)
     payload = {
         "findings": [
             {

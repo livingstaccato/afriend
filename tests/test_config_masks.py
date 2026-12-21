@@ -175,6 +175,7 @@ def test_confined_dispatch_hands_the_mask_to_the_sandbox(
         binary=sys.executable,
         base_argv=("-c", "print('{}')"),
         envelope=None,
+        server=None,
     )
     workdir = tmp_path / "work"
     workdir.mkdir()

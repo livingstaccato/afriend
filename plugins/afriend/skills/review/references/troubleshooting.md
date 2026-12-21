@@ -346,25 +346,32 @@ loopback services on any other port.
   re-opened only for a proxy the friend's environment names on loopback and
   for each port you allow yourself (`--allow-port`, `providers set-ports`),
   so a local model server such as ollama on 11434 works once allowed.
-  OpenCode's private server listens on a random loopback port, which this
-  profile cannot admit, so a confined OpenCode friend cannot reach it on
-  macOS (not yet verified on a macOS host).
+  OpenCode's server is started by afriend on a loopback port it chooses for
+  each launch; the profile re-allows that one port on localhost and lets the
+  server bind and accept on it (not yet verified on a macOS host).
 - **Linux:** bwrap shares the host network, so afriend applies a Landlock
   ruleset before starting bwrap. With Landlock ABI 4 or later, TCP connect is
   limited to the allowed ports; with ABI 6 or later, host abstract UNIX
   sockets (the X server's `@/tmp/.X11-unix/X0`, through which a friend with a
   shell could type into your terminal, and similar local IPC) and signals to
   host processes are blocked too. Landlock filters by port only, so a host
-  loopback service *on* an allowed port is still reachable. OpenCode is the
-  one exception to the default set: `opencode run --standalone` talks to a
-  private server it starts on a random loopback port, so its adapter admits
-  the kernel's ephemeral range (usually 32768–60999) on Linux, and the run
-  records that range. Landlock cannot limit the range to loopback, so an
-  OpenCode friend can reach any host -- this machine's loopback services and
-  the LAN included -- on a port in that range. opencode 2.5.1 starts that
-  server with `--port 0` and offers no flag or variable to fix the port.
-  Exfiltration gains nothing (any host on 443 is reachable already); what it
-  adds is reach to services listening in that range.
+  loopback service *on* an allowed port is still reachable. OpenCode talks to
+  a server of its own over loopback TCP; afriend starts that server itself
+  (`opencode serve --stdio`, the launch `--standalone` would make) on a free
+  loopback port it chooses, runs `opencode run --server <url>` against it,
+  and admits that one port alongside the friend's usual set. It shows in the
+  friend's allowed ports in run.json and report.md. Landlock cannot tie it to
+  loopback either, so a host or LAN service that happens to listen on that
+  same port is reachable for the length of the launch -- one port, not the
+  kernel's ephemeral range earlier versions admitted. The server runs under
+  the friend's own sandbox and environment, gets a fresh random password,
+  and is stopped (stdin closed, then its process group or Job Object swept)
+  when the friend finishes, times out or the run is aborted. If it does not
+  print its ready line within a minute (or the friend's timeout, if
+  shorter), the friend fails with `opencode server failed to start: ...`.
+  If another process takes the chosen port before the server binds it,
+  afriend picks a new one and tries again, three ports in all; the sandbox
+  is rebuilt for each, so only the port the server bound is admitted.
   Landlock also filters TCP only: UDP and other non-TCP traffic is not
   checked on Linux, and each friend's egress line in report.md says so.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or

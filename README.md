@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4055-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4076-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -231,6 +231,10 @@ configuration started. That makes its external tools `denied` without a
 grant. OpenCode always loads a system-wide config directory (`/etc/opencode`,
 macOS `/Library/Application Support/opencode`); the OS sandbox masks it, and
 without a sandbox a non-empty one there means OpenCode needs a grant again.
+afriend also starts OpenCode's server itself (`opencode serve --stdio`) on a
+loopback port it chooses and runs `opencode run --server` against it, under
+the same sandbox, so a confined OpenCode is admitted that one port rather than
+the kernel's ephemeral range.
 
 **Kimi Code (`kimi`):** Install `@moonshot-ai/kimi-code` (Node 22.19+) and
 log in with `kimi` → `/login`, or configure an OpenAI-compatible provider in

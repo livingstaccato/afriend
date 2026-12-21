@@ -5,7 +5,10 @@ argv meets spawn.run_process, and the place capability is trusted rather
 than re-derived (see _dispatch's own docstring below).
 """
 
+from collections.abc import Callable
 import dataclasses
+from dataclasses import dataclass, field
+import functools
 import os
 from pathlib import Path
 import re
@@ -16,6 +19,7 @@ import threading
 from . import (
     childenv,
     cli_homes as cli_homes,
+    cliserver,
     egresshint,
     endpointport,
     execresolve,
@@ -36,8 +40,9 @@ from .authority import (
 )
 from .claimschema import CLAIM_CONTRACT
 from .contracts import PayloadContract
+from .envelopes import Envelope
 from .normalize import NormalizeResult
-from .spawn import SpawnResult, run_process
+from .spawn import SpawnResult, _early_failure, run_process
 from .trust import check_denied_values, strip_outer_readonly_argv
 
 _DispatchResult = tuple[FriendSpec, Capability, SpawnResult, ExternalToolPolicy]
@@ -271,13 +276,17 @@ def _confined_policy(
     child_env: dict[str, str],
     inputs: tuple[str, ...],
     private_root: Path,
-    mechanism: str,
     configured_ports: tuple[int, ...],
+    server_port: int | None = None,
 ) -> sandbox.SandboxPolicy:
-    """The OS sandbox policy for one confined launch."""
+    """The OS sandbox policy for one confined launch -- the friend's and,
+    for an adapter with a `[server]`, its server's: the one port afriend
+    chose for that server is admitted for connect, re-allowed on loopback
+    for macOS, and listenable there."""
     # The friend's OWN environment decides its proxy port, so this is
     # computed from what it will receive.
     friend_env = {**child_env, **setup.env_overrides}
+    server_ports = () if server_port is None else (server_port,)
     return sandbox.policy_for(
         cwd,
         adapter.binary,
@@ -286,13 +295,9 @@ def _confined_policy(
         workdir_writable=not adapter.sandbox_readonly_workdir,
         runtime_read=inputs + setup.extra_reads,
         runtime_write=(str(private_root),),
-        net_ports=netpolicy.allowed_ports(friend_env, configured_ports),
-        net_loopback_ports=netpolicy.loopback_ports(friend_env, configured_ports),
-        net_port_ranges=(
-            (netpolicy.ephemeral_range(),)
-            if adapter.sandbox_loopback_ephemeral and mechanism == sandbox.BWRAP
-            else ()
-        ),
+        net_ports=netpolicy.allowed_ports(friend_env, (*configured_ports, *server_ports)),
+        net_loopback_ports=netpolicy.loopback_ports(friend_env, (*configured_ports, *server_ports)),
+        net_listen_ports=server_ports,
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
     )
@@ -372,6 +377,115 @@ def _dispatch_http(
     )
 
 
+_Network = tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]]
+
+
+@dataclass
+class _Placement:
+    """What a launch's argv and network depend on, finished per server port.
+
+    An adapter with a `[server]` gets its port only when the server starts,
+    and may get a second or third one if the first was taken (cliserver.
+    launch). The sandbox policy names that port, so it -- and both wrapped
+    argvs and the recorded network -- are rebuilt for each port rather than
+    widened to cover every port tried.
+    """
+
+    prompt_file: Path
+    argv: list[str] = field(default_factory=list)
+    adapter: Adapter | None = None
+    mechanism: str | None = None
+    policy_for: Callable[[int | None], sandbox.SandboxPolicy] | None = None
+    extra_args: list[str] = field(default_factory=list)
+
+    def _wrap(self, argv: list[str], port: int | None, suffix: str) -> tuple[list[str], _Network]:
+        if self.policy_for is None or self.mechanism is None:
+            return argv, (None, (), ())
+        policy = self.policy_for(port)
+        wrapped = sandbox.wrap(argv, self.mechanism, policy, self.prompt_file.with_suffix(suffix))
+        return wrapped, (netpolicy.egress_for(self.mechanism), *_ports_of(policy))
+
+    def server_argv(self, server: cliserver.Plan, port: int) -> list[str]:
+        return self._wrap(server.argv(port), port, ".server.sandbox")[0]
+
+    def friend(self, server: cliserver.Plan | None, port: int | None) -> tuple[list[str], _Network]:
+        argv = [*self.argv, *(server.attach(port) if server and port is not None else [])]
+        argv, network = self._wrap(argv, port, ".sandbox")
+        if self.extra_args and self.adapter is not None:
+            argv = place_extra_args(argv, self.adapter, self.extra_args)
+        return argv, network
+
+
+def _launch(
+    runtime: providerruntime.ProviderRuntime,
+    confined_setup: providerruntime.ConfinedSetup | None,
+    server: cliserver.Plan | None,
+    placement: _Placement,
+    stdin_text: str | None,
+    spec: FriendSpec,
+    cwd: Path,
+    child_env: dict[str, str] | None,
+    abort_event: threading.Event | None,
+    envelope: Envelope | None,
+    structured_output: bool,
+    contract: PayloadContract,
+) -> tuple[SpawnResult, _Network]:
+    """Seed, start the adapter's own server if it has one, run the friend,
+    then stop the server and remove what was seeded -- in that order, and
+    whatever happened in between. Returns the outcome and the network the
+    friend actually ran under (its server's port, if any, included)."""
+    cleanup_error: str | None = None
+    running: cliserver.RunningServer | str | None = None
+    server_leaked = False
+    try:
+        if confined_setup is not None:
+            runtime.seed_before_launch(confined_setup, os.environ)
+        running, port = cliserver.launch(
+            server,
+            functools.partial(placement.server_argv, server) if server else lambda _p: [],
+            cwd,
+            child_env or {},
+            timeout_s=spec.timeout,
+            abort_event=abort_event,
+        )
+        argv, network = placement.friend(server, port)
+        if isinstance(running, str):
+            outcome = _early_failure(argv, 0.0, running)
+        else:
+            outcome = run_process(
+                argv,
+                stdin_text,
+                spec.timeout + KILL_GRACE_S,
+                cwd,
+                abort_event=abort_event,
+                envelope=envelope,
+                structured_output=structured_output,
+                contract=contract,
+                env=child_env,
+            )
+            # Before cleanup: a confined kimi's session log is in the home that
+            # cleanup removes. Observational; the runtime never raises from it.
+            outcome.usage_log = runtime.usage_log(confined_setup, outcome.stdout, os.environ)
+            note = cliserver.exit_note(running) if running is not None else None
+            if note is not None and outcome.failure_reason is not None:
+                outcome.failure_reason += f"; {note}"
+    finally:
+        # Before the runtime cleanup: the server reads the private
+        # configuration that cleanup removes.
+        if isinstance(running, cliserver.RunningServer):
+            server_leaked = cliserver.stop(running)
+        # Any seeded home holds copied provider keys and tokens, and anything
+        # in the sandbox could have copied them anywhere it may write -- which
+        # is the whole private root. Removed now, not with the round, so
+        # --keep never retains them; a failure is reported, never swallowed.
+        if confined_setup is not None:
+            cleanup_error = runtime.cleanup_after_launch(confined_setup)
+    outcome.orphans_suspected = outcome.orphans_suspected or server_leaked
+    if cleanup_error is not None:
+        outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
+    return outcome, network
+
+
 def _dispatch(
     spec: FriendSpec,
     cwd: Path,
@@ -433,9 +547,10 @@ def _dispatch(
     # http paths never reach the exec branch that sets it.
     child_env: dict[str, str] | None = None
     os_confined = False
-    network: tuple[str | None, tuple[int, ...], tuple[tuple[int, int], ...]] = (None, (), ())
     runtime = providerruntime.runtime_for(spec.cli)
     confined_setup: providerruntime.ConfinedSetup | None = None
+    server: cliserver.Plan | None = None
+    placement = _Placement(prompt_file)
     if spec.cli == "fake":
         # A spec with cli == "fake" only ever comes from
         # cliargs._specs_from_flags, which refuses to build one unless
@@ -523,6 +638,12 @@ def _dispatch(
         # files under HOME rather than variables.
         child_env = childenv.build(adapter.env_pass, pass_env)
         runtime.prepare_unconfined_env(child_env, os.environ)
+        if adapter.server is not None and binary_present:
+            # Its own server on a port chosen here, so a sandbox admits that
+            # one port; see cliserver. Same environment and policy as the
+            # friend, because the server is what runs the model's tools.
+            launcher = execresolve.launch_prefix(adapter.binary) or [adapter.binary]
+            server = cliserver.plan(adapter.name, launcher, adapter.server)
         # A read-only mode of its own stops a friend WRITING and says
         # nothing about what it may READ, so a self-confining CLI can still
         # open ~/.ssh. `sandbox_confine` is how an adapter opts into OS
@@ -600,19 +721,21 @@ def _dispatch(
                     private_root,
                     isolate_external_tools=isolate,
                 )
-                policy = _confined_policy(
+                # Built per server port (see _Placement), from the
+                # environment as it is now.
+                placement.policy_for = functools.partial(
+                    _confined_policy,
                     cwd,
                     adapter,
                     confined_setup,
-                    child_env,
+                    dict(child_env),
                     inputs,
                     private_root,
-                    mechanism,
                     authority_policy.net_ports_for(spec.cli),
                 )
-                argv = sandbox.wrap(argv, mechanism, policy, prompt_file.with_suffix(".sandbox"))
+                placement.mechanism = mechanism
+                placement.adapter = adapter
                 os_confined = True
-                network = (netpolicy.egress_for(mechanism), *_ports_of(policy))
                 # Confining the filesystem while handing over every exported
                 # secret would leave the boundary open straight through the
                 # middle: a friend could read another service's token
@@ -644,6 +767,8 @@ def _dispatch(
         confined_setup = _apply_runtime_setup(
             runtime, adapter, child_env, cwd, executable, confined_setup, isolate=isolate
         )
+        if server is not None:
+            child_env.update(server.env())
         # Two things withdraw read-only, and both used to test `spec.cli !=
         # "fake"` and perform the same `dataclasses.replace` separately --
         # while the first also re-looked-up an `adapter` already bound on
@@ -663,7 +788,8 @@ def _dispatch(
         # adapter emitted is still in force.
         skipped_sandbox = adapter.sandbox_readonly_workdir and not os_confined
         if extra_args:
-            argv = place_extra_args(argv, adapter, extra_args)
+            placement.adapter = adapter
+            placement.extra_args = list(extra_args)
             # Re-screened, because the argv checked earlier is not the argv
             # that runs. `parse_unsafe_extra_args` refuses a DENIED_FLAG, but
             # nothing looked at denied VALUES on these tokens -- so
@@ -675,33 +801,21 @@ def _dispatch(
             check_denied_values(extra_args)
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
-    cleanup_error: str | None = None
-    try:
-        if confined_setup is not None:
-            runtime.seed_before_launch(confined_setup, os.environ)
-        outcome = run_process(
-            argv,
-            stdin_text,
-            spec.timeout + KILL_GRACE_S,
-            cwd,
-            abort_event=abort_event,
-            envelope=envelope,
-            structured_output=structured_output,
-            contract=contract,
-            env=child_env,
-        )
-        # Before cleanup: a confined kimi's session log is in the home that
-        # cleanup removes. Observational; the runtime never raises from it.
-        outcome.usage_log = runtime.usage_log(confined_setup, outcome.stdout, os.environ)
-    finally:
-        # Any seeded home holds copied provider keys and tokens, and anything
-        # in the sandbox could have copied them anywhere it may write -- which
-        # is the whole private root. Removed now, not with the round, so
-        # --keep never retains them; a failure is reported, never swallowed.
-        if confined_setup is not None:
-            cleanup_error = runtime.cleanup_after_launch(confined_setup)
-    if cleanup_error is not None:
-        outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
+    placement.argv = argv
+    outcome, network = _launch(
+        runtime,
+        confined_setup,
+        server,
+        placement,
+        stdin_text,
+        spec,
+        cwd,
+        child_env,
+        abort_event,
+        envelope,
+        structured_output,
+        contract,
+    )
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
         if marker is not None:
