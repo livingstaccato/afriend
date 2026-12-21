@@ -566,7 +566,8 @@ make diagrams   # re-render docs/architecture/*.puml
 ```
 
 CI runs on **Linux** (Python 3.11–3.13 + real `bwrap` confinement + mutation
-probe), **macOS** (`macos-latest` + real `sandbox-exec`), and **Windows**
+probe), **macOS** (`macos-latest` + real `sandbox-exec`, its containment
+tests required to run), and **Windows**
 (`windows-latest` + native CLI startup matrix). Use `make act-ci` for the
 closest local Linux CI run.
 

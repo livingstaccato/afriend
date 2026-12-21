@@ -68,6 +68,9 @@ def test_selecting_e2e_keeps_only_end_to_end_files():
         ("windows_only", "win32", False),
         ("windows_only", "linux", True),
         ("windows_only", "darwin", True),
+        ("darwin_only", "darwin", False),
+        ("darwin_only", "linux", True),
+        ("darwin_only", "win32", True),
     ],
 )
 def test_a_platform_mark_skips_only_off_its_platform(name, platform, skipped):
@@ -76,10 +79,11 @@ def test_a_platform_mark_skips_only_off_its_platform(name, platform, skipped):
     assert reason is None or skipped
 
 
-def test_a_platform_mark_needs_a_reason_on_every_platform():
-    for platform in ("win32", "linux"):
+@pytest.mark.parametrize("name", ["posix_only", "windows_only", "darwin_only"])
+def test_a_platform_mark_needs_a_reason_on_every_platform(name):
+    for platform in ("win32", "linux", "darwin"):
         with pytest.raises(pytest.UsageError, match="reason"):
-            platform_skip_reason("posix_only", None, platform)
+            platform_skip_reason(name, None, platform)
 
 
 def test_windows_skips_are_marks_not_skipif():

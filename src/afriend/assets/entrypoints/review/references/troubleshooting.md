@@ -348,7 +348,10 @@ loopback services on any other port.
   so a local model server such as ollama on 11434 works once allowed.
   OpenCode's server is started by afriend on a loopback port it chooses for
   each launch; the profile re-allows that one port on localhost and lets the
-  server bind and accept on it (not yet verified on a macOS host).
+  server bind and accept on it, and on no other port. Seatbelt's rules cover
+  UDP as well as TCP, so a datagram to a loopback port nobody allowed is not
+  delivered. afriend's macOS CI job runs each of these under the real
+  generated profile and fails if any of them is skipped.
 - **Linux:** bwrap shares the host network, so afriend applies a Landlock
   ruleset before starting bwrap. With Landlock ABI 4 or later, TCP connect is
   limited to the allowed ports; with ABI 6 or later, host abstract UNIX

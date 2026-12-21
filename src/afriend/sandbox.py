@@ -65,11 +65,16 @@ now closed:
   (cliserver), so one more port is admitted, not a range; on Linux a host
   service that happens to listen on that same port is reachable for the
   length of the launch. On macOS the port is re-allowed on localhost, and
-  the server may bind and accept on it (unverified: no macOS host).
+  the server may bind and accept on it and on no other port.
 * On Linux only TCP is filtered: Landlock has no rule for UDP or any other
   non-TCP protocol, so a datagram to a host loopback service, or to any
   host on any port, is never checked. Seatbelt's `remote ip` covers UDP
-  too.
+  too: a datagram to a loopback port nobody allowed is not delivered.
+
+The macOS claims here -- the localhost deny, its re-allows, the server's
+bind and accept, UDP, and the config masks -- are each run under the real
+generated profile by tests/test_sandbox_darwin.py, which the macOS CI job
+requires to pass rather than skip.
 * On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
   seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
   break) the network is unfiltered: metadata, loopback services and host
@@ -335,7 +340,7 @@ def _masked(paths: tuple[Path, ...]) -> list[Path]:
 
 def _darwin_kept(policy: "SandboxPolicy") -> list[Path]:
     """Each kept file plus the directories between it and its mask, so the
-    CLI can list its way down to it (unverified on macOS: no host to run on)."""
+    CLI can list its way down to it (run for real on macOS CI)."""
     kept: list[Path] = []
     for path in policy.mask_keep:
         mask = next((m for m in policy.mask_paths if m in path.parents), None)

@@ -83,7 +83,9 @@ with `[[hooks]]` stripped and `KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's
 `.mcp.json` servers are skipped. OpenCode's system-wide config directory
 (`/etc/opencode`, macOS `/Library/Application Support/opencode`) is always
 loaded by OpenCode itself, so a confined friend gets it masked by the OS
-sandbox; on a machine with no OS sandbox, a non-empty one makes OpenCode
+sandbox (on macOS it cannot even list that directory; a file afriend stages
+under a mask, such as agy's reviewer agent, stays readable, and the macOS CI
+job checks both under the real Seatbelt profile); on a machine with no OS sandbox, a non-empty one makes OpenCode
 uncontrolled again, and `afriend doctor` says so. Kimi Code's reviewer profile
 also keeps a repository's `AGENTS.md` and skills out of the model's
 instructions (measured on 2.5.0 with a recording stub endpoint); the friend

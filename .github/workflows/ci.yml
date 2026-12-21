@@ -143,6 +143,12 @@ jobs:
       - name: pytest
         run: uv run pytest -n 4
 
+      # Fail if the Seatbelt containment tests silently skipped. They are the
+      # only place the generated SBPL profile runs for real: config masks,
+      # loopback and --allow-port, opencode's chosen-port server, and UDP.
+      - name: assert macOS containment tests ran
+        run: ci/assert_darwin_sandbox_tested.sh
+
   windows:
     name: windows
     # Separate from `quality` rather than added to its matrix: most of that
