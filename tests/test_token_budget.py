@@ -136,27 +136,68 @@ def test_no_ceiling_never_refuses():
     assert budget.tokens.payload()["checks"] == []
 
 
-def test_a_friend_over_its_provider_cap_is_disabled_with_a_token_budget_note():
-    ledger = TokenLedger(provider_caps={"pi": 1_500})
+def _pi_row(name: str, round_no: int, total: int) -> dict:
+    return {**_row(name, round_no, total), "cli": "pi"}
+
+
+def test_a_provider_cap_is_shared_by_all_of_its_friends():
+    """Three pi friends, each well under 3,000 on its own, together over it:
+    the cap is one total per provider, so all three stop, and the friend of
+    another provider does not."""
+    ledger = TokenLedger(provider_caps={"pi": 3_000})
     tracker = RepeatTracker()
-    ledger.spend([_row("pi-ops-0", 1, 1_600), _row("pi-sec-1", 1, 200), _row("x", 1, 9_999)])
-    specs = [_spec("pi-ops-0", "pi"), _spec("pi-sec-1", "pi"), _spec("x")]
+    ledger.spend(
+        [
+            _pi_row("pi-ops-0", 1, 1_000),
+            _pi_row("pi-sec-1", 1, 1_200),
+            _pi_row("pi-arch-2", 1, 900),
+            _row("x", 1, 9_999),
+        ]
+    )
+    specs = [_spec("pi-ops-0", "pi"), _spec("pi-sec-1", "pi"), _spec("pi-arch-2", "pi"), _spec("x")]
     ledger.disable_capped(specs, tracker)
-    assert tracker.is_disabled("pi-ops-0")
-    assert not tracker.is_disabled("pi-sec-1")
+    for name in ("pi-ops-0", "pi-sec-1", "pi-arch-2"):
+        assert tracker.is_disabled(name), name
+        note = tracker.note(name)
+        assert "provider pi" in note and "3,100" in note and "3,000" in note, note
+        assert "shared" in note and name in note, note
+        assert "providers set-max-tokens pi" in note
+        assert "failed identically" not in note
     assert not tracker.is_disabled("x")
-    note = tracker.note("pi-ops-0")
-    assert "1,600" in note and "1,500" in note
-    assert "providers set-max-tokens" in note
-    assert "failed identically" not in note
-    friends = ledger.payload()["friends"]
-    assert friends["pi-ops-0"] == {"spent": 1_600, "cap": 1_500, "capped": True}
+    payload = ledger.payload()
+    assert payload["providers"] == {"pi": {"spent": 3_100, "cap": 3_000, "capped": True}}
+    assert payload["friends"]["pi-sec-1"] == {"spent": 1_200, "provider": "pi", "capped": True}
+    assert payload["friends"]["x"] == {"spent": 9_999, "provider": None, "capped": False}
+
+
+def test_three_friends_under_their_shared_cap_keep_running():
+    ledger = TokenLedger(provider_caps={"pi": 3_000})
+    tracker = RepeatTracker()
+    ledger.spend(
+        [_pi_row("pi-ops-0", 1, 1_000), _pi_row("pi-sec-1", 1, 1_000), _pi_row("pi-arch-2", 1, 900)]
+    )
+    specs = [_spec("pi-ops-0", "pi"), _spec("pi-sec-1", "pi"), _spec("pi-arch-2", "pi")]
+    ledger.disable_capped(specs, tracker)
+    assert not any(tracker.is_disabled(spec.name) for spec in specs)
+    assert ledger.payload()["providers"]["pi"] == {"spent": 2_900, "cap": 3_000, "capped": False}
+
+
+def test_a_provider_total_counts_friends_no_longer_in_the_round():
+    """A resumed run replays its saved rows: tokens a friend spent earlier
+    count against its provider even when that friend is not in this round
+    (a critique-only friend, or one already disabled)."""
+    ledger = TokenLedger(provider_caps={"pi": 2_000})
+    tracker = RepeatTracker()
+    ledger.spend([_pi_row("pi-ops-0", 1, 1_500), _pi_row("pi-sec-1", 1, 600)])
+    ledger.disable_capped([_spec("pi-sec-1", "pi")], tracker)
+    assert tracker.is_disabled("pi-sec-1")
+    assert "2,100" in tracker.note("pi-sec-1")
 
 
 def test_a_token_cap_survives_the_tracker_round_trip():
     ledger = TokenLedger(provider_caps={"pi": 10})
     tracker = RepeatTracker()
-    ledger.spend([_row("pi-ops-0", 1, 20)])
+    ledger.spend([_pi_row("pi-ops-0", 1, 20)])
     ledger.disable_capped([_spec("pi-ops-0", "pi")], tracker)
     restored = RepeatTracker.restore(tracker.snapshot())
     assert restored.is_disabled("pi-ops-0")
@@ -176,3 +217,25 @@ def test_the_token_ceiling_is_its_own_stop_reason_with_exit_11():
     assert outcome.stop_reason is outcomes.StopReason.MAX_TOKENS
     assert outcome.ceiling_hit == "max-tokens"
     assert outcome.exit_code == 11
+
+
+def test_a_token_stop_says_to_start_a_new_run_not_to_resume():
+    """A run stopped by --max-tokens is terminal: `afriend run --resume`
+    refuses it, so neither the event nor the report may say resume."""
+    from afriend.commands.runmeta_outcome import _terminal_event_summary
+    from afriend.tokenbudget import report_lines, stop_advice
+
+    assert _terminal_event_summary("max-tokens") == ("incomplete", "retry")
+    advice = stop_advice(5_000)
+    assert "cannot be resumed" in advice
+    assert "start a new run with a higher `--max-tokens`" in advice and "5,000" in advice
+    assert "resume" not in advice.replace("cannot be resumed", "")
+    lines = "\n".join(
+        report_lines(
+            {
+                "stop_reason": "max-tokens",
+                "token_budget": {"max_tokens": 5_000, "spent_tokens": 3_500, "checks": []},
+            }
+        )
+    )
+    assert advice in lines

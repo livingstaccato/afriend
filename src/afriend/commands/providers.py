@@ -134,7 +134,7 @@ def cmd_providers(args: argparse.Namespace) -> int:
             model = setting.model if setting.model is not None else "default"
             extra = f"\tports: +{_ports(setting.ports)}" if setting.ports else ""
             if setting.max_tokens:
-                extra += f"\tmax tokens: {setting.max_tokens:,} per friend"
+                extra += f"\tmax tokens: {setting.max_tokens:,} per run, shared by its friends"
             source = authority.grant_source(name)
             tools = f"granted ({source})" if source else "denied"
             print(

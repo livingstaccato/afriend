@@ -137,10 +137,13 @@ def _terminal_event_summary(stop_reason: str) -> tuple[str, str]:
         return "completed", "inspect_report"
     if stop_reason == "gate-blocked":
         return "blocked", "resolve"
+    if stop_reason == "max-tokens":
+        # Terminal, so `run --resume` refuses it: the way on is a new run
+        # with a higher --max-tokens (tokenbudget.stop_advice).
+        return "incomplete", "retry"
     if stop_reason in {
         "max-loop-iterations",
         "max-calls",
-        "max-tokens",
         "max-wall-clock",
         "interrupted",
     }:

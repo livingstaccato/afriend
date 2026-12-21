@@ -60,7 +60,7 @@ _RESUMABLE_ARGS = (
     "qualification_policy",
     "judging_effort",
     "critique_tool_budget",
-    # The token budget (#22), frozen with its source and the per-friend caps
+    # The token budget (#22), frozen with its source and the per-provider caps
     # user configuration held at the start: a resume keeps the budget the
     # run began under rather than re-reading configuration mid-run.
     "max_tokens",

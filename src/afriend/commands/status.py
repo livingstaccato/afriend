@@ -9,7 +9,7 @@ import sys
 import time
 from typing import Any, NamedTuple
 
-from .. import egresshint
+from .. import egresshint, tokenbudget
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
@@ -588,6 +588,8 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(started.payload.get("profile"), str):
             profile = started.payload["profile"]
     state, outcome, reported_action = _state(meta, events)
+    # A token stop is final, whatever its event said: `retry`, and why.
+    reported_action, next_step = tokenbudget.status_next(meta, reported_action)
     if state == "live" and not _writer_alive(run_dir, root=root):
         # The writer holds .lock for its whole lifetime and the OS drops it on
         # any exit, SIGKILL included: unfinished events without a holder mean
@@ -635,6 +637,8 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(downgrades, list) and all(isinstance(item, str) for item in downgrades)
         else [],
         "next_action": _next_action(state, reported_action, mode=mode, claims=claims),
+        # A sentence for the next action when it needs more than its name.
+        "next_step": next_step,
     }
 
 
@@ -735,6 +739,7 @@ def _render(summary: dict[str, object]) -> str:
             detail = "; ".join(rendered_findings) if rendered_findings else "none"
             lines.append(f"final findings: {detail}  unresolved={unresolved}")
     lines.append(f"next: {summary['next_action']}")
+    lines.extend(tokenbudget.step_lines(summary))
     rounds = summary["rounds"]
     if isinstance(rounds, dict):
         lines.append(f"rounds: current={rounds['current']} final={rounds['final']}")

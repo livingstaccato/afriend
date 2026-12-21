@@ -1,4 +1,4 @@
-"""Token ceilings (#22): a run's `--max-tokens` and each provider's per-friend cap.
+"""Token ceilings (#22): a run's `--max-tokens` and each provider's shared cap.
 
 A friend's CLI reports its usage only when it finishes, so an in-flight call
 cannot be stopped by a token budget -- `--timeout` stays the backstop for
@@ -6,7 +6,9 @@ that. What the budget can do is refuse to START a round that would cross it.
 Before each round the run compares the tokens spent so far plus that round's
 estimate against `--max-tokens`; a round that would not fit is not
 dispatched, and the run stops with exit 11 and `max-tokens` as its ceiling,
-exactly like `--max-calls`.
+exactly like `--max-calls`. That stop is terminal: `afriend run --resume`
+refuses it, so the next action is a new run with a higher `--max-tokens` (or
+none), and every place that reports the stop says so (`stop_advice`).
 
 The estimate for one friend in the next round, first that applies:
 
@@ -20,12 +22,15 @@ no estimate. The round is not refused (that would refuse every first run on
 a new machine), and the check is recorded as having had no estimate, in
 run.json and the report.
 
-The per-friend cap comes from user configuration only (`afriend providers
-set-max-tokens NAME N`), never from the reviewed repository. Each friend of
-that provider has its own cap: once a friend has used it, the repeat tracker
-disables it with a `token budget:` reason, so it is not dispatched again
-this run, the skip is audited like any disabled friend, and the disabling
-survives a resume with the rest of the tracker.
+The provider cap comes from user configuration only (`afriend providers
+set-max-tokens NAME N`), never from the reviewed repository. It is one total
+per provider, shared by all of that provider's friends in the run: once
+their tokens together reach N, the repeat tracker disables every friend of
+that provider with a `token budget:` reason naming the provider and its
+total, so none is dispatched again this run, each skip is audited like any
+disabled friend, and the disabling survives a resume with the rest of the
+tracker. A resume also replays the saved friend rows, so tokens spent before
+it count toward the provider's total.
 
 Tokens, not money: afriend has no pricing data. A friend whose CLI reported
 no usage, or only part of it (`total_tokens` unknown), counts what it did
@@ -56,8 +61,8 @@ def resolve_run_budget(args: argparse.Namespace, policy: "ProviderPolicy") -> No
 
     Precedence: `--max-tokens`, then the profile's `max_tokens` (the profile
     resolution already applied it and named itself as the source), then the
-    user configuration's `run_max_tokens`, then none. The per-friend caps are
-    the user configuration's alone. A resumed run keeps what it saved.
+    user configuration's `run_max_tokens`, then none. The per-provider caps
+    are the user configuration's alone. A resumed run keeps what it saved.
     """
     if getattr(args, "_resume_dir", None) is not None:
         return
@@ -76,9 +81,42 @@ def describe_budget(max_tokens: int | None, source: str | None, caps: Mapping[st
     """One line for doctor, the home screen and the report."""
     run = f"{max_tokens:,} tokens per run ({source})" if max_tokens else "no run token budget"
     if not caps:
-        return f"{run}; no per-friend caps"
+        return f"{run}; no provider token caps"
     each = ", ".join(f"{name} {cap:,}" for name, cap in sorted(caps.items()))
-    return f"{run}; per-friend caps: {each}"
+    return f"{run}; provider caps, each shared by that provider's friends: {each}"
+
+
+def stop_advice(max_tokens: object) -> str:
+    """What to do about a run its `--max-tokens` stopped.
+
+    The stop is terminal, and `afriend run --resume` accepts only a run
+    halted for the orchestrator, so resuming is not an option at any budget.
+    """
+    budget = f" than {max_tokens:,}" if type(max_tokens) is int else ""
+    return (
+        "A run stopped by its token budget cannot be resumed; to review further, "
+        f"start a new run with a higher `--max-tokens`{budget}, or with none"
+    )
+
+
+def status_next(run_meta: Mapping[str, Any], reported: str | None) -> tuple[str | None, str | None]:
+    """`afriend status`'s next action and advice for a run its --max-tokens
+    stopped; any other run keeps `reported` and gets no advice.
+
+    Keyed on the saved stop reason, which only a terminal run carries, so a
+    run that recorded `resume` for this stop before that was corrected gets
+    the right action too.
+    """
+    if run_meta.get("stop_reason") != "max-tokens":
+        return reported, None
+    budget = run_meta.get("token_budget")
+    return "retry", stop_advice(budget.get("max_tokens") if isinstance(budget, dict) else None)
+
+
+def step_lines(summary: Mapping[str, object]) -> list[str]:
+    """The status text's line under `next:` for a summary carrying advice."""
+    step = summary.get("next_step")
+    return [f"  {sanitize(step, single_line=True)}"] if isinstance(step, str) else []
 
 
 def row_tokens(row: Mapping[str, Any]) -> tuple[int, bool]:
@@ -105,7 +143,8 @@ class TokenLedger:
     max_tokens: int | None = None
     # Where max_tokens came from: "--max-tokens", "profile NAME", "user config".
     source: str | None = None
-    # Provider name -> per-friend cap, frozen from user config at run start.
+    # Provider name -> its cap, shared by all its friends; frozen from user
+    # config at run start.
     provider_caps: dict[str, int] = field(default_factory=dict)
     # Friend name -> the history estimate for its critique round.
     critique_estimates: dict[str, int] = field(default_factory=dict)
@@ -200,33 +239,48 @@ class TokenLedger:
         self.checks = [*self.checks, entry][-MAX_CHECKS:]
         return reason
 
-    def cap_for(self, spec: FriendSpec) -> int | None:
-        return self.provider_caps.get(spec.cli)
+    def provider_spent(self, cli: str) -> int:
+        """Tokens every friend of provider `cli` has spent this run."""
+        return sum(
+            spent for name, spent in self.by_friend.items() if self.friend_cli.get(name) == cli
+        )
 
     def disable_capped(self, specs: Sequence[FriendSpec], tracker: "RepeatTracker | None") -> None:
-        """Disable each friend that has used its provider's per-friend cap."""
+        """Disable every friend of each provider whose friends' tokens together
+        have reached that provider's cap."""
         if tracker is None:
             return
         for spec in specs:
             self.friend_cli[spec.name] = spec.cli
-            cap = self.cap_for(spec)
-            used = self.by_friend.get(spec.name, 0)
-            if cap is None or used < cap or tracker.is_disabled(spec.name):
+        for spec in specs:
+            cap = self.provider_caps.get(spec.cli)
+            if cap is None or tracker.is_disabled(spec.name):
+                continue
+            used = self.provider_spent(spec.cli)
+            if used < cap:
                 continue
             tracker.disable(
                 spec.name,
-                f"{TOKEN_CAP_PREFIX} {spec.name} used {used:,} of its {cap:,}-token cap "
+                f"{TOKEN_CAP_PREFIX} provider {spec.cli} has used {used:,} of its "
+                f"{cap:,}-token cap, shared by its friends, so {spec.name} stops here "
                 f"(`afriend providers set-max-tokens {spec.cli}`)",
             )
 
     def payload(self) -> dict[str, Any]:
         """run.json's `token_budget`."""
         names = sorted(set(self.by_friend) | set(self.incomplete))
-        caps = {name: self.provider_caps.get(self.friend_cli.get(name, "")) for name in names}
+        providers = {
+            cli: {
+                "spent": self.provider_spent(cli),
+                "cap": cap,
+                "capped": self.provider_spent(cli) >= cap,
+            }
+            for cli, cap in sorted(self.provider_caps.items())
+        }
 
-        def capped(name: str) -> bool:
-            cap = caps[name]
-            return cap is not None and self.by_friend.get(name, 0) >= cap
+        def provider(name: str) -> str | None:
+            cli = self.friend_cli.get(name)
+            return cli if cli in self.provider_caps else None
 
         return {
             "max_tokens": self.max_tokens,
@@ -235,11 +289,16 @@ class TokenLedger:
             "complete": self.complete,
             "incomplete_friends": sorted(self.incomplete),
             "provider_caps": dict(sorted(self.provider_caps.items())),
+            # One total per capped provider, shared by all of its friends.
+            "providers": providers,
             "friends": {
                 name: {
                     "spent": self.by_friend.get(name, 0),
-                    "cap": caps[name],
-                    "capped": capped(name),
+                    # The capped provider this friend spends against, if any.
+                    "provider": provider(name),
+                    "capped": bool(
+                        (cli := provider(name)) is not None and providers[cli]["capped"]
+                    ),
                 }
                 for name in names
             },
@@ -286,9 +345,22 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
         )
     else:
         lines.append(f"No token budget was set for this run; {spent:,} tokens spent.")
-    if isinstance(caps, dict) and caps:
+    providers = budget.get("providers")
+    if isinstance(providers, dict) and providers:
+        each = ", ".join(
+            f"{_cell(name)} {row.get('spent', 0):,} of {row.get('cap', 0):,}"
+            + (" (reached)" if row.get("capped") else "")
+            for name, row in sorted(providers.items())
+            if isinstance(row, dict)
+        )
+        lines.append(
+            f"Per-provider caps from user configuration, each shared by its friends: {each}."
+        )
+    elif isinstance(caps, dict) and caps:
         each = ", ".join(f"{_cell(name)} {cap:,}" for name, cap in sorted(caps.items()))
-        lines.append(f"Per-friend caps from user configuration: {each}.")
+        lines.append(
+            f"Per-provider caps from user configuration, each shared by its friends: {each}."
+        )
     incomplete = budget.get("incomplete_friends") or []
     if incomplete:
         lines.append(
@@ -301,7 +373,12 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
         if isinstance(row, dict) and row.get("capped")
     ]
     if capped:
-        lines.append(f"Reached their per-friend cap: {_cell(', '.join(capped))}.")
+        lines.append(
+            "Not dispatched again once their provider's shared cap was reached: "
+            f"{_cell(', '.join(capped))}."
+        )
+    if run_meta.get("stop_reason") == "max-tokens":
+        lines.append(f"{stop_advice(max_tokens)}.")
     checks = budget.get("checks") or []
     if checks:
         lines.extend(["", "Checks before each round:", ""])

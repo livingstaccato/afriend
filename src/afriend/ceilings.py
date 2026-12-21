@@ -78,7 +78,7 @@ class Budget:
     # no process is active to add it to this accumulator.
     prior_elapsed_s: float = 0.0
     exhausted_by: str | None = field(default=None)
-    # `--max-tokens` and the per-friend caps (tokenbudget).
+    # `--max-tokens` and the per-provider caps (tokenbudget).
     tokens: TokenLedger = field(default_factory=TokenLedger)
 
     def __post_init__(self) -> None:

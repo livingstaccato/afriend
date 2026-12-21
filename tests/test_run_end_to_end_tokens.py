@@ -76,6 +76,47 @@ def test_a_round_whose_estimate_would_cross_max_tokens_is_not_dispatched(tmp_pat
     assert "no estimate" in report
 
 
+def test_a_token_stop_points_at_a_new_run_because_resume_refuses_it(tmp_path):
+    """A run stopped by --max-tokens is terminal, and `afriend run --resume`
+    refuses every terminal run, with or without a higher --max-tokens. So
+    the stop, the event, `afriend status` and the report must all say to
+    start a new run with a higher --max-tokens (or none) -- never resume."""
+    stopped = run_af(
+        tmp_path, _artifact(tmp_path), *FRIENDS, "--max-tokens", "5000", mode="crossexam"
+    )
+    assert stopped.returncode == 11, stopped.stderr
+    assert "next action: resume" not in stopped.stderr
+    assert "next action: retry" in stopped.stderr
+    assert "start a new run with a higher `--max-tokens` than 5,000" in stopped.stderr
+    run_dir = _run_dir(tmp_path)
+    finished = json.loads((run_dir / "events.jsonl").read_text().splitlines()[-1])
+    assert finished["type"] == "run_finished"
+    assert finished["payload"]["next_action"] == "retry"
+    # What the advice rests on: a resume really is refused.
+    resumed = _af(
+        tmp_path / "config",
+        "run",
+        "--resume",
+        run_dir.name,
+        "--out",
+        str(tmp_path / "runs"),
+        "--max-tokens",
+        "100000",
+    )
+    assert resumed.returncode == 2 and "cannot resume" in resumed.stderr, resumed.stderr
+    status = _af(tmp_path / "config", "status", run_dir.name, "--out", str(tmp_path / "runs"))
+    assert status.returncode == 0, status.stderr
+    assert "next: retry" in status.stdout
+    assert "start a new run with a higher `--max-tokens` than 5,000" in status.stdout
+    as_json = _af(
+        tmp_path / "config", "status", run_dir.name, "--out", str(tmp_path / "runs"), "--json"
+    )
+    assert json.loads(as_json.stdout)["next_action"] == "retry"
+    report = (run_dir / "report.md").read_text()
+    assert "cannot be resumed" in report
+    assert "start a new run with a higher `--max-tokens`" in report
+
+
 def test_a_budget_that_fits_completes_and_the_report_shows_it(tmp_path):
     result = run_af(
         tmp_path, _artifact(tmp_path), *FRIENDS, "--max-tokens", "1000000", mode="crossexam"

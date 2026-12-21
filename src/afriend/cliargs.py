@@ -584,7 +584,7 @@ def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     provider_sub.add_parser("clear-default-ports")
     set_tokens_p = provider_sub.add_parser(
         "set-max-tokens",
-        help="cap each of NAME's friends at N tokens per run (user configuration only)",
+        help="cap NAME at N tokens per run, shared by all its friends (user configuration only)",
     )
     set_tokens_p.add_argument("name", metavar="NAME")
     set_tokens_p.add_argument("tokens", metavar="N", type=int)

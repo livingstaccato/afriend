@@ -11,8 +11,8 @@ tools -- what `run --allow-external-tools=NAME` grants for one run. It lives
 here for the same reason: neither the reviewed repository nor a host agent
 can write it.
 
-`max_tokens` (per provider) caps each of that provider's friends at that many
-tokens per run, and `run_max_tokens` is every run's `--max-tokens` unless a
+`max_tokens` (per provider) caps that provider at that many tokens per run,
+one total shared by all of its friends, and `run_max_tokens` is every run's `--max-tokens` unless a
 flag or the profile sets one (see tokenbudget). Here for the same reason
 again: a repository under review must not be able to lift a spending limit.
 """
@@ -53,7 +53,7 @@ class ProviderPolicy:
     run_max_tokens: int | None = None
 
     def token_caps(self) -> dict[str, int]:
-        """Provider -> per-friend token cap, for every provider that has one."""
+        """Provider -> its token cap (shared by its friends), for every provider with one."""
         return {name: s.max_tokens for name, s in sorted(self.providers.items()) if s.max_tokens}
 
     def net_ports(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
@@ -309,7 +309,7 @@ def set_max_tokens(
     known: Iterable[str],
     env: Mapping[str, str] | None = None,
 ) -> None:
-    """Set (or, with None, clear) one provider's per-friend token cap, or with
+    """Set (or, with None, clear) one provider's token cap (shared by its friends), or with
     `name` None the run default `run_max_tokens`."""
     known_names = set(known)
     path = config_path(env)

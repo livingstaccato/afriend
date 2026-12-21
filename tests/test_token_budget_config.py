@@ -71,7 +71,7 @@ def test_providers_commands_set_clear_and_list_the_caps(config, capsys):
     assert listed["run_max_tokens"] == 3_000_000
     assert main(["providers", "list"]) == 0
     text = capsys.readouterr().out
-    assert "max tokens: 1,500,000 per friend" in text
+    assert "max tokens: 1,500,000 per run, shared by its friends" in text
     assert "run token budget: 3,000,000" in text
 
     assert main(["providers", "clear-max-tokens", "pi"]) == 0
@@ -126,7 +126,10 @@ def test_doctor_s_run_check_carries_the_effective_budget(config):
     assert budget["max_tokens"] == 7000
     assert budget["source"] == "user config"
     assert budget["provider_caps"] == {"pi": 1500}
-    assert budget["summary"] == "7,000 tokens per run (user config); per-friend caps: pi 1,500"
+    assert budget["summary"] == (
+        "7,000 tokens per run (user config); "
+        "provider caps, each shared by that provider's friends: pi 1,500"
+    )
 
 
 def _survey_with_budget(summary: str) -> dict:
@@ -163,7 +166,7 @@ def _survey_with_budget(summary: str) -> dict:
 
 
 def test_doctor_and_the_home_screen_show_the_budget(monkeypatch, capsys):
-    survey = _survey_with_budget("7,000 tokens per run (user config); no per-friend caps")
+    survey = _survey_with_budget("7,000 tokens per run (user config); no provider token caps")
     monkeypatch.setattr(doctor_module, "survey", lambda _args: survey)
     assert main(["doctor"]) == 0
     assert "budget: 7,000 tokens per run (user config)" in capsys.readouterr().out
@@ -174,16 +177,17 @@ def test_doctor_and_the_home_screen_show_the_budget(monkeypatch, capsys):
 
 
 def test_a_friend_over_its_provider_cap_is_not_dispatched_again(tmp_path, monkeypatch):
-    """The cap is per friend of a provider; once a friend has used it, the
-    next round skips it and records why. The fake cli has no adapter and so
-    no configuration entry, so the frozen caps are injected where a fresh
-    run reads them."""
+    """The cap is one total per provider, shared by its friends: three fake
+    friends spend 1,750 each, under 5,000 alone but 5,250 together, so the
+    next round skips all three and records the provider's total. The fake
+    cli has no adapter and so no configuration entry, so the frozen caps are
+    injected where a fresh run reads them."""
     from e2e_helpers import FAKE
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("AF_FAKE_FRIEND", f"{sys.executable} {FAKE}")
     monkeypatch.setenv("AF_NO_HTTP_DISCOVERY", "1")
-    monkeypatch.setattr(providerconfig.ProviderPolicy, "token_caps", lambda _self: {"fake": 1_000})
+    monkeypatch.setattr(providerconfig.ProviderPolicy, "token_caps", lambda _self: {"fake": 5_000})
     artifact = tmp_path / "spec.md"
     artifact.write_text("# spec\nA design with a missing guard.\n", encoding="utf-8")
     from afriend.cliargs import build_parser
@@ -200,6 +204,8 @@ def test_a_friend_over_its_provider_cap_is_not_dispatched_again(tmp_path, monkey
             "fake:judge_usage_a",
             "--friend",
             "fake:judge_usage_b",
+            "--friend",
+            "fake:judge_usage_c",
             "--out",
             str(tmp_path / "runs"),
             "--no-progress",
@@ -210,9 +216,18 @@ def test_a_friend_over_its_provider_cap_is_not_dispatched_again(tmp_path, monkey
     meta = json.loads((run_dir / "run.json").read_text())
     round_two = [row for row in meta["friends"] if row["round"] == 2]
     assert round_two, meta["friends"]
+    assert len(round_two) == 3
     assert all(row["status"].startswith("skipped: token budget:") for row in round_two)
-    assert meta["invocation"]["provider_max_tokens"] == {"fake": 1_000}
-    assert any("1,000-token cap" in note for note in meta["downgrades"]), meta["downgrades"]
-    friends = meta["token_budget"]["friends"]
-    assert friends["fake-judge_usage_a-0"] == {"spent": 1_750, "cap": 1_000, "capped": True}
+    assert meta["invocation"]["provider_max_tokens"] == {"fake": 5_000}
+    capped = [note for note in meta["downgrades"] if "token budget:" in note]
+    assert len(capped) == 3, meta["downgrades"]
+    assert all("provider fake" in note and "5,250" in note for note in capped), capped
+    assert all("5,000-token cap" in note and "shared" in note for note in capped), capped
+    budget = meta["token_budget"]
+    assert budget["providers"] == {"fake": {"spent": 5_250, "cap": 5_000, "capped": True}}
+    friends = budget["friends"]
+    assert friends["fake-judge_usage_a-0"] == {"spent": 1_750, "provider": "fake", "capped": True}
+    report = (run_dir / "report.md").read_text()
+    assert "shared by its friends" in report
+    assert "fake 5,250 of 5,000" in report
     assert meta["repeat_tracker"]["disabled"]["fake-judge_usage_a-0"].startswith("token budget:")
