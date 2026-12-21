@@ -184,6 +184,12 @@ def failure_signature(outcome: SpawnResult) -> str | None:
     return f"{outcome.exit_code}:{outcome.failure_reason}"
 
 
+# The reason a friend disabled for using its per-friend token cap carries
+# (tokenbudget). It shares the tracker so the skip is audited, announced and
+# persisted across a resume exactly like a repeat-failure disable.
+TOKEN_CAP_PREFIX = "token budget:"
+
+
 class RepeatTracker:
     """Remembers how a friend has been failing, across rounds.
 
@@ -249,7 +255,14 @@ class RepeatTracker:
     def is_disabled(self, friend: str) -> bool:
         return friend in self.disabled
 
+    def disable(self, friend: str, reason: str) -> None:
+        """Disable `friend` for a reason other than repeated failure."""
+        self.disabled[friend] = reason
+
     def note(self, friend: str) -> str:
+        reason = self.disabled[friend]
+        if reason.startswith(TOKEN_CAP_PREFIX):
+            return f"{reason}; it will not be dispatched again this run."
         return (
             f"{friend} failed identically {self._count.get(friend, 0)} rounds "
             f"running ({self.disabled[friend]}); it will not be dispatched again "

@@ -736,9 +736,8 @@ def persist_result(
         usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
     )
     meta_text += usage.meta_lines(token_usage)
-    held = guarantees.row_fields(
-        capability, spec.effort, outcome.stdout, effort_report, token_usage
-    )
+    effort = outcome.dispatched_effort or spec.effort
+    held = guarantees.row_fields(capability, effort, outcome.stdout, effort_report, token_usage)
     meta_text += guarantees.meta_line(held)
     captures["meta"] = store.write_sensitive_digest(meta_path, meta_text)
     err_path = store.friend_err_path(round_no, spec.name)
@@ -779,7 +778,7 @@ def persist_result(
         "cli": spec.cli,
         "model": spec.model,
         "model_source": spec.model_source,
-        "effort": spec.effort,
+        "effort": effort,
         "transport": transport,
         "write_protected": capability.readonly,
         "declared_scope": spec.scope,

@@ -409,6 +409,8 @@ def _prepare_and_dispatch_judges(
             f"({budget.calls} calls spent, {len(judge_specs)} more required)"
         )
         return None
+    if budget.would_exceed_tokens(judge_specs, f"round {round_no}"):
+        return None
     if budget.out_of_time(now()):
         budget.exhaust(f"--max-wall-clock reached before round {round_no}")
         return None

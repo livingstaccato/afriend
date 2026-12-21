@@ -31,7 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
-from . import egresshint, guarantees, netpolicy
+from . import egresshint, guarantees, netpolicy, tokenbudget
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -828,6 +828,7 @@ def render(
     lines.extend(_friends_section_lines(run_meta))
     lines.extend(guarantees.report_lines(run_meta))
     lines.extend(_token_usage_lines(run_meta))
+    lines.extend(tokenbudget.report_lines(run_meta))
     lines.extend(_workspace_asset_lines(run_meta))
     lines.extend(_downgrades_lines(run_meta))
     if states is not None:

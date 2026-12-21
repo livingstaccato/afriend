@@ -23,6 +23,7 @@ from .cliserver import ServerDecl, parse as parse_server
 from .envelopes import Envelope, parse_envelope
 from .errors import UsageError
 from .outputcontrols import OutputControls, parse_output_controls
+from .roundcontrols import RoundControls, parse_round_controls
 from .usage import UsageSpec, parse_usage
 from .workspaceassets import WorkspaceAsset, WorkspaceAssetAudit, parse_workspace_assets
 
@@ -295,6 +296,8 @@ class Adapter:
     # a stronger source selects one. Shipped adapters intentionally leave
     # this unset and defer to their own CLI defaults.
     default_model: str | None = None
+    # Judging effort and critique tool budget (`[rounds]`, see roundcontrols).
+    rounds: RoundControls = field(default_factory=RoundControls)
 
     @property
     def is_readonly(self) -> bool:
@@ -659,6 +662,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         deny_external_tools_probe_markers=tuple(probe_markers),
         workspace_assets=workspace_assets,
         default_model=default_model,
+        rounds=parse_round_controls(data.get("rounds"), source=path, effort=effort_levels),
     )
 
 

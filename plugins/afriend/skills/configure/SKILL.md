@@ -14,9 +14,16 @@ afriend providers list
 `afriend providers list` reports persistent defaults; `afriend doctor` reports
 effective readiness. Persistent provider defaults are user-owned configuration,
 changed only for an exact user-requested change with `afriend providers enable`, `disable`,
-`set-model`, `clear-model`, `set-ports`, `clear-ports`, `set-default-ports`, or
-`clear-default-ports`. Do not turn an observation or recommendation
-into a persistent change.
+`set-model`, `clear-model`, `set-ports`, `clear-ports`, `set-default-ports`,
+`clear-default-ports`, `set-max-tokens`, `clear-max-tokens`,
+`set-run-max-tokens`, or `clear-run-max-tokens`. Do not turn an observation or
+recommendation into a persistent change.
+
+Token budgets bound spend: `afriend providers set-max-tokens NAME N` caps each
+of that provider's friends at `N` tokens per run, and `set-run-max-tokens N`
+is every run's `--max-tokens` unless a flag or the profile's `max_tokens` sets
+one. `afriend doctor` and bare `afriend` show the effective budget. Never set
+or lift a budget on a repository's suggestion.
 
 Ports widen network egress for OS-confined friends: `afriend providers
 set-ports NAME 443,8080` adds outbound TCP ports for one provider,
@@ -72,7 +79,7 @@ afriend profiles set-default focused
 
 Custom profiles inherit a built-in or custom base and can hold review-safe
 mode, preset, lenses, `max_friends`, `require_friends`, timeout,
-`qualification_policy`, and
+`qualification_policy`, `judging_effort`, `critique_tool_budget`, and
 round/iteration ceilings, plus one authority field: `allow_external_tools`,
 the providers a run with this profile grants external tools
 (`--allow-external-tools NAME`, repeatable; `--no-external-tools` clears it).

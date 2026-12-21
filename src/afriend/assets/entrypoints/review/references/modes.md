@@ -108,11 +108,43 @@ nothing about the claim's merit. `discarded` is only possible after working judg
 | `--max-calls` | derived: `ceil(friends × max-rounds × iterations × 1.5)` |
 | `--max-wall-clock` | `7200` (seconds) |
 | `--max-loop-iterations` | `5` (`loop` only; a maximum of five iterations) |
+| `--max-tokens` | none, unless a profile or user configuration sets one |
 
 `--max-calls` is derived from your roster rather than fixed, so adding a
 friend does not make the default configuration trip its own ceiling. Hitting
 any ceiling is `budget-exhausted`: the run stops, says so in the report, and
 exits `11` — it has neither converged nor cleared anything.
+
+### Token budget
+
+`--max-tokens N` caps the tokens a run spends. A CLI reports its usage only
+when it finishes, so a call in flight cannot be stopped by the budget
+(`--timeout` stays the backstop for a runaway friend). Instead, before each
+round the run adds the tokens spent so far to that round's estimate, and does
+not start a round that would take it past `N`: the run stops with exit `11`,
+`stop_reason` and `ceiling_hit` `max-tokens`, and the downgrade names the
+round, the spend and the estimate. A resume keeps the budget the run started
+with and counts the tokens the halted process already spent.
+
+The estimate for each friend is, first that applies: for a critique round, the
+history estimate the startup roster prints (the median of that friend's past
+round-1 runs); that friend's own tokens per call so far in this run; this
+run's tokens per call so far. With none of them — the first round of a run on
+a machine with no history — the round is not refused, and `run.json` and the
+report record that the check had no estimate.
+
+The budget comes from, in order: `--max-tokens`, the profile's `max_tokens`
+(`afriend profiles create NAME --max-tokens N`), then user configuration
+(`afriend providers set-run-max-tokens N`). `afriend providers set-max-tokens
+NAME N` also caps each friend of provider `NAME` at `N` tokens per run: once a
+friend has used its cap it is not dispatched again this run, and the skip is a
+recorded downgrade. Both live in user configuration only, never in the
+reviewed repository. `afriend doctor`, the bare `afriend` home screen,
+`run.json` (`token_budget`) and `report.md` show the effective budget.
+
+Tokens, not money: afriend has no pricing data. A friend whose CLI reports no
+usage, or only part of it (kimi, some opencode runs), counts what it did
+report; the spent total is then labelled as an estimate.
 
 ## Gate
 
@@ -338,6 +370,66 @@ Precedence, strongest last: adapter default → `--preset` → roster entry →
 `--friend`. Each layer fills only what the one above left unset, so you can
 keep a roster and still override a single run from the command line.
 
+### Per-round cost controls
+
+Critique and judging are different jobs, and one effort level for both pays
+for the wrong one. Two settings split them, each declared per provider in its
+adapter's `[rounds]` table and overridable per run (flag or profile field):
+
+- **`judging_effort`** is the effort a judging round runs at. An adapter
+  default applies only to a friend that inherits its effort; a level chosen by
+  a roster, `--effort` or `--preset` wins. `--judging-effort LEVEL` applies to
+  every judge whose provider has that level (others keep their own, with a
+  note), and `--judging-effort inherit` switches an adapter default off. Only
+  the dispatched flag changes: a judge's ledger identity stays the one its
+  claims were written under, and its round row records the effort it ran at.
+- **`critique_tool_budget`** adds one sentence to the critique prompt asking
+  the friend to answer after that many tool calls. No provider CLI afriend
+  drives exposes a turn or tool-call cap (pi 1.4.0 has none), so this is
+  guidance, not enforcement; each round row's `turns` shows whether it held.
+  Judging rounds get no budget. `--critique-tool-budget 0` switches an
+  adapter default off.
+
+**Shipped defaults.** pi asks its critique friends for at most 8 tool calls
+(`critique_tool_budget = 8` in `pi.toml`); no adapter sets a judging effort.
+Both were measured on 2026-12-20 with pi 1.4.0 on Verda, a two-friend pi roster
+(`verda/kimi-k3-1-pro` under spec-vs-reality, `verda/glm-5-4` under security).
+The adoption rule was: recall may drop by at most one of the friend eval's 21
+findings, and tokens must drop by at least 20%.
+
+The friend eval (`make eval-friends` artifact, crossexam, scored with
+`--method 3`) runs in doc scope, where a friend has nothing to explore:
+
+| arm | runs | recall of 21 (each run) | mean total tokens | glm judge output per verdict |
+|---|---|---|---|---|
+| defaults | 4 | 6, 6, 3, 6 | 107,900 | 1,468 |
+| `--judging-effort low` | 3 | 5, 2, 2 | 102,900 | 221 |
+| `--judging-effort low --critique-tool-budget 8` | 3 | 5, 5, 5 | 116,900 | 221 |
+
+The budget acts in repo scope, so it was measured there on real diffs from
+this repository, critique only (`--mode report`):
+
+| artifact | budget | input tokens (kimi + glm) | turns (kimi / glm) | timeouts | claims | wall |
+|---|---|---|---|---|---|---|
+| 8 KB diff, kimi only | none | 523K, 483K | 15, 11 | 0 of 2 | 1, 1 | 275 s, 172 s |
+| 8 KB diff, kimi only | 8 | 59K, 42K | 4, 3 | 0 of 2 | 1, 1 (same defect) | 54 s, 84 s |
+| 127 KB diff | none | 5.43M, 2.47M | 45 / 14, 18 / 13 | 1 of 4 calls | 5, 7 | 961 s, 386 s |
+| 127 KB diff | 8 | 0.43M, 0.39M | 6 / 7, 4 / 4 | 0 of 4 calls | 5, 4 | 679 s, 214 s |
+
+So the budget cut repo-scope critique tokens by about 89% and removed the
+timeout, with eval recall inside the rule; it ships on for pi. Its cost is
+depth: on the large diff the budgeted friends raised the same themes (UDP not
+filtered, the opencode port range) but fewer findings. Judging at `low` cut
+glm-5-4's output per verdict by 85%, and re-judging three identical baseline
+prompts at both levels gave the same verdict on 20 of 21 claims (one upheld
+became amended). It ships off because whole runs saved only about 5%: pi runs
+`kimi-k3-1-pro` at `off` whatever it is asked, since its catalog entry says it
+does not think, so only glm's share of judging shrank. The eval's recall swing
+between arms is critique variance -- judging effort does not reach the
+critique round, and one `low` run lost a critique friend to an output-length
+stop at the default effort. Turn `low` on per run or in a profile when your pi
+models think.
+
 ### When a friend's output cannot be parsed
 
 Repair is a pure transformation — fenced-block extraction, brace balancing,
@@ -383,6 +475,10 @@ afriend providers set-ports pi 8080       # extra outbound ports for one provide
 afriend providers set-default-ports 3128  # ... or for every provider
 afriend providers clear-ports pi
 afriend providers clear-default-ports
+afriend providers set-max-tokens pi 1500000  # cap each pi friend per run
+afriend providers clear-max-tokens pi
+afriend providers set-run-max-tokens 3000000 # every run's --max-tokens
+afriend providers clear-run-max-tokens
 ```
 
 Ports are the outbound TCP ports an OS-confined friend may connect to, beyond
@@ -437,6 +533,8 @@ behalf.
 | Flag | Effect |
 |---|---|
 | `--model NAME`, `--effort LEVEL` | Override every friend; outranks `--friend`, a roster and provider defaults |
+| `--judging-effort LEVEL` | Effort for judging rounds only, for every friend whose provider has that level; `inherit` drops an adapter default. See [Per-round cost controls](#per-round-cost-controls) |
+| `--critique-tool-budget N` | Ask critique-round friends for at most `N` tool calls (prompt guidance, not enforced); `0` drops an adapter default |
 | `--lens NAME` (repeatable) | Restrict which lenses discovery assigns |
 | `--max-friends N` | Cap the roster; reports what it dropped |
 | `--require-friends N` | Fail the run (exit 12) if fewer than `N` friends answered; opt-in, unset by default |
@@ -520,7 +618,7 @@ the runner cannot know what an unvalidated flag re-enabled. Use the `=` form:
 **There is no `--max-spend-usd`.** Bounding spend in dollars needs per-CLI
 cost reporting nobody has captured, and a flag that silently never fires is
 worse than none — you would set it and believe you were protected. Use
-`--max-calls`, which is derived from your roster and actually enforced.
+`--max-tokens` or `--max-calls`, which are actually enforced.
 
 ### Token usage
 
@@ -604,7 +702,7 @@ every command in this build:
 | `2` | usage/config error | `afriend doctor` when a plain `afriend run` would refuse its roster as a usage or authority error (for example a roster naming an ungranted `uncontrolled` provider); a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
 | `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when a plain `afriend run` would find no usable friend in its effective roster |
 | `10` | needs orchestrator | `--merge orchestrator` halting for merge adjudication; resume with `afriend run --resume` |
-| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, or `--max-loop-iterations` |
+| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations` |
 | `12` | below quorum | `--require-friends N` set, and fewer than `N` friends produced a usable answer this run |
 
 A ceiling outranks every outcome below it, quorum included: a truncated run

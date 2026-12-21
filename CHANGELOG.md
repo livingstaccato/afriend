@@ -109,6 +109,45 @@ XDG_CACHE_HOME at a fresh directory per test, so a machine without
 UV_CACHE_DIR set downloaded Twine again inside every upload. Twine is now
 installed once per session from the real cache and each timed upload talks
 only to the loopback index (#21).
+**A run can be capped in tokens (#22).** `afriend run --max-tokens N` joins
+`--max-calls` and `--max-wall-clock`: before each round the run adds the tokens
+spent so far to that round's estimate (the startup history estimate for a
+critique round, otherwise this run's own tokens per call), and a round that
+would cross `N` is not started -- the run stops with exit 11 and `max-tokens`
+as its stop reason, and a resume keeps both the budget and what was already
+spent. With no estimate yet (a first run with no history) the round runs and
+the report says it was unchecked. `max_tokens` can be saved in a profile, and
+`afriend providers set-run-max-tokens N` sets every run's default (flag beats
+profile beats user default). `afriend providers set-max-tokens pi 1500000`
+caps each pi friend per run: a friend that has used its cap is not dispatched
+again, recorded as a downgrade. Both caps live in user configuration only.
+`afriend doctor`, the home screen, `run.json` (`token_budget`) and `report.md`
+show the effective budget. A call in flight cannot be stopped, since CLIs
+report usage when they finish; tokens, not money; and a friend with no or
+partial usage counts what it reported, labelled as an estimate.
+
+**pi critique friends are asked for at most 8 tool calls, and judging can run
+at its own effort (#20).** Two per-round controls, each declared per provider
+in its adapter's `[rounds]` table and overridable per run or profile:
+`critique_tool_budget` (`--critique-tool-budget N`, `0` for none) adds one
+sentence to the critique prompt asking the friend to answer after `N` tool
+calls -- guidance, since pi has no turn cap -- and `judging_effort`
+(`--judging-effort LEVEL`, `inherit` for none) sets the effort of judging
+rounds only, without changing a judge's ledger identity. Measured on pi 1.4.0
+with kimi-k3-1-pro and glm-5-4: in repo scope the budget cut critique tokens by
+about 89% (a 127 KB diff fell from 5.43M and 2.47M tokens to 0.43M and 0.39M,
+and the 45-turn timeout went away) while friend-eval recall stayed at 5 of 21
+against a 5.25 baseline mean, so pi ships with `critique_tool_budget = 8`.
+`--judging-effort low` cut glm's judging output per verdict by 85% with 20 of
+21 paired verdicts unchanged, but whole runs saved only about 5% because pi
+runs kimi-k3-1-pro at `off` regardless, so no adapter sets it by default. The
+full tables are in `references/modes.md` under "Per-round cost controls".
+
+| eval arm (doc scope, crossexam) | runs | recall of 21 | mean tokens | glm judge output per verdict |
+|---|---|---|---|---|
+| defaults | 4 | 6, 6, 3, 6 | 107,900 | 1,468 |
+| `--judging-effort low` | 3 | 5, 2, 2 | 102,900 | 221 |
+| `--judging-effort low --critique-tool-budget 8` | 3 | 5, 5, 5 | 116,900 | 221 |
 
 ## 0.14.0
 

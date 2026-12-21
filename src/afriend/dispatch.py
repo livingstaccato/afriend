@@ -29,6 +29,7 @@ from . import (
     managedruntime as managedruntime,
     netpolicy,
     providerruntime,
+    roundcontrols,
     sandbox,
 )
 from .adapters import Adapter, Capability, FriendSpec, build_argv, place_extra_args
@@ -600,8 +601,9 @@ def _dispatch(
         envelope = None
         structured_output = False
     elif registry[spec.cli].transport == "http":
-        return _dispatch_http(
-            spec,
+        argv_spec = roundcontrols.round_spec(spec, registry[spec.cli], contract.name)
+        _spec, http_capability, http_outcome, http_policy = _dispatch_http(
+            argv_spec,
             registry[spec.cli],
             prompt_file,
             schema_file,
@@ -609,10 +611,15 @@ def _dispatch(
             contract,
             provider_policy,
         )
+        http_outcome.dispatched_effort = argv_spec.effort
+        return spec, http_capability, http_outcome, http_policy
     else:
         adapter = registry[spec.cli]
+        # A judging round may run at its own effort (roundcontrols). Only
+        # argv sees it: `spec`, returned below, keeps the friend's identity.
+        argv_spec = roundcontrols.round_spec(spec, adapter, contract.name)
         argv, stdin_text, capability = build_argv(
-            adapter, spec, prompt_file, schema_file, provider_policy
+            adapter, argv_spec, prompt_file, schema_file, provider_policy
         )
         executable = execresolve.safe_which(adapter.binary) if adapter.binary else None
         binary_present = bool(executable)
@@ -827,8 +834,6 @@ def _dispatch(
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
     placement.argv = argv
-    # The fake cli has no adapter, so no deadline of its own.
-    deadline_flag = registry[spec.cli].internal_timeout_flag if spec.cli in registry else ""
     outcome, network = _launch(
         runtime,
         confined_setup,
@@ -842,7 +847,8 @@ def _dispatch(
         envelope,
         structured_output,
         contract,
-        deadline_flag,
+        # The fake cli has no adapter, so no deadline of its own.
+        registry[spec.cli].internal_timeout_flag if spec.cli in registry else "",
     )
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
@@ -851,6 +857,8 @@ def _dispatch(
                 outcome, failure_reason=f"review access failure: {marker}"
             )
     outcome.os_confined = os_confined
+    if spec.cli != "fake":
+        outcome.dispatched_effort = argv_spec.effort
     _record_network(outcome, network)
     # Read back, never acted on: only the user can widen a later run's ports.
     endpoint = (

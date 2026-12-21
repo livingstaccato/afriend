@@ -137,7 +137,13 @@ def _terminal_event_summary(stop_reason: str) -> tuple[str, str]:
         return "completed", "inspect_report"
     if stop_reason == "gate-blocked":
         return "blocked", "resolve"
-    if stop_reason in {"max-loop-iterations", "max-calls", "max-wall-clock", "interrupted"}:
+    if stop_reason in {
+        "max-loop-iterations",
+        "max-calls",
+        "max-tokens",
+        "max-wall-clock",
+        "interrupted",
+    }:
         return "incomplete", "resume"
     if stop_reason == "auth-abort":
         return "halted", "fix_configuration"

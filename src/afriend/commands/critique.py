@@ -29,6 +29,7 @@ from ..orchestrator import NeedsOrchestrator, write_extract_request
 from ..progress import Progress
 from ..prompt import _build_friend_prompt
 from ..reviewstate import ReviewState
+from ..roundcontrols import critique_tool_budget
 from ..rounds import (
     DispatchRoundOutcome,
     RoundResult,
@@ -118,7 +119,9 @@ def build_prompts(
     downgrades: list[str] = []
     try:
         for spec in specs:
-            prompt_text, advisory, lens_downgrade = _build_friend_prompt(spec, artifact_text)
+            prompt_text, advisory, lens_downgrade = _build_friend_prompt(
+                spec, artifact_text, critique_tool_budget(registry.get(spec.cli))
+            )
             if lens_downgrade:
                 downgrades.append(lens_downgrade)
             # claude, opencode, and agy all place the WHOLE prompt in one argv

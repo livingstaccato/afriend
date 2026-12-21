@@ -416,3 +416,39 @@ def test_pi_cancel_kills_child_and_saves_status(pi):
         if process.poll() is None:
             process.kill()
             process.communicate(timeout=10)
+
+
+def test_pi_judging_effort_lowers_only_judging_rounds(pi):
+    """#20: judges think less; critique and ledger identity are untouched."""
+    result = pi.run(
+        "--effort",
+        "high",
+        "--judging-effort",
+        "low",
+        "--critique-tool-budget",
+        "7",
+        mode="crossexam",
+    )
+    assert result.returncode == 0, result.stderr
+    critique = [call for call in pi.calls if not call["judging"]]
+    judging = [call for call in pi.calls if call["judging"]]
+    assert critique and judging
+    assert {call["thinking"] for call in critique} == {"high"}
+    assert {call["thinking"] for call in judging} == {"low"}
+    rows = pi.meta["friends"]
+    assert {row["effort"] for row in rows if row["round"] == 1} == {"high"}
+    assert {row["effort"] for row in rows if row["round"] >= 2} == {"low"}
+    # The ledger identity is the friend's, not the round's.
+    assert {row["judge"] for row in pi.ledger if row["type"] == "verdict"} == {
+        "pi/security@test/upheld-a+high",
+        "pi/ops@test/upheld-b+high",
+    }
+    assert pi.meta["invocation"]["judging_effort"] == "low"
+    assert pi.meta["invocation"]["critique_tool_budget"] == 7
+    prompts = [
+        (path.parent.name, path.read_text()) for path in pi.directory.glob("round-*/*.prompt")
+    ]
+    round_one = [text for name, text in prompts if name == "round-1"]
+    assert len(round_one) == 2
+    assert all("at most 7 tool calls" in text for text in round_one)
+    assert all("tool calls" not in text for name, text in prompts if name != "round-1")

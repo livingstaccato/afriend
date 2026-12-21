@@ -151,6 +151,10 @@ def run_rounds(
         ]
         if not contested:
             break
+        # Charge this block's judging rows so far, then disable any friend
+        # that has used its per-friend token cap before judges are chosen.
+        budget.tokens.spend(outcome.friends_meta)
+        budget.tokens.disable_capped(specs, tracker)
 
         recovery = _recover_round_state(
             outcome=outcome,

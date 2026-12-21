@@ -184,6 +184,9 @@ def _resolve_fresh_profile(args: argparse.Namespace) -> None:
             args._profile_external_tools = tuple(value)
             continue
         target = "lens" if field == "lenses" else field
+        if field == "max_tokens" and target not in explicit:
+            # Recorded so run.json can say which setting the budget came from.
+            args.max_tokens_source = f"profile {profile.name}"
         if target not in explicit:
             if field == "lenses":
                 assert isinstance(value, (list, tuple))
@@ -221,6 +224,7 @@ def validate_run_args(args: argparse.Namespace) -> tuple[argparse.Namespace, Pat
         "max_calls",
         "max_wall_clock",
         "max_loop_iterations",
+        "max_tokens",
         "require_friends",
     ):
         value = getattr(args, name, None)
