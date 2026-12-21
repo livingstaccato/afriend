@@ -696,7 +696,19 @@ expected shape. The estimate never blocks a run and never prompts; `--no-progres
 skips it along with the rest of the progress output.
 
 Resuming is narrower than it looks. `--resume` takes an orchestrator halt and
-nothing else — a run that ended any other way starts over.
+nothing else — a run that ended any other way starts over. That includes
+every ceiling stop and a signal: each writes a terminal `run.json`, which
+`--resume` refuses at any setting. For those runs the stop message, the
+`run_finished` event, `afriend status` (`next_action` `retry`, with the
+sentence in `next_step`) and report.md all say what works instead:
+
+| Stop reason | Next step |
+|---|---|
+| `max-calls` | a new run with a higher `--max-calls` |
+| `max-wall-clock` | a new run with a higher `--max-wall-clock` |
+| `max-tokens` | a new run with a higher `--max-tokens`, or with none |
+| `max-loop-iterations` | a new run with a higher `--max-loop-iterations` |
+| `interrupted` (a signal) | the same review again with `afriend run` |
 
 Run `afriend run --help` for the full flag list.
 
@@ -712,7 +724,7 @@ every command in this build:
 | `2` | usage/config error | `afriend doctor` when a plain `afriend run` would refuse its roster as a usage or authority error (for example a roster naming an ungranted `uncontrolled` provider); a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
 | `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when a plain `afriend run` would find no usable friend in its effective roster |
 | `10` | needs orchestrator | `--merge orchestrator` halting for merge adjudication; resume with `afriend run --resume` |
-| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations` |
+| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations`; final, so start a new run with a higher value of that flag rather than `--resume` |
 | `12` | below quorum | `--require-friends N` set, and fewer than `N` friends produced a usable answer this run |
 
 A ceiling outranks every outcome below it, quorum included: a truncated run
@@ -737,4 +749,5 @@ happens to be "the friends disagree". Under `gate` it blocks, because that is
 exactly what a gate is for.
 
 A run cancelled by `SIGINT`/`SIGTERM` exits `128 + signal number` instead of
-any of the above, and `afriend` prints `aborted by signal N` to stderr.
+any of the above, and `afriend` prints `aborted by signal N` to stderr, then
+that the run cannot be resumed and the review should be run again.

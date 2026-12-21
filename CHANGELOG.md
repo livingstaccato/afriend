@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**A run stopped by a ceiling or a signal no longer says to resume it.**
+`--max-calls`, `--max-wall-clock`, `--max-loop-iterations` and signal stops
+gave `resume` as the next action, but each writes a terminal run that
+`afriend run --resume` refuses. Like `--max-tokens`, they now give `retry`, and
+the stop message, `afriend status` (`next_step`) and report.md say what works
+instead: a new run with a higher value of the flag that stopped it, naming the
+value, or after a signal the same review again.
+
 **A confined OpenCode friend no longer gets the 32768–60999 port range.**
 `opencode run --standalone` started its own server on a random loopback port,
 so on Linux its adapter admitted the kernel's whole ephemeral range, and
