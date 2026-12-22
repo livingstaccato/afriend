@@ -196,11 +196,27 @@ def _apply_captured_batches(
                 review.apply(verdict)
                 durable_verdicts[identity] = verdict
             recovered_for_round[identity] = verdict
-        if captured.omitted_claim_ids:
+        omitted = list(captured.omitted_claim_ids)
+        if captured.refused:
+            # A refused batch reports every shown claim omitted, but verdicts
+            # appended before the crash are already in the append-only
+            # ledger: they stand, and only the rest go unjudged.
+            standing = [
+                claim_id
+                for claim_id in omitted
+                if (claim_id, friend_key(spec), round_no) in durable_verdicts
+            ]
+            omitted = [claim_id for claim_id in omitted if claim_id not in standing]
+            if standing:
+                outcome.downgrades.append(
+                    f"round {round_no}: {spec.name}'s verdicts on {', '.join(standing)} "
+                    "were already in the ledger before its batch was refused, so they stand."
+                )
+        if omitted:
             if spec.independent:
                 outcome.incomplete = True
             failed_batch = str(captured.row.get("status", "")).startswith("failed: ")
-            for claim_id in captured.omitted_claim_ids:
+            for claim_id in omitted:
                 if (claim_id, friend_key(spec), round_no) in durable_verdicts:
                     raise UsageError("cannot recover judging: captured batch conflicts with ledger")
                 recovered_missing.setdefault(claim_id, set()).add(friend_key(spec))
