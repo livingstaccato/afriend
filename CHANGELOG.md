@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A kimi prompt too large to launch is refused, not sent (#12).** kimi takes
+its prompt as one argv element, which over Linux's 131072-byte per-argument
+cap fails with E2BIG before kimi starts, and the run only warned and
+dispatched it again every round. The run preflight now refuses such a friend
+before the run directory exists, naming the size, the cap and the way out; the
+rest of the roster still runs unless that leaves nobody or fewer than
+`--require-friends`. A launch that fails with E2BIG anyway disables the friend
+after that round instead of sending it the larger judging prompt.
+
 **A leaked OpenCode server is reported as a suspected orphan.** Stopping
 the server joined its output threads but never checked them, so a `setsid()`
 descendant still holding its pipes went unreported, and the stream close that

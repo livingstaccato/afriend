@@ -49,6 +49,7 @@ from ..readiness import (
     effective_host_inclusion,
 )
 from ..roster import DEGRADED_MODES, apply_capacity, mark_host_role, resolve
+from .argvpreflight import refuse_oversized_argv_prompts
 
 
 @dataclass
@@ -794,6 +795,7 @@ def roster_for_run(
     fake_cmd: list[str] | None,
     downgrades: list[str],
     authority_policy: AuthorityPolicy = DENY_ALL,
+    artifact_text: str | None = None,
 ) -> tuple[ResolvedRoster, list[FriendSpec]]:
     """The roster this run will actually dispatch, and the refusals that
     come with it.
@@ -821,6 +823,18 @@ def roster_for_run(
     else:
         resolved = resolve_friends(args, registry, fake_cmd, downgrades, authority_policy)
         specs = resolved.specs
+        if artifact_text is not None:
+            # Before qualification, so a crossexam that loses a friend here is
+            # judged on the roster that will actually run (issue #12).
+            specs = refuse_oversized_argv_prompts(
+                specs,
+                registry,
+                artifact_text,
+                downgrades,
+                getattr(args, "require_friends", None),
+                getattr(args, "critique_tool_budget", None),
+            )
+            resolved.specs = specs
 
     # The concrete final roster, whether freshly resolved or restored from
     # run.json, owns output paths and (in judging modes) ledger identities.

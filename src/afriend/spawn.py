@@ -220,6 +220,11 @@ class SpawnResult:
     # (roundcontrols: a judging round's lower effort), else None. The friend's
     # spec keeps its own effort, which is its ledger identity.
     dispatched_effort: str | None = None
+    # Set when this failure is a property of the PROMPT, so the same prompt
+    # -- or a larger one, which is what every judging round sends -- fails
+    # the same way: one of the DETERMINISTIC_* values below. The repeat
+    # tracker disables such a friend after one round instead of two.
+    deterministic: str | None = None
 
     def network_row(self) -> dict[str, object]:
         """The run.json fields saying how this friend's network was filtered;
@@ -236,8 +241,28 @@ class SpawnResult:
         return row
 
 
+# The exec refused the argv as too large (E2BIG, or WinError 206 on Windows):
+# no process started and no model was called (issue #12).
+DETERMINISTIC_ARGV_LIMIT = "argv-limit"
+# ERROR_FILENAME_EXCED_RANGE: CreateProcess's answer to a command line over
+# 32,767 characters.
+_WINERROR_COMMAND_LINE_TOO_LONG = 206
+
+
+def _argv_too_long(exc: OSError) -> bool:
+    return (
+        exc.errno == errno.E2BIG
+        or getattr(exc, "winerror", None) == _WINERROR_COMMAND_LINE_TOO_LONG
+    )
+
+
 def _early_failure(
-    argv: list[str], duration: float, reason: str, *, orphans_suspected: bool = False
+    argv: list[str],
+    duration: float,
+    reason: str,
+    *,
+    orphans_suspected: bool = False,
+    deterministic: str | None = None,
 ) -> SpawnResult:
     """Build a SpawnResult for a friend that never actually started (the
     binary is missing or not executable). run_process's signature promises
@@ -264,6 +289,7 @@ def _early_failure(
         NormalizeResult(None, [reason], False),
         reason,
         orphans_suspected,
+        deterministic=deterministic,
     )
 
 
@@ -357,7 +383,12 @@ def _launch_child(
         # `str(exc)` omits the path entirely for this failure (e.g. WinError
         # 193, "%1 is not a valid Win32 application") -- unlike POSIX, where
         # Popen sets `.filename` and it appears in `str(exc)` on its own.
-        return _early_failure(argv, time.monotonic() - started, f"failed to start {argv[0]}: {exc}")
+        return _early_failure(
+            argv,
+            time.monotonic() - started,
+            f"failed to start {argv[0]}: {exc}",
+            deterministic=DETERMINISTIC_ARGV_LIMIT if _argv_too_long(exc) else None,
+        )
 
     # start_new_session=True runs setsid() in the child before exec, which
     # makes it both a new session leader and a new process group leader --

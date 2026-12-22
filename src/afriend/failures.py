@@ -254,6 +254,15 @@ class RepeatTracker:
 
     def record(self, friend: str, outcome: SpawnResult) -> None:
         signature = failure_signature(outcome)
+        if signature is not None and outcome.deterministic is not None:
+            # A failure the prompt itself causes (issues #11 and #12) needs no
+            # second round of evidence: the next round's prompt is the same
+            # or, for judging, larger. Disabled with a count below `limit`,
+            # which is how `note` -- and a resumed tracker -- tell it apart.
+            self._count[friend] = 1
+            self._last[friend] = signature
+            self.disabled[friend] = outcome.failure_reason or outcome.deterministic
+            return
         if signature is None or signature != self._last.get(friend):
             self._count[friend] = 1 if signature else 0
             self._last[friend] = signature or ""
@@ -275,6 +284,13 @@ class RepeatTracker:
         reason = self.disabled[friend]
         if reason.startswith(TOKEN_CAP_PREFIX):
             return f"{reason}; it will not be dispatched again this run."
+        if self._count.get(friend, 0) < self.limit:
+            return (
+                f"{friend} failed deterministically ({reason}); it will not be "
+                "dispatched again this run. The failure is caused by the "
+                "prompt's size, and every later round would send the same or "
+                "a larger prompt."
+            )
         return (
             f"{friend} failed identically {self._count.get(friend, 0)} rounds "
             f"running ({self.disabled[friend]}); it will not be dispatched again "
