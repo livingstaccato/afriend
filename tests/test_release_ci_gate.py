@@ -33,7 +33,8 @@ def jobs():
         "quality (3.11)",
         "quality (3.12)",
         "quality (3.13)",
-        "macos",
+        "macos (arm64)",
+        "macos (intel)",
         "windows",
         "Windows startup (claude)",
         "Windows startup (codex)",
@@ -46,7 +47,9 @@ def jobs():
             steps = ["pytest", "assert containment tests ran"]
             if name == "quality (3.13)":
                 steps.append("mutation-probe")
-        elif name in ("macos", "windows"):
+        elif name.startswith("macos"):
+            steps = ["pytest", "assert macOS containment tests ran"]
+        elif name == "windows":
             steps = ["pytest"]
         else:
             steps = ["Install real reviewer CLI", "Exercise native startup and expected rejection"]
@@ -78,8 +81,8 @@ def test_accepts_only_successful_exact_commit_push_main_run():
         {"head_branch": "pi-friend"},
         {"event": "pull_request"},
         {"status": "in_progress", "conclusion": None},
-        {"conclusion": "failure"},
-        {"conclusion": "cancelled"},
+        {"conclusion": "skipped"},
+        {"conclusion": "timed_out"},
     ],
 )
 def test_missing_pending_failed_or_unrelated_ci_cannot_release(override):
@@ -88,10 +91,82 @@ def test_missing_pending_failed_or_unrelated_ci_cannot_release(override):
 
 
 def test_older_success_cannot_hide_newer_failed_attempt():
-    with pytest.raises(RuntimeError):
-        MODULE.select_successful_run(
-            [run_record(), run_record(id=18, conclusion="failure")], SHA, 42
+    runs = [run_record(), run_record(id=18, conclusion="failure")]
+    assert MODULE.select_successful_run(runs, SHA, 42)["id"] == 18
+
+
+def unacquired(record):
+    record.update(conclusion="cancelled", runner_name="", runner_id=0, steps=[])
+    return record
+
+
+def pool(records, name):
+    return next(job for job in records if job["name"] == name)
+
+
+@pytest.mark.parametrize("missing", ["macos (arm64)", "macos (intel)"])
+def test_one_unacquired_macos_pool_releases_when_the_other_passed(missing):
+    records = jobs()
+    unacquired(pool(records, missing))
+    assert MODULE.require_successful_jobs(records, SHA, 17) == [missing]
+
+
+def test_both_macos_pools_unacquired_cannot_release():
+    records = jobs()
+    unacquired(pool(records, "macos (arm64)"))
+    unacquired(pool(records, "macos (intel)"))
+    with pytest.raises(RuntimeError, match="no macOS CI ran"):
+        MODULE.require_successful_jobs(records, SHA, 17)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["started-and-failed", "had-a-runner", "ran-steps", "not-a-pool", "cancelled-mid-run"],
+)
+def test_only_a_never_started_redundant_pool_is_tolerated(mutation):
+    records = jobs()
+    if mutation == "started-and-failed":
+        pool(records, "macos (intel)")["conclusion"] = "failure"
+    elif mutation == "had-a-runner":
+        unacquired(pool(records, "macos (intel)"))["runner_name"] = "GitHub Actions 7"
+    elif mutation == "ran-steps":
+        unacquired(pool(records, "macos (intel)"))["steps"] = [
+            dict(name="pytest", status="completed", conclusion="failure")
+        ]
+    elif mutation == "not-a-pool":
+        unacquired(pool(records, "windows"))
+    elif mutation == "cancelled-mid-run":
+        pool(records, "macos (intel)").update(
+            conclusion="cancelled", runner_name="GitHub Actions 7"
         )
+    with pytest.raises(RuntimeError):
+        MODULE.require_successful_jobs(records, SHA, 17)
+
+
+def fake_client(monkeypatch, run, records):
+    client = MODULE.GitHub("fixture-token")
+
+    def get(path):
+        if path.endswith("workflows/ci.yml"):
+            return dict(path=".github/workflows/ci.yml", state="active", id=42)
+        if "/workflows/42/runs?" in path:
+            return {"workflow_runs": [run]}
+        if "/runs/17/jobs?" in path:
+            return {"jobs": records}
+        pytest.fail(f"unexpected API path: {path}")
+
+    monkeypatch.setattr(client, "get", get)
+    return client
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+def test_failed_run_releases_only_when_an_unacquired_pool_explains_it(monkeypatch, conclusion):
+    run = run_record(conclusion=conclusion)
+    with pytest.raises(RuntimeError, match="not completed successfully"):
+        MODULE.verify("owner/repo", SHA, fake_client(monkeypatch, run, jobs()))
+    records = jobs()
+    unacquired(pool(records, "macos (arm64)"))
+    assert MODULE.verify("owner/repo", SHA, fake_client(monkeypatch, run, records))["id"] == 17
 
 
 def test_no_run_cannot_release():
@@ -238,6 +313,10 @@ def test_required_ci_evidence_names_match_actual_workflow_configuration():
         if key == "quality":
             versions = ast.literal_eval(re.search(r"python-version: (\[.*\])", block)[1])
             names = [template.replace("${{ matrix.python-version }}", v) for v in versions]
+        elif key == "macos":
+            pools = re.findall(r"^          - pool: (\w+)$", block, re.M)
+            assert pools
+            names = [template.replace("${{ matrix.pool }}", p) for p in pools]
         elif key == "windows-cli-startup":
             providers = re.findall(r"^          - provider: (\w+)$", block, re.M)
             assert providers

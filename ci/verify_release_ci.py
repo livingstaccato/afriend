@@ -19,7 +19,8 @@ REQUIRED_STEPS = {
         "mutation-probe",
         "assert containment tests ran",
     ),
-    "macos": ("pytest",),
+    "macos (arm64)": ("pytest", "assert macOS containment tests ran"),
+    "macos (intel)": ("pytest", "assert macOS containment tests ran"),
     "windows": ("pytest",),
     "Windows startup (claude)": (
         "Install real reviewer CLI",
@@ -44,6 +45,23 @@ REQUIRED_STEPS = {
 }
 
 
+# Jobs that run the same checks on separate GitHub runner pools. One of them
+# may go unacquired -- GitHub found no machine, so nothing ran -- as long as
+# another passed. A job that started and failed still blocks the release.
+REDUNDANT_POOLS = ("macos (arm64)", "macos (intel)")
+
+
+def never_acquired(job: dict[str, Any]) -> bool:
+    """True for a job GitHub cancelled before any runner picked it up."""
+    return (
+        job.get("status") == "completed"
+        and job.get("conclusion") == "cancelled"
+        and not job.get("runner_name")
+        and not job.get("runner_id")
+        and job.get("steps") == []
+    )
+
+
 def select_successful_run(runs: list[dict[str, Any]], sha: str, workflow_id: int) -> dict[str, Any]:
     matching = [
         run
@@ -57,12 +75,20 @@ def select_successful_run(runs: list[dict[str, Any]], sha: str, workflow_id: int
     if not matching or any(type(run.get("id")) is not int for run in matching):
         raise RuntimeError("no valid push-to-main CI run for the exact tagged commit")
     run = max(matching, key=lambda item: item["id"])
-    if run.get("status") != "completed" or run.get("conclusion") != "success":
+    # failure/cancelled is accepted here only so that require_successful_jobs
+    # can show every non-success is an unacquired redundant pool; verify()
+    # refuses such a run when the jobs do not explain it.
+    if run.get("status") != "completed" or run.get("conclusion") not in (
+        "success",
+        "failure",
+        "cancelled",
+    ):
         raise RuntimeError(f"latest matching CI run {run['id']} is not completed successfully")
     return run
 
 
-def require_successful_jobs(jobs: list[dict[str, Any]], sha: str, run_id: int) -> None:
+def require_successful_jobs(jobs: list[dict[str, Any]], sha: str, run_id: int) -> list[str]:
+    """Check every job and return the redundant pools that went unacquired."""
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen_ids: set[int] = set()
     for job in jobs:
@@ -82,12 +108,16 @@ def require_successful_jobs(jobs: list[dict[str, Any]], sha: str, run_id: int) -
     missing = set(REQUIRED_STEPS) - grouped.keys()
     if missing:
         raise RuntimeError(f"required CI jobs missing: {sorted(missing)}")
+    unacquired: list[str] = []
     for name, attempts in grouped.items():
         latest_attempt = max(job["run_attempt"] for job in attempts)
         latest = [job for job in attempts if job["run_attempt"] == latest_attempt]
         if len(latest) != 1:
             raise RuntimeError(f"ambiguous duplicate CI job: {name}")
         job = latest[0]
+        if name in REDUNDANT_POOLS and never_acquired(job):
+            unacquired.append(name)
+            continue
         if job.get("status") != "completed" or job.get("conclusion") != "success":
             raise RuntimeError(f"CI job did not pass: {name}")
         steps = job.get("steps")
@@ -101,6 +131,11 @@ def require_successful_jobs(jobs: list[dict[str, Any]], sha: str, run_id: int) -
                 or matched[0].get("conclusion") != "success"
             ):
                 raise RuntimeError(f"required CI step did not pass: {name}: {required}")
+    if set(REDUNDANT_POOLS) <= set(unacquired):
+        raise RuntimeError(
+            "no macOS CI ran: GitHub acquired no runner in any pool; re-run the macOS jobs"
+        )
+    return sorted(unacquired)
 
 
 class GitHub:
@@ -160,7 +195,16 @@ def verify(repository: str, sha: str, client: GitHub) -> dict[str, Any]:
     )
     run = select_successful_run(runs, sha, workflow["id"])
     jobs = client.collection(root + f"/runs/{run['id']}/jobs", "jobs", filter="all")
-    require_successful_jobs(jobs, sha, run["id"])
+    unacquired = require_successful_jobs(jobs, sha, run["id"])
+    if run.get("conclusion") != "success" and not unacquired:
+        raise RuntimeError(f"latest matching CI run {run['id']} is not completed successfully")
+    if unacquired:
+        print(
+            "Release CI check: no runner was acquired for "
+            + ", ".join(unacquired)
+            + "; the other macOS pool passed",
+            file=sys.stderr,
+        )
     return run
 
 
