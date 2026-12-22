@@ -369,8 +369,9 @@ connections only to its allowed ports: 443 and 53 by default, plus the port of
 any `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` in its own environment (a proxy
 variable reaches a friend only through its adapter or `--pass-env`), plus the
 ports you configure. That blocks cloud instance metadata
-(`169.254.169.254:80`, which hands out temporary cloud credentials) and host
-loopback services on any other port.
+(`169.254.169.254:80`, which hands out temporary cloud credentials) unless you
+allow port 80, and host loopback services on any other port. It does not
+limit hosts: LAN and private-range services on an allowed port are reachable.
 
 - **macOS:** the Seatbelt profile allows `(remote ip "*:PORT")` per port and
   then denies `localhost:*`, so loopback stays closed on 443 and 53. It is
@@ -415,21 +416,36 @@ loopback services on any other port.
   --unshare-net`): nothing it sends leaves the sandbox except HTTPS through a
   CONNECT proxy afriend serves for it (`HTTPS_PROXY=http://127.0.0.1:3128`
   inside), which admits only its allowed ports and resolves names on the
-  host. Host loopback services and host abstract sockets are out of its
-  reach entirely. That needs a system `python3` (3.9+) under `/usr`, `/bin`
-  or `/opt` to open the proxy's socket inside the namespace; without one, or
-  when codex's own environment names a proxy (afriend's does not chain to
-  it), codex keeps UDP instead and the report says so.
+  host. Host abstract sockets and the host's loopback are out of its direct
+  reach. The proxy also refuses any target that resolves to a loopback,
+  link-local (cloud metadata, `169.254.169.254` and `fd00:ec2::254`),
+  unspecified, `0.0.0.0/8` or multicast address, and connects only to the
+  address it checked. It does not refuse private or LAN addresses: a LAN
+  service on an allowed port is reachable, and so is a host service
+  listening on all interfaces, through the host's own LAN address. It
+  serves 64 connections at once (more get `503`) and drops a client that
+  has not sent its request within 10 seconds. The namespace needs a
+  system `python3` (3.9+) under `/usr`, `/bin` or `/opt` to open the
+  proxy's socket inside it, and is not used when codex's own environment
+  names a proxy (afriend's does not chain to it). Either way afriend does
+  not open UDP for codex, because seccomp cannot limit where a datagram
+  goes. If codex's proxy is named by IP address or `localhost`, codex runs
+  under the full filter on the shared network: every connection it makes
+  goes to that proxy, so it never looks up a name itself. Otherwise the
+  friend is refused before it starts, with a reason that says which of
+  these to fix. A name in `NO_PROXY` that codex then reaches directly
+  cannot be resolved and fails.
   Each friend's egress line in report.md, and `non_tcp_egress` in run.json,
-  say which applied: `seccomp`, `netns-proxy`, `seccomp-allows-udp`, or
-  `unfiltered` where the kernel or CPU cannot take the filter (`afriend
-  doctor` prints `non_tcp=...`). A friend whose own resolver ignores
-  `RES_OPTIONS` and has no TCP mode (a static musl or pure-Go binary)
-  cannot resolve names under the full filter; it fails with a network error
-  rather than running unfiltered. In its adapter, `udp_resolver = true`
-  under `[sandbox]` keeps UDP for it, and adding `honors_https_proxy = true`
-  (only if it really sends everything through `HTTPS_PROXY`) puts it behind
-  the proxy instead.
+  say which applied: `seccomp`, `netns-proxy`, or `unfiltered` where the
+  kernel or CPU cannot take the filter (`afriend doctor` prints
+  `non_tcp=...`). Earlier builds also wrote `seccomp-allows-udp`, which is
+  still read but no longer written. A friend whose own resolver ignores `RES_OPTIONS` and has no TCP
+  mode (a static musl or pure-Go binary) cannot resolve names under the
+  full filter; it fails with a network error rather than running
+  unfiltered. In its adapter, `udp_resolver = true` under `[sandbox]` and
+  `honors_https_proxy = true` (only if it really sends everything through
+  `HTTPS_PROXY`) put it behind the proxy; `udp_resolver` alone gets it
+  refused under bwrap rather than given UDP.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
   a setuid-root bwrap: the friend still runs — its network was never filtered
   before — and the run records a `network:` downgrade naming what stays

@@ -271,6 +271,28 @@ def failure_summary(reason: str) -> str:
     return sanitized[: STDERR_TAIL_CHARS - 1].rstrip() + "…"
 
 
+def _screen_argv(argv: list[str], adapter: Adapter, mechanism: str | None) -> list[str]:
+    """The argv with its outer read-only flag dropped where no OS sandbox
+    will bind it, after the denied-value screen."""
+    declares_outer_readonly = (
+        adapter.sandbox_readonly_workdir
+        and adapter.sandbox_confine
+        and not adapter.is_self_confining
+    )
+    if declares_outer_readonly and mechanism is None:
+        # Stripped rather than refused here: the refusal in _dispatch is
+        # keyed on whether the CLI restrains ITSELF, and this is only about
+        # not emitting a flag whose precondition is absent. A friend the
+        # operator allowed through with --allow-unsandboxed-friend runs
+        # without the weakening flag instead of with it.
+        argv = strip_outer_readonly_argv(argv)
+    check_denied_values(
+        argv,
+        allow_outer_readonly=declares_outer_readonly and mechanism is not None,
+    )
+    return argv
+
+
 def _confined_policy(
     cwd: Path,
     adapter: Adapter,
@@ -302,7 +324,9 @@ def _confined_policy(
         net_listen_ports=server_ports,
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
-        allow_udp=adapter.sandbox_udp_resolver,
+        # UDP is never kept: a UDP-resolver CLI runs behind the netns proxy,
+        # through a proxy it needs no DNS for, or is refused before this
+        # (netpolicy.udp_resolver_problem).
         netns_proxy=adapter.sandbox_udp_resolver
         and netpolicy.wants_netns_proxy(adapter.sandbox_https_proxy, friend_env),
     )
@@ -631,22 +655,7 @@ def _dispatch(
         # The exception is about a policy that BINDS, so the screen has to
         # know whether it will.
         mechanism = sandbox.detect() if binary_present and adapter.needs_os_confinement else None
-        declares_outer_readonly = (
-            adapter.sandbox_readonly_workdir
-            and adapter.sandbox_confine
-            and not adapter.is_self_confining
-        )
-        if declares_outer_readonly and mechanism is None:
-            # Stripped rather than refused here: the refusal below is keyed
-            # on whether the CLI restrains ITSELF, and this is only about not
-            # emitting a flag whose precondition is absent. A friend the
-            # operator allowed through with --allow-unsandboxed-friend runs
-            # without the weakening flag instead of with it.
-            argv = strip_outer_readonly_argv(argv)
-        check_denied_values(
-            argv,
-            allow_outer_readonly=declares_outer_readonly and mechanism is not None,
-        )
+        argv = _screen_argv(argv, adapter, mechanism)
         envelope = adapter.envelope
         structured_output = adapter.structured_output
         # A friend whose binary is not installed is not sandboxed. Wrapping
@@ -739,6 +748,14 @@ def _dispatch(
                 # Found the first time codex ran confined: it died with
                 # "Failed to read output schema file". opencode never hit it
                 # because it declares no schema flag.
+                udp_problem = netpolicy.udp_resolver_problem(
+                    mechanism,
+                    adapter.sandbox_udp_resolver,
+                    adapter.sandbox_https_proxy,
+                    child_env,
+                )
+                if udp_problem is not None:
+                    return spec, capability, _early_failure(argv, 0.0, udp_problem), provider_policy
                 inputs = tuple(str(f) for f in (prompt_file, schema_file) if f and Path(f).exists())
                 # Created before the policy is built: the write grant below
                 # resolves the path, and on macOS an isolation directory is

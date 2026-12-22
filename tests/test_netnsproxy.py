@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -55,6 +56,152 @@ def test_an_allowed_connect_names_its_target(head, expected):
 )
 def test_anything_else_is_refused_with_a_status(head, status):
     assert netconfine.connect_target(head, {443}) == status
+
+
+# --- Where the proxy connects ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "127.0.0.1",
+        "127.8.9.10",
+        "::1",
+        "::ffff:127.0.0.1",
+        "169.254.169.254",
+        "fe80::1%eth0",
+        "fd00:ec2::254",
+        "0.0.0.0",
+        "0.1.2.3",
+        "::",
+        "224.0.0.1",
+        "not-an-address",
+    ],
+)
+def test_host_local_addresses_are_forbidden(address):
+    assert netconfine.forbidden_address(address) is True
+
+
+@pytest.mark.parametrize("address", ["93.184.215.14", "2606:4700::1", "10.1.2.3", "192.168.1.5"])
+def test_network_addresses_are_not(address):
+    # Private and LAN ranges are reachable on purpose (and documented).
+    assert netconfine.forbidden_address(address) is False
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "169.254.169.254", "0.0.0.0"])
+def test_a_target_resolving_to_this_host_is_refused(host):
+    assert netconfine.resolve_target(host, 443) == 403
+
+
+def test_one_forbidden_address_refuses_the_whole_name(monkeypatch):
+    infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+    ]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: infos)
+    assert netconfine.resolve_target("mixed.example", 443) == 403
+
+
+def test_the_proxy_connects_only_to_the_address_it_checked(monkeypatch):
+    """A second lookup could answer 127.0.0.1 (DNS rebinding); there is none."""
+    answers = iter(
+        [
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.5", 443))],
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))],
+        ]
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_k: next(answers))
+    tried: list[object] = []
+    monkeypatch.setattr(netconfine, "_open_upstream", lambda infos: tried.append(infos))
+    client, proxy_end = socket.socketpair()
+    with client:
+        client.sendall(b"CONNECT rebind.example:443 HTTP/1.1\r\n\r\n")
+        netconfine._tunnel(proxy_end, {443})
+        assert client.recv(100).startswith(b"HTTP/1.1 502")
+    assert tried == [[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.5", 443))]]
+
+
+@pytest.fixture
+def proxy(monkeypatch):
+    """The launcher's proxy, served in-process on a loopback listener."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    upstream = socket.create_server(("127.0.0.1", 0))
+    port = upstream.getsockname()[1]
+
+    def echo():
+        while True:
+            try:
+                conn, _ = upstream.accept()
+            except OSError:
+                return
+            with conn:
+                conn.sendall(conn.recv(100))
+
+    threading.Thread(target=echo, daemon=True).start()
+    threading.Thread(target=netconfine._serve, args=(listener, {port}), daemon=True).start()
+
+    def connect():
+        return socket.create_connection(listener.getsockname(), timeout=10)
+
+    yield connect, port
+    listener.close()
+    upstream.close()
+
+
+def test_an_admitted_target_is_tunnelled(proxy, monkeypatch):
+    # The echo server is on loopback, so the check is lifted for this test.
+    monkeypatch.setattr(netconfine, "forbidden_address", lambda _a: False)
+    connect, port = proxy
+    with connect() as client:
+        client.sendall(b"CONNECT 127.0.0.1:%d HTTP/1.1\r\n\r\nping" % port)
+        reply = b""
+        while not reply.endswith(b"ping"):
+            reply += client.recv(100)
+    assert reply.startswith(b"HTTP/1.1 200")
+
+
+def test_the_proxy_refuses_host_loopback(proxy):
+    connect, port = proxy
+    with connect() as client:
+        client.sendall(b"CONNECT 127.0.0.1:%d HTTP/1.1\r\n\r\n" % port)
+        assert client.recv(100).startswith(b"HTTP/1.1 403")
+
+
+def test_connections_past_the_cap_are_turned_away(monkeypatch):
+    monkeypatch.setattr(netconfine, "MAX_CLIENTS", 2)
+    monkeypatch.setattr(netconfine, "HEAD_TIMEOUT_S", 30.0)
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=netconfine._serve, args=(listener, {443}), daemon=True).start()
+    idle = [socket.create_connection(listener.getsockname(), timeout=10) for _ in range(2)]
+    try:
+        with socket.create_connection(listener.getsockname(), timeout=10) as extra:
+            assert extra.recv(100).startswith(b"HTTP/1.1 503")
+    finally:
+        for sock in idle:
+            sock.close()
+        listener.close()
+
+
+def test_a_client_that_sends_no_request_is_dropped_and_its_slot_freed(monkeypatch):
+    monkeypatch.setattr(netconfine, "MAX_CLIENTS", 1)
+    monkeypatch.setattr(netconfine, "HEAD_TIMEOUT_S", 0.5)
+    listener = socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=netconfine._serve, args=(listener, {443}), daemon=True).start()
+    try:
+        started = time.monotonic()
+        with socket.create_connection(listener.getsockname(), timeout=10) as silent:
+            assert silent.recv(100) == b""
+        assert time.monotonic() - started < 5
+        for _ in range(50):
+            with socket.create_connection(listener.getsockname(), timeout=10) as client:
+                client.sendall(b"CONNECT example.com:22 HTTP/1.1\r\n\r\n")
+                reply = client.recv(100)
+            if not reply.startswith(b"HTTP/1.1 503"):
+                break
+            time.sleep(0.05)
+        assert reply.startswith(b"HTTP/1.1 403")
+    finally:
+        listener.close()
 
 
 def test_the_launcher_accepts_the_proxy_mode():
@@ -106,7 +253,8 @@ def support(monkeypatch):
     ("seccomp", "python", "allow_udp", "netns", "expected"),
     [
         (True, "/usr/bin/python3", True, True, netpolicy.NON_TCP_NETNS_PROXY),
-        # No interpreter the sandbox can see: UDP stays, and says so.
+        # No interpreter the sandbox can see: the full filter, never UDP.
+        (True, None, False, True, netpolicy.NON_TCP_BLOCKED),
         (True, None, True, True, netpolicy.NON_TCP_ALLOW_UDP),
         (True, "/usr/bin/python3", True, False, netpolicy.NON_TCP_ALLOW_UDP),
         (True, "/usr/bin/python3", False, False, netpolicy.NON_TCP_BLOCKED),
@@ -136,19 +284,70 @@ def test_wrap_unshares_the_network_and_starts_the_helper(support, tmp_path):
 
 def test_without_the_proxy_mode_the_network_is_shared(support, tmp_path):
     support(python=None)
-    policy = sandbox.SandboxPolicy(workdir=tmp_path, allow_udp=True, netns_proxy=True)
+    policy = sandbox.SandboxPolicy(workdir=tmp_path, netns_proxy=True)
     wrapped = sandbox.wrap(["codex"], sandbox.BWRAP, policy)
     assert "--unshare-net" not in wrapped
     assert netconfine.NETNS_HELPER not in wrapped
-    assert netconfine.non_tcp_mode(wrapped) == "allow-udp"
+    assert netconfine.non_tcp_mode(wrapped) == "block"
 
 
 def test_a_proxy_in_the_friends_environment_keeps_the_shared_network():
     """The launcher's proxy does not chain to another one, so a friend whose
-    environment names a proxy is left on its own route (and UDP)."""
+    environment names a proxy is left on its own route (UDP still refused)."""
     assert netpolicy.wants_netns_proxy(True, {}) is True
     assert netpolicy.wants_netns_proxy(True, {"HTTPS_PROXY": "http://proxy.corp:3128"}) is False
     assert netpolicy.wants_netns_proxy(False, {}) is False
+
+
+@pytest.mark.parametrize(
+    ("python", "honors", "env", "refused"),
+    [
+        # Behind the netns proxy.
+        ("/usr/bin/python3", True, {}, None),
+        # Its own proxy, reached without a lookup: the full filter is enough.
+        ("/usr/bin/python3", True, {"HTTPS_PROXY": "http://127.0.0.1:8080"}, None),
+        (None, True, {"HTTPS_PROXY": "http://localhost:8080"}, None),
+        (None, True, {"HTTPS_PROXY": "http://[::1]:8080"}, None),
+        # Anything else would need UDP, so the friend is refused.
+        ("/usr/bin/python3", True, {"HTTPS_PROXY": "http://proxy.corp:3128"}, "host name"),
+        (None, True, {}, "python3"),
+        ("/usr/bin/python3", False, {}, "HTTPS_PROXY"),
+    ],
+)
+def test_a_udp_resolver_runs_only_where_it_needs_no_udp(support, python, honors, env, refused):
+    support(python=python)
+    problem = netpolicy.udp_resolver_problem("bwrap", True, honors, env)
+    if refused is None:
+        assert problem is None
+    else:
+        assert problem is not None
+        assert problem.startswith("refused: its resolver can only use UDP")
+        assert refused in problem
+
+
+def test_the_udp_question_is_only_asked_of_a_filtered_bwrap_udp_resolver(support):
+    support(seccomp=False, python=None)
+    assert netpolicy.udp_resolver_problem("bwrap", True, True, {}) is None
+    support(python=None)
+    assert netpolicy.udp_resolver_problem("bwrap", False, False, {}) is None
+    assert netpolicy.udp_resolver_problem("sandbox-exec", True, True, {}) is None
+    assert netpolicy.udp_resolver_problem(None, True, True, {}) is None
+
+
+def test_dispatch_never_keeps_udp_for_a_confined_friend(support, tmp_path, monkeypatch):
+    from afriend import dispatch, providerruntime
+    from afriend.adapters import load_adapters
+    from afriend.paths import ADAPTER_DIR
+
+    support(python=None)
+    codex = load_adapters(ADAPTER_DIR)["codex"]
+    setup = providerruntime.ConfinedSetup(adapter_reads=())
+    env = {"HTTPS_PROXY": "http://127.0.0.1:8080"}
+    policy = dispatch._confined_policy(tmp_path, codex, setup, env, (), tmp_path, ())
+    assert policy.allow_udp is False
+    assert netpolicy.non_tcp_for("bwrap", netns_proxy=policy.netns_proxy) == (
+        netpolicy.NON_TCP_BLOCKED
+    )
 
 
 def test_only_codex_routes_through_the_proxy():
@@ -234,14 +433,17 @@ def abstract(name):
         s.connect("\0" + name); return "connected"
     except OSError as exc:
         return err(exc)
-listening, allowed, name = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+listening, allowed, name, lan = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 print(json.dumps({
     "proxy_env": os.environ.get("HTTPS_PROXY", ""),
     "fd_env": os.environ.get("AFRIEND_NETNS_PROXY_FD"),
     "direct_loopback": tcp("127.0.0.1", allowed),
     "udp": udp("127.0.0.1", 53),
     "abstract": abstract(name),
-    "proxy_allowed": via_proxy("127.0.0.1:%d" % allowed),
+    "proxy_loopback": via_proxy("127.0.0.1:%d" % allowed),
+    "proxy_localhost": via_proxy("localhost:%d" % allowed),
+    "proxy_metadata": via_proxy("169.254.169.254:%d" % allowed),
+    "proxy_lan": via_proxy("%s:%d" % (lan, allowed)) if lan else "",
     "proxy_listening_unlisted": via_proxy("127.0.0.1:%d" % listening),
 }))
 """
@@ -258,6 +460,18 @@ def _real_or_skip() -> None:
         netpolicy.NON_TCP_NETNS_PROXY
     ):
         pytest.skip("the network-namespace proxy is unavailable here")
+
+
+def _host_address() -> str:
+    """This host's own non-loopback IPv4 address, or "" when it has none
+    (no packet is sent: a UDP connect only picks the source address)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))
+        except OSError:
+            return ""
+        address = probe.getsockname()[0]
+    return "" if netconfine.forbidden_address(address) else address
 
 
 def _serve(server):
@@ -277,7 +491,10 @@ def test_a_proxied_friend_reaches_only_allowed_ports_and_nothing_else(tmp_path):
     abstract = socket.socket(socket.AF_UNIX)
     abstract.bind("\0" + name)
     abstract.listen(4)
-    servers = [socket.create_server(("127.0.0.1", 0)) for _ in range(2)]
+    # The allowed one listens on every interface, so the proxy can reach it
+    # through this host's own LAN address -- which it does not refuse.
+    servers = [socket.create_server(("127.0.0.1", 0)), socket.create_server(("0.0.0.0", 0))]
+    lan = _host_address()
     for server in servers:
         threading.Thread(target=_serve, args=(server,), daemon=True).start()
     listening, allowed = (server.getsockname()[1] for server in servers)
@@ -286,7 +503,7 @@ def test_a_proxied_friend_reaches_only_allowed_ports_and_nothing_else(tmp_path):
         workdir.mkdir()
         policy = sandbox.policy_for(workdir, None, (), net_ports=(53, 443, allowed))
         policy = dataclasses.replace(policy, allow_udp=True, netns_proxy=True)
-        command = ["/usr/bin/python3", "-I", "-c", _PROBE, str(listening), str(allowed), name]
+        command = ["/usr/bin/python3", "-I", "-c", _PROBE, str(listening), str(allowed), name, lan]
         argv = sandbox.wrap(command, sandbox.BWRAP, policy)
         result = subprocess.run(argv, capture_output=True, text=True, cwd=workdir, timeout=60)
     finally:
@@ -304,7 +521,13 @@ def test_a_proxied_friend_reaches_only_allowed_ports_and_nothing_else(tmp_path):
     }, found
     assert found["udp"] == "socket:" + errno.errorcode[errno.EACCES], found
     assert found["abstract"] == errno.errorcode[errno.ECONNREFUSED], found
-    assert found["proxy_allowed"].startswith("HTTP/1.1 200"), found
+    # Host loopback and link-local (cloud metadata) are refused by the proxy
+    # even on an allowed port; the host's LAN address is not.
+    assert found["proxy_loopback"].startswith("HTTP/1.1 403"), found
+    assert found["proxy_localhost"].startswith("HTTP/1.1 403"), found
+    assert found["proxy_metadata"].startswith("HTTP/1.1 403"), found
+    if lan:
+        assert found["proxy_lan"].startswith("HTTP/1.1 200"), found
     assert found["proxy_listening_unlisted"].startswith("HTTP/1.1 403"), found
 
 

@@ -235,10 +235,12 @@ class Adapter:
     # starts that server itself on a port it chose, so the sandbox admits
     # one port instead of the kernel's ephemeral range. See cliserver.
     server: ServerDecl | None = None
-    # The CLI's resolver can only use UDP, so the Linux launcher's seccomp
-    # filter keeps UDP sockets for it (and refuses every other non-TCP
-    # one). Measured on codex: a static musl binary, whose resolver ignores
-    # RES_OPTIONS=use-vc and waits for the network forever without UDP.
+    # The CLI's resolver can only use UDP. Measured on codex: a static musl
+    # binary, whose resolver ignores RES_OPTIONS=use-vc and waits for the
+    # network forever without UDP. afriend never keeps UDP for it: under
+    # bwrap it runs behind the netns proxy (needs `sandbox_https_proxy`),
+    # through a proxy of its own named without DNS, or is refused
+    # (netpolicy.udp_resolver_problem).
     sandbox_udp_resolver: bool = False
     # The CLI sends all its HTTPS through HTTPS_PROXY when that is set, so
     # a UDP-resolver CLI can instead run in its own network namespace behind

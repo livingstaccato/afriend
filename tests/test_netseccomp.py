@@ -577,17 +577,18 @@ def test_dispatch_filters_and_records_non_tcp_per_adapter(tmp_path):
     prompt = tmp_path / "p.prompt"
     prompt.write_text("hi")
     plain = _unconfinable_adapter(binary="true")
-    for adapter, mode, recorded in (
-        (plain, "block", netpolicy.NON_TCP_BLOCKED),
-        (
-            dataclasses.replace(plain, sandbox_udp_resolver=True),
-            "allow-udp",
-            netpolicy.NON_TCP_ALLOW_UDP,
-        ),
-    ):
-        _s, _c, outcome, _p = dispatch._dispatch(
-            _spec_for(), tmp_path, {"unconfinable": adapter}, None, prompt, tmp_path / "s.json"
-        )
-        assert outcome.exit_code == 0, outcome.stderr
-        assert netconfine.non_tcp_mode(outcome.argv) == mode
-        assert outcome.non_tcp_egress == recorded
+    _s, _c, outcome, _p = dispatch._dispatch(
+        _spec_for(), tmp_path, {"unconfinable": plain}, None, prompt, tmp_path / "s.json"
+    )
+    assert outcome.exit_code == 0, outcome.stderr
+    assert netconfine.non_tcp_mode(outcome.argv) == "block"
+    assert outcome.non_tcp_egress == netpolicy.NON_TCP_BLOCKED
+    # A UDP-only resolver with no proxy to go through is refused, never
+    # given UDP: seccomp cannot limit where a datagram goes.
+    udp_only = dataclasses.replace(plain, sandbox_udp_resolver=True)
+    _s, _c, outcome, _p = dispatch._dispatch(
+        _spec_for(), tmp_path, {"unconfinable": udp_only}, None, prompt, tmp_path / "s.json"
+    )
+    assert outcome.exit_code is None
+    assert outcome.failure_reason is not None
+    assert outcome.failure_reason.startswith("refused: its resolver can only use UDP")

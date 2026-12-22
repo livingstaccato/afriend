@@ -198,8 +198,10 @@ write = []
 # (api.openai.com, chatgpt.com, ab.chatgpt.com, files.openai.com, GitHub)
 # went through the proxy. Where that cannot be set up -- no system python3
 # for the in-sandbox helper, or a proxy in codex's own environment, which the
-# launcher's does not chain to -- UDP stays open for it instead and the
-# report says so.
+# launcher's does not chain to -- UDP is NOT opened for it: with its own
+# proxy named by IP address or `localhost` it runs under the full filter
+# (measured: every connection went to that proxy, no lookup of its own),
+# and otherwise it is refused before it starts.
 udp_resolver = true
 honors_https_proxy = true
 

@@ -95,12 +95,18 @@ on: a helper inside opens a listening socket on the namespace's loopback and
 hands it out, and the launcher serves HTTP CONNECT on it to codex's allowed
 ports only, resolving names on the host. Nothing else codex sends -- UDP,
 direct TCP, host abstract sockets -- leaves the namespace; measured with a
-codex review, which answered through the proxy. Without a system `python3`
-for the helper, or with a proxy in codex's own environment, codex keeps UDP
-instead (`seccomp-allows-udp`), and the report says so. Adapter keys:
+codex review, which answered through the proxy. The proxy refuses targets
+that resolve to loopback, link-local (cloud metadata), unspecified or
+multicast addresses, connecting only to the address it checked; LAN and
+private addresses on allowed ports stay reachable. It serves at most 64
+connections at once and gives a client 10 seconds to send its request.
+UDP is never kept for codex: without a system `python3` for the helper, or
+with a proxy in codex's own environment, codex runs under the full filter
+if that proxy is named by IP address or `localhost` (it then looks up no
+name itself) and is refused before it starts otherwise. Adapter keys:
 `[sandbox] udp_resolver` and `honors_https_proxy`. Each bwrap friend's
-`non_tcp_egress` in run.json (`seccomp`, `netns-proxy`,
-`seccomp-allows-udp` or `unfiltered`) records what applied,
+`non_tcp_egress` in run.json (`seccomp`, `netns-proxy` or `unfiltered`)
+records what applied,
 report.md's egress line states it in words in place of the old "UDP and other
 non-TCP traffic is not filtered", and `afriend doctor` prints `non_tcp=...`.
 A kernel without seccomp filters, another CPU, or a run recorded before this
