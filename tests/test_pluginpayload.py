@@ -134,3 +134,36 @@ def test_without_symlinks_current_is_a_swapped_real_directory(tmp_path, monkeypa
     pluginpayload.materialize(payload)
     assert payload.current.is_dir() and not payload.current.is_symlink()
     assert _tree(payload.current) == pluginpayload.payload_files()
+
+
+@pytest.mark.posix_only(reason="exercises the symlink-free fallback on a POSIX filesystem")
+def test_a_failed_directory_swap_puts_the_old_current_back(tmp_path, monkeypatch):
+    """The old `current` is moved aside first; if the new one then cannot be
+    renamed in, the old one must come back rather than be deleted."""
+
+    def no_symlinks(*_args, **_kwargs):
+        raise OSError("symlinks unsupported")
+
+    monkeypatch.setattr(Path, "symlink_to", no_symlinks)
+    env = {"XDG_DATA_HOME": str(tmp_path)}
+    old = pluginpayload.describe(env)
+    pluginpayload.materialize(old)
+    before = _tree(old.current)
+    original_files, original_rename = pluginpayload.payload_files, Path.rename
+
+    def changed():
+        files = original_files()
+        files["afriend/skills/review/SKILL.md"] += b"\nchanged\n"
+        return files
+
+    def failing_rename(self, target):
+        if self.name.startswith(".tmp-current-") and Path(target) == old.current:
+            raise PermissionError(5, "Access is denied")
+        return original_rename(self, target)
+
+    monkeypatch.setattr(pluginpayload, "payload_files", changed)
+    monkeypatch.setattr(Path, "rename", failing_rename)
+    with pytest.raises(PermissionError):
+        pluginpayload.materialize(pluginpayload.describe(env))
+    assert _tree(old.current) == before, "the old working copy is back in place"
+    assert [p.name for p in old.root.iterdir() if p.name.startswith(".")] == [".lock"]

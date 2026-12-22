@@ -16,10 +16,12 @@ failed may still be loading one.
 """
 
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import secrets
 import shutil
 import tempfile
 
@@ -193,48 +195,53 @@ def _point_current(payload: Payload, files: Mapping[str, bytes]) -> bool:
     except OSError:
         _swap_directory(payload, files)
         return True
-    old = payload.root / f".tmp-old-current-{payload.digest[:12]}"
-    if current.exists() and not current.is_symlink():
-        current.rename(old)
-        link.replace(current)
-        shutil.rmtree(old, ignore_errors=True)
-        return True
     try:
-        link.replace(current)
+        replace_entry(link, current)
     except OSError:
-        # Windows will not replace a directory symlink in one step; move the
-        # old link aside first. A reader in between finds no `current` for a
-        # moment, which beats leaving it on the old version.
-        if not current.is_symlink():
-            _remove(link)
-            raise
-        if old.is_symlink() or old.exists():
-            _remove(old)
-        current.rename(old)
-        try:
-            link.rename(current)
-        except OSError:
-            old.rename(current)
-            _remove(link)
-            raise
-        old.unlink()
+        _discard(link)
+        raise
     return True
 
 
 def _swap_directory(payload: Payload, files: Mapping[str, bytes]) -> None:
     staging = Path(tempfile.mkdtemp(prefix=".tmp-current-", dir=payload.root))
-    old = payload.root / f".tmp-old-{staging.name}"
     try:
         _write_tree(staging, files)
-        if payload.current.is_symlink() or payload.current.exists():
-            payload.current.rename(old)
-        staging.rename(payload.current)
+        replace_entry(staging, payload.current)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        if old.is_symlink():
-            old.unlink()
-        else:
-            shutil.rmtree(old, ignore_errors=True)
+        _discard(staging)
+
+
+def aside(dest: Path, tag: str) -> Path:
+    """A fresh hidden sibling name for `dest`; no two runs share one."""
+    return dest.with_name(f".{dest.name}.afriend-{tag}-{secrets.token_hex(6)}")
+
+
+def replace_entry(staged: Path, dest: Path) -> None:
+    """Move `staged` (a symlink or a directory) to `dest`, replacing it.
+
+    A symlink or missing `dest` is replaced with one rename where the
+    platform allows it. Windows will not replace a directory symlink in one
+    step, and no platform renames over a real directory, so otherwise the
+    old entry is moved aside first and put back if the new one cannot be
+    moved in; it is deleted only once the new one is in place. A reader in
+    between finds no `dest` for a moment, which beats leaving it old.
+    """
+    if dest.is_symlink() or not dest.exists():
+        try:
+            staged.replace(dest)
+            return
+        except OSError:
+            if not dest.is_symlink():
+                raise
+    old = aside(dest, "old")
+    dest.rename(old)
+    try:
+        staged.rename(dest)
+    except OSError:
+        old.rename(dest)
+        raise
+    _discard(old)
 
 
 def _remove(path: Path) -> None:
@@ -242,6 +249,12 @@ def _remove(path: Path) -> None:
         path.unlink()
     elif path.exists():
         shutil.rmtree(path)
+
+
+def _discard(path: Path) -> None:
+    """`_remove`, for leftovers whose removal must not fail the change."""
+    with contextlib.suppress(OSError):
+        _remove(path)
 
 
 def is_materialized(payload: Payload) -> bool:
