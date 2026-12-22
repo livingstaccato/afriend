@@ -76,14 +76,16 @@ def _others(listed: list[str] | None, installed: list[str]) -> list[str]:
     return list(dict.fromkeys([*installed, *names]))
 
 
-def _shared(market: str, source: str | None, others: list[str]) -> str:
+def _shared(market: str, source: str | None, others: list[str], why: str = "") -> str:
     where = f" at {source}" if source else ""
     return (
         f"the {market} marketplace{where} also serves {', '.join(others)}; switching or "
-        "removing it would take their source away (Claude Code's `marketplace remove` "
-        "also uninstalls them and deletes their data), so it is left alone. Install "
+        f"removing it would take their source away{why}, so it is left alone. Install "
         f"afriend from the CLI's copy yourself once nothing else needs `{market}`"
     )
+
+
+_CLAUDE_REMOVE = " (Claude Code's `marketplace remove` also uninstalls them and deletes their data)"
 
 
 class ClaudeHost:
@@ -176,7 +178,8 @@ class ClaudeHost:
         if market["current"]:
             return [cmd("plugin", "marketplace", "update", MARKETPLACE_NAME)], None
         if market["others"]:
-            return [], _shared(MARKETPLACE_NAME, market["source"], market["others"])
+            others = market["others"]
+            return [], _shared(MARKETPLACE_NAME, market["source"], others, _CLAUDE_REMOVE)
         # Repointed in place: its installs, at every scope, are kept.
         undo: tuple[Step, ...] = ()
         if market["source"]:
