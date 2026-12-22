@@ -121,6 +121,8 @@ class HostStatus:
     problem: str | None = None
     note: str | None = None
     executable: str | None = None
+    # What a host's own plan needs beyond `installs`, e.g. its marketplaces.
+    facts: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def installed(self) -> bool:
@@ -129,11 +131,16 @@ class HostStatus:
 
 @dataclass(frozen=True)
 class Step:
-    """One change: a host command (`argv`) or a file change (`apply`)."""
+    """One change: a host command (`argv`) or a file change (`apply`).
+
+    `undo` puts back what this step changed; when a later step of the same
+    plan fails, the done steps' undos run, last first.
+    """
 
     text: str
     argv: tuple[str, ...] | None = None
     apply: Callable[[], None] | None = None
+    undo: tuple["Step", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,6 +149,9 @@ class HostPlan:
     skip: str | None = None
     notes: tuple[str, ...] = ()
     restart: str | None = None
+    # (ident, scope) of installs the plan names but leaves for the user, so
+    # an old version there after the update is not a failure of the update.
+    left: tuple[tuple[str, str | None], ...] = ()
 
 
 @dataclass(frozen=True)

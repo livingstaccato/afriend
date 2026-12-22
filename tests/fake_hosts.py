@@ -6,7 +6,10 @@ the real CLIs were measured to do (see src/afriend/hostskills_plugins.py):
 Claude keeps a marketplace path as given and removing a marketplace
 uninstalls its plugins; Codex resolves a marketplace path through symlinks
 and `plugin add` reinstalls from the marketplace's content. A command whose
-text starts with an entry of the host's `fail` list exits 1.
+text starts with an entry of the host's `fail` list exits 1; one matching
+`fail_once` exits 1 the first time only. Claude repoints a marketplace added
+again under its name; Codex refuses a second source under a configured name.
+A host's `others` (marketplace -> plugin names) are other installed plugins.
 """
 
 import json
@@ -40,6 +43,12 @@ def version(plugin_dir, manifest):
 
 for prefix in mine.get("fail", []):
     if text.startswith(prefix):
+        save()
+        print(f"boom: {text}", file=sys.stderr)
+        sys.exit(1)
+for prefix in list(mine.get("fail_once", [])):
+    if text.startswith(prefix):
+        mine["fail_once"].remove(prefix)
         save()
         print(f"boom: {text}", file=sys.stderr)
         sys.exit(1)
@@ -84,12 +93,19 @@ elif host == "codex":
         if name in installed and name in markets:
             rows.append({"name": "afriend", "version": installed[name], "installed": True,
                          "marketplaceSource": markets[name]})
+        for other in mine.get("others", {}).get(name, []) if name in markets else []:
+            rows.append({"name": other, "version": "1.0.0", "installed": True})
         print(json.dumps({"installed": rows, "available": []}))
     elif args[:3] == ["plugin", "marketplace", "remove"]:
         markets.pop(args[3], None)
     elif args[:3] == ["plugin", "marketplace", "add"]:
         root = os.path.realpath(args[3])
         name = json.loads((Path(root) / ".agents/plugins/marketplace.json").read_text())["name"]
+        if name in markets and markets[name]["source"] != root:
+            save()
+            print(f"Error: marketplace '{name}' is already added from a different source",
+                  file=sys.stderr)
+            sys.exit(1)
         markets[name] = {"sourceType": "local", "source": root}
     elif args[:2] == ["plugin", "add"]:
         name = args[2].partition("@")[2]

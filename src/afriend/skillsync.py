@@ -15,7 +15,9 @@ line, and the host CLI calls behind it, off.
 from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
-from dataclasses import asdict
+from dataclasses import asdict, replace
+import json
+from pathlib import Path
 from typing import Any
 
 from . import __version__, pluginpayload
@@ -27,6 +29,7 @@ from .hostskills import (
     HostPlan,
     HostStatus,
     Install,
+    Step,
     is_behind,
     matches,
     run_cli,
@@ -130,37 +133,111 @@ def _payload_state(payload: pluginpayload.Payload, dry_run: bool) -> str:
     return "written" if pluginpayload.materialize(payload) else "in place"
 
 
+def _execute(step: Step) -> tuple[bool, str | None]:
+    if step.argv is not None:
+        ran = run_cli(step.argv, timeout=UPDATE_TIMEOUT_S)
+        detail = tail(ran.err or ran.out) or None
+        if ran.code != 0:
+            return False, f"exited {ran.code}: {detail or 'no output'}"
+        return True, detail
+    try:
+        assert step.apply is not None
+        step.apply()
+    except Exception as exc:  # report it as this host's failure
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, None
+
+
+def _row(step: Step, status: str, detail: str | None) -> dict[str, Any]:
+    kind = "command" if step.argv is not None else "file"
+    return {"text": step.text, "kind": kind, "status": status, "detail": detail}
+
+
 def _run_plan(plan: HostPlan, dry_run: bool) -> tuple[list[dict[str, Any]], str | None]:
-    """Run the steps in order; the first failure stops the rest."""
+    """Run the steps in order; the first failure stops the rest, and the
+    done steps' undos then run, last first, to put the host back."""
     results: list[dict[str, Any]] = []
     failure = None
+    done: list[Step] = []
     for step in plan.steps:
-        kind = "command" if step.argv is not None else "file"
         if dry_run or failure is not None:
-            status = "planned" if dry_run else "not run"
-            results.append({"text": step.text, "kind": kind, "status": status, "detail": None})
+            results.append(_row(step, "planned" if dry_run else "not run", None))
             continue
-        if step.argv is not None:
-            ran = run_cli(step.argv, timeout=UPDATE_TIMEOUT_S)
-            ok, detail = ran.code == 0, tail(ran.err or ran.out) or None
-            if not ok:
-                detail = f"exited {ran.code}: {detail or 'no output'}"
+        ok, detail = _execute(step)
+        results.append(_row(step, "done" if ok else "failed", detail))
+        if ok:
+            done.append(step)
         else:
-            try:
-                assert step.apply is not None
-                step.apply()
-                ok, detail = True, None
-            except Exception as exc:  # report it as this host's failure
-                ok, detail = False, f"{type(exc).__name__}: {exc}"
-        status = "done" if ok else "failed"
-        results.append({"text": step.text, "kind": kind, "status": status, "detail": detail})
-        if not ok:
             failure = f"`{step.text}` failed: {detail}"
+    if failure is not None:
+        for step in reversed(done):
+            for undo in step.undo:
+                ok, detail = _execute(undo)
+                results.append(_row(undo, "undone" if ok else "undo failed", detail))
     return results, failure
 
 
 def _versions(status: HostStatus) -> list[str]:
     return [install.version or "unknown" for install in status.installs]
+
+
+# A host whose update is under way has a record here until a probe after it
+# finds afriend installed again. An update cut off part way (a crash, a
+# kill, an undo that failed) can leave a host without afriend, which would
+# otherwise read as a host afriend was never installed in and be left
+# alone; the record says it had afriend, so the next update reinstalls it.
+
+
+def _pending_file(payload: pluginpayload.Payload, host: str) -> Path:
+    return payload.root / "pending" / f"{host}.json"
+
+
+def _load_pending(payload: pluginpayload.Payload, hosts: Sequence[Host]) -> dict[str, Any]:
+    found = {}
+    for host in hosts:
+        try:
+            record = json.loads(_pending_file(payload, host.name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict):
+            found[host.name] = record
+    return found
+
+
+def _mark_pending(ctx: Context, host: Host, status: HostStatus) -> None:
+    if host.name in ctx.extra.get("pending", {}):
+        return  # the first record names what the host had before any of it
+    path = _pending_file(ctx.payload, host.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "host": host.name,
+        "cli_version": ctx.payload.version,
+        "installs": [asdict(install) for install in status.installs],
+    }
+    staged = pluginpayload.aside(path, "new")
+    staged.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    staged.replace(path)
+
+
+def _clear_pending(ctx: Context, host: Host) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        _pending_file(ctx.payload, host.name).unlink()
+
+
+def _plan(
+    host: Host, status: HostStatus, ctx: Context, migrate: bool
+) -> tuple[HostPlan | None, str | None]:
+    """The host's plan, or a repair of an interrupted update; None (with
+    the reason) when afriend is not installed there and never was."""
+    if status.installed:
+        return host.plan(status, ctx, migrate), None
+    record = ctx.extra.get("pending", {}).get(host.name)
+    repair = getattr(host, "repair", None)
+    if record is None or repair is None:
+        return None, status.note or "afriend not found"
+    plan: HostPlan = repair(status, ctx, record)
+    note = "an earlier `afriend skills update` stopped part way here; reinstalling afriend"
+    return replace(plan, notes=(note, *plan.notes)), None
 
 
 def _outcome(
@@ -178,16 +255,20 @@ def _outcome(
     }
     if status.problem:
         return entry | {"outcome": "failed", "message": f"could not check: {status.problem}"}
-    if not status.installed:
-        return entry | {"outcome": "not installed", "message": status.note or "afriend not found"}
-    plan = host.plan(status, ctx, migrate)
+    plan, absent = _plan(host, status, ctx, migrate)
+    if plan is None:
+        return entry | {"outcome": "not installed", "message": absent}
     entry["notes"] = list(plan.notes)
     if plan.skip is not None:
         return entry | {"outcome": "skipped", "message": plan.skip}
+    if plan.steps and not dry_run:
+        _mark_pending(ctx, host, status)
     steps, failure = _run_plan(plan, dry_run)
     entry["steps"] = steps
     cli = ctx.payload.version
-    already = all(i.current and matches(i.version, cli) for i in status.installs)
+    already = status.installed and all(
+        i.current and matches(i.version, cli) for i in status.installs
+    )
     if dry_run:
         outcome = "up to date" if already and not steps else "would update"
         return entry | {"outcome": outcome, "message": None}
@@ -195,12 +276,18 @@ def _outcome(
     # fails, and the result must say what the host now has.
     after = _probe(host, ctx)
     entry["after"] = None if after.problem else _versions(after)
+    if after.installed and not after.problem:
+        _clear_pending(ctx, host)
     if failure is not None:
         return entry | {"outcome": "failed", "message": failure}
     if after.problem or not after.installed:
         problem = after.problem or "afriend is no longer listed"
         return entry | {"outcome": "failed", "message": f"after the update: {problem}"}
-    stale = [v for v in entry["after"] if not matches(v, cli)]
+    stale = [
+        i.version or "unknown"
+        for i in after.installs
+        if (i.ident, i.scope) not in plan.left and not matches(i.version, cli)
+    ]
     if stale:
         return entry | {
             "outcome": "failed",
@@ -240,6 +327,7 @@ def update(
     ctx = _context(environ)
     payload = ctx.payload
     with _update_lock(payload, dry_run):
+        ctx.extra["pending"] = _load_pending(payload, hosts)
         statuses = probe_all(hosts, ctx)
         state = _payload_state(payload, dry_run)
         results = [
