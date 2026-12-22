@@ -115,10 +115,13 @@ change keeps the old line.
 omp and agy get afriend's `--timeout` on their own deadline flag
 (`--max-time`, `--print-timeout`). When omp's fired it aborted its last turn
 with "Deadline exceeded" and exited 1 with an empty stderr, and the report
-said only `failed: exit 1`. A failure at or past that deadline now reads
-`timeout: the CLI stopped itself at its own --max-time 900s deadline (exit 1)`,
-says that rerunning unchanged will likely time out again, and omp's row also
-carries `provider: Deadline exceeded` (#21).
+said only `failed: exit 1`. A failure at or past that deadline that carries
+the CLI's own deadline message (adapter key `internal_timeout_error`; omp's
+"Deadline exceeded") now reads `timeout: the CLI stopped itself at its own
+--max-time 900s deadline (exit 1)`, says that rerunning unchanged will likely
+time out again, and omp's row also carries `provider: Deadline exceeded`. A
+late failure without that message, such as a crash, keeps its own reason with
+the elapsed time added; agy declares no message yet (#21).
 
 **A confined agy signs in again on Linux.** The sandbox has no D-Bus session
 bus, so agy cannot reach the desktop keyring and falls back to its token file,

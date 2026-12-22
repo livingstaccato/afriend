@@ -271,6 +271,14 @@ def failure_summary(reason: str) -> str:
     return sanitized[: STDERR_TAIL_CHARS - 1].rstrip() + "…"
 
 
+def _own_deadline(adapter: Adapter | None) -> tuple[str, str]:
+    """The CLI's own deadline flag and the message it reports when that
+    fires. The fake cli has no adapter, so no deadline of its own."""
+    if adapter is None:
+        return "", ""
+    return adapter.internal_timeout_flag, adapter.internal_timeout_error
+
+
 def _screen_argv(argv: list[str], adapter: Adapter, mechanism: str | None) -> list[str]:
     """The argv with its outer read-only flag dropped where no OS sandbox
     will bind it, after the denied-value screen."""
@@ -477,7 +485,7 @@ def _launch(
     envelope: Envelope | None,
     structured_output: bool,
     contract: PayloadContract,
-    deadline_flag: str,
+    deadline: tuple[str, str],
 ) -> tuple[SpawnResult, _Network]:
     """Seed, start the adapter's own server if it has one, run the friend,
     then stop the server and remove what was seeded -- in that order, and
@@ -531,7 +539,7 @@ def _launch(
         if confined_setup is not None:
             cleanup_error = runtime.cleanup_after_launch(confined_setup)
     outcome.orphans_suspected = outcome.orphans_suspected or server_leaked
-    outcome = failures.own_deadline(outcome, deadline_flag, spec.timeout)
+    outcome = failures.own_deadline(outcome, deadline[0], spec.timeout, deadline[1])
     if cleanup_error is not None:
         outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
     return outcome, network
@@ -865,8 +873,7 @@ def _dispatch(
         envelope,
         structured_output,
         contract,
-        # The fake cli has no adapter, so no deadline of its own.
-        registry[spec.cli].internal_timeout_flag if spec.cli in registry else "",
+        _own_deadline(registry.get(spec.cli)),
     )
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)

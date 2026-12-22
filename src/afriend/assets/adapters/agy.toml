@@ -58,6 +58,9 @@ model_flag = "--model"
 models_argv = ["models"]
 models_format = "tsv"
 internal_timeout_flag = "--print-timeout"
+# No `internal_timeout_error`: what agy prints when this deadline fires has
+# not been captured, so a late agy failure keeps its own reason (with the
+# elapsed time) rather than being called a timeout on lateness alone.
 effort_kind = "native"
 structured_output = true
 # Authority evidence captured from installed agy 1.1.22 on 2026-08-30:

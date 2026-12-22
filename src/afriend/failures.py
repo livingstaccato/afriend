@@ -104,7 +104,9 @@ def classify(outcome: SpawnResult, adapter: Adapter | None) -> str:
     return UNKNOWN
 
 
-def own_deadline(outcome: SpawnResult, flag: str, timeout_s: int) -> SpawnResult:
+def own_deadline(
+    outcome: SpawnResult, flag: str, timeout_s: int, evidence: str = ""
+) -> SpawnResult:
     """A failure at the deadline afriend handed the CLI, named as a timeout.
 
     An adapter with an `internal_timeout_flag` gets exactly `timeout_s` on
@@ -115,10 +117,13 @@ def own_deadline(outcome: SpawnResult, flag: str, timeout_s: int) -> SpawnResult
     and gives no hint that rerunning unchanged will most likely time out
     again (#21).
 
-    The CLI's clock starts after the runner's, so a failure it reports at or
-    past `timeout_s` of runner time is that deadline firing -- not a guess
-    from its output. A success is never touched, and neither is a runner
-    timeout, which already says so.
+    Lateness alone is not proof: a crash, a signal or a model error can land
+    in the window between the CLI's deadline and the runner's kill. So the
+    failure is named a timeout only when the CLI said so -- `evidence`, the
+    adapter's `internal_timeout_error`, in its provider error or stderr (omp:
+    "Deadline exceeded"). A late failure without it keeps its own reason,
+    with the elapsed time added. A success is never touched, and neither is
+    a runner timeout, which already says so.
     """
     if (
         not flag
@@ -127,6 +132,13 @@ def own_deadline(outcome: SpawnResult, flag: str, timeout_s: int) -> SpawnResult
         or outcome.duration_s < timeout_s
     ):
         return outcome
+    said = [outcome.provider_error or "", outcome.stderr]
+    if not evidence or not any(evidence in text for text in said):
+        context = (
+            f"{outcome.failure_reason} (after {outcome.duration_s:.0f}s, past its own "
+            f"{flag} {timeout_s}s deadline, though it did not report that deadline)"
+        )
+        return dataclasses.replace(outcome, failure_reason=context)
     reason = (
         f"timeout: the CLI stopped itself at its own {flag} {timeout_s}s deadline "
         f"({outcome.failure_reason}); rerunning unchanged will likely time out "

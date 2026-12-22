@@ -242,6 +242,10 @@ class Adapter:
     # through a proxy of its own named without DNS, or is refused
     # (netpolicy.udp_resolver_problem).
     sandbox_udp_resolver: bool = False
+    # What the CLI reports when its own `internal_timeout_flag` deadline
+    # stopped it, matched in its provider error or stderr. Without it a
+    # late failure is never relabelled a timeout (failures.own_deadline).
+    internal_timeout_error: str = ""
     # The CLI sends all its HTTPS through HTTPS_PROXY when that is set, so
     # a UDP-resolver CLI can instead run in its own network namespace behind
     # the launcher's CONNECT proxy, with UDP refused too. Measured on codex
@@ -532,6 +536,13 @@ def _validate_external_tool_policy(
         )
 
 
+def _internal_timeout_error(path: Path, data: dict[str, Any]) -> str:
+    value = data.get("internal_timeout_error", "")
+    if not isinstance(value, str):
+        raise UsageError(f"{path}: internal_timeout_error must be a string")
+    return value
+
+
 def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter:
     raw_external_tools = data.get("external_tools", "unknown")
     raw_deny_argv = data.get("deny_external_tools_argv", [])
@@ -638,6 +649,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         schema_inline=schema_inline,
         model_flag=data.get("model_flag", ""),
         internal_timeout_flag=data.get("internal_timeout_flag", ""),
+        internal_timeout_error=_internal_timeout_error(path, data),
         effort_kind=effort_kind,
         effort=effort_levels,
         transport=transport,
