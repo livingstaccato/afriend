@@ -5,7 +5,7 @@ argv meets spawn.run_process, and the place capability is trusted rather
 than re-derived (see _dispatch's own docstring below).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import dataclasses
 from dataclasses import dataclass, field
 import functools
@@ -271,6 +271,24 @@ def failure_summary(reason: str) -> str:
     return sanitized[: STDERR_TAIL_CHARS - 1].rstrip() + "…"
 
 
+def observe_session_log(
+    runtime: providerruntime.ProviderRuntime,
+    setup: providerruntime.ConfinedSetup | None,
+    stdout: str,
+    env: Mapping[str, str],
+) -> tuple[str, str | None]:
+    """The runtime's session log, and why reading it failed, if it did.
+
+    Observational, read after the friend has answered: a reader that raises
+    for any reason -- an unexpected event shape is the known one -- must cost
+    the row its usage and reported model, never the answer.
+    """
+    try:
+        return runtime.usage_log(setup, stdout, env), None
+    except Exception as exc:
+        return "", f"reading this run's session log failed ({type(exc).__name__})"
+
+
 def _confined_policy(
     cwd: Path,
     adapter: Adapter,
@@ -490,7 +508,9 @@ def _launch(
             )
             # Before cleanup: a confined kimi's session log is in the home that
             # cleanup removes. Observational; the runtime never raises from it.
-            outcome.usage_log = runtime.usage_log(confined_setup, outcome.stdout, os.environ)
+            outcome.usage_log, outcome.usage_log_error = observe_session_log(
+                runtime, confined_setup, outcome.stdout, os.environ
+            )
             note = cliserver.exit_note(running) if running is not None else None
             if note is not None and outcome.failure_reason is not None:
                 outcome.failure_reason += f"; {note}"

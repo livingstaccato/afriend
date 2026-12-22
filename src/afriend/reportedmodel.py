@@ -21,9 +21,10 @@ import json
 import re
 from typing import Any
 
+from . import usage
 from .envelopes import _dotted_get
 from .errors import UsageError
-from .usage import SESSION_LOG, json_events
+from .usage import SESSION_LOG, UsageSpec, json_events
 
 NOT_REPORTED = "the CLI named no model in this output"
 NO_SOURCE = "afriend declares no reported-model source for this CLI"
@@ -164,14 +165,19 @@ def extract(raw: str, spec: ModelSpec | None) -> tuple[list[str] | None, str | N
     return None, NOT_REPORTED
 
 
+def unavailable_fields(reason: str | None) -> dict[str, Any]:
+    """A null `reported_model` with its bounded reason."""
+    return {
+        "reported_model": None,
+        "reported_model_unavailable": (reason or NOT_REPORTED)[:MAX_REASON_CHARS],
+    }
+
+
 def row_fields(raw: str, spec: ModelSpec | None) -> dict[str, Any]:
     """The `reported_model` (and, when null, its reason) row fields."""
     names, reason = extract(raw, spec)
     if names is None or spec is None:
-        return {
-            "reported_model": None,
-            "reported_model_unavailable": (reason or NOT_REPORTED)[:MAX_REASON_CHARS],
-        }
+        return unavailable_fields(reason)
     return {"reported_model": {"models": names, "source": describe(spec), "mixed": len(names) > 1}}
 
 
@@ -329,3 +335,39 @@ def status_suffix(row: Mapping[str, Any]) -> str:
     models = row.get("reported_models")
     valid = _valid_models(models)
     return f" reported_model={','.join(valid)}" if valid else ""
+
+
+def observed_fields(
+    stdout: str,
+    session_log: str,
+    log_error: str | None,
+    usage_spec: UsageSpec | None,
+    model_spec: ModelSpec | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A friend row's usage and reported-model fields.
+
+    Observational: a failure to read them, or a session log that could not
+    be read (`log_error`), becomes the field's recorded reason and never the
+    friend's failure -- by now the friend has answered.
+    """
+    try:
+        token_usage = usage.row_fields(
+            usage.source_text(usage_spec, stdout, session_log), usage_spec
+        )
+    except Exception as exc:  # observational boundary: recorded, never raised
+        token_usage = {"usage": None, "usage_unavailable": _failed("usage", exc)}
+    try:
+        reported = row_fields(source_text(model_spec, stdout, session_log), model_spec)
+    except Exception as exc:  # observational boundary: recorded, never raised
+        reported = unavailable_fields(_failed("the reported model", exc))
+    usage_from_log = usage_spec is not None and usage_spec.source == SESSION_LOG
+    if log_error and usage_from_log and token_usage.get("usage") is None:
+        token_usage["usage_unavailable"] = log_error[:MAX_REASON_CHARS]
+    model_from_log = model_spec is not None and model_spec.source == SESSION_LOG
+    if log_error and model_from_log and reported.get("reported_model") is None:
+        reported = unavailable_fields(log_error)
+    return token_usage, reported
+
+
+def _failed(what: str, exc: BaseException) -> str:
+    return f"reading {what} failed ({type(exc).__name__})"
