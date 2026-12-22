@@ -36,6 +36,15 @@ def _isolate_host_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_host_skills_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`afriend doctor` and bare `afriend` ask each host harness (claude,
+    codex, ...) which afriend skills it loads. Off for the suite, so no test
+    runs a real host CLI or depends on what this machine has installed; the
+    tests for that check turn it back on against fake hosts."""
+    monkeypatch.setenv("AFRIEND_SKILLS_CHECK", "0")
+
+
+@pytest.fixture(autouse=True)
 def _isolate_user_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
     """Point every XDG location at a scratch dir, per test.
 

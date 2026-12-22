@@ -105,7 +105,7 @@ def _ok_spawn(votes: list[dict[str, object]]) -> SpawnResult:
     return SpawnResult(
         argv=["fake"],
         exit_code=0,
-        stdout="captured",
+        stdout=json.dumps({"verdicts": votes}),
         stderr="",
         duration_s=0.1,
         timed_out=False,
@@ -242,9 +242,9 @@ def test_failed_v1_judge_audit_refuses_tampered_prompt_and_forged_verdicts(tmp_p
     )
 
     with pytest.raises(UsageError, match="prompt disagrees"):
-        recover_judging_batch(store, 2, spec, [claim.id], "different prompt")
+        recover_judging_batch(store, 2, spec, [claim.id], "different prompt", adapter=None)
 
-    recovered = recover_judging_batch(store, 2, spec, [claim.id], "original prompt")
+    recovered = recover_judging_batch(store, 2, spec, [claim.id], "original prompt", adapter=None)
     assert recovered is not None
     assert recovered.verdicts == ()
     assert recovered.omitted_claim_ids == (claim.id,)

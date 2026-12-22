@@ -1,10 +1,10 @@
 """Who may judge what, and what they were told the others said.
 
 The rules a cross-examination round applies before and after dispatch, kept
-apart from the loop that drives it: reading a judge's output into verdicts,
-deciding which claims it is allowed to rule on, capping a dispatch to the
-run's remaining wall clock, and assembling the prior verdicts a judge is
-shown.
+apart from the loop that drives it: deciding which claims a judge is allowed
+to rule on, recording which judges did not report, and assembling the prior
+verdicts a judge is shown. Reading a judge's output into verdicts lives in
+`judgeanswer`, because judging recovery reruns it on a captured answer.
 
 Every one of these enforces a blind-judging or quorum rule and none of them
 needs the round loop to do it, which is why they are testable on their own.
@@ -12,38 +12,9 @@ needs the round loop to do it, which is why they are testable on their own.
 Split out of crossexam.py, which had grown past the then-current line cap.
 """
 
-from typing import Any
-
 from .. import verdicts as vd
 from ..adapters import FriendSpec, friend_key
 from ..ledger import Claim, Verdict
-
-
-def _parse_verdicts(payload: dict[str, Any], judge: str, round_no: int) -> list[Verdict]:
-    """Turn one judge's validated payload into Verdict records.
-
-    The payload has already passed VERDICT_CONTRACT.validate inside
-    normalize, so the required fields are present and well-typed; this only
-    shapes them. `judge` comes from the runner, never from the payload -- a
-    friend does not get to say who it is.
-    """
-    out = []
-    # See critique.run_critique: nullable container, so `or []`.
-    for entry in payload.get("verdicts") or []:
-        out.append(
-            Verdict(
-                claim_id=entry["claim_id"],
-                judge=judge,
-                round=round_no,
-                verdict=entry["verdict"],
-                confidence=entry["confidence"],
-                evidence_assessment=entry.get("evidence_assessment") or "",
-                reasoning=entry["reasoning"],
-                counter_evidence=entry.get("counter_evidence"),
-                amended_claim=entry.get("amended_claim"),
-            )
-        )
-    return out
 
 
 def _slice_for(spec: FriendSpec, contested: list[Claim]) -> list[Claim]:

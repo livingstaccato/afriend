@@ -48,7 +48,10 @@ def test_report_lists_persisted_model_selection_source():
 
     out = render([claim("c-0001@1")], [], m)
 
-    assert "| friend-a | independent reviewer | True | gpt-6-astra | provider setting |" in out
+    assert (
+        "| friend-a | independent reviewer | True | gpt-6-astra → reported model not recorded | "
+        "provider setting |"
+    ) in out
 
 
 def test_report_names_each_provider_when_a_cli_default_model_was_requested():

@@ -60,7 +60,7 @@ def _vote(claim_id: str, verdict: str = "upheld", amended: str | None = None) ->
         "claim_id": claim_id,
         "verdict": verdict,
         "confidence": "high",
-        "evidence_assessment": "verified",
+        "evidence_assessment": "confirmed",
         "reasoning": f"{verdict} {claim_id}",
         "counter_evidence": None,
         "amended_claim": amended,
@@ -71,7 +71,7 @@ def _spawn(votes: list[dict[str, object]]) -> SpawnResult:
     return SpawnResult(
         argv=["fake"],
         exit_code=0,
-        stdout="captured",
+        stdout=json.dumps({"verdicts": votes}),
         stderr="",
         duration_s=0.1,
         timed_out=False,
@@ -312,7 +312,7 @@ def test_judging_retry_replays_a_complete_captured_batch_without_redispatch(
     result = SpawnResult(
         argv=["fake"],
         exit_code=0,
-        stdout="captured",
+        stdout=json.dumps(payload),
         stderr="",
         duration_s=0.1,
         timed_out=False,
@@ -403,7 +403,7 @@ def test_judging_retry_reuses_a_successor_persisted_before_the_crash(monkeypatch
             2,
             "amended",
             "high",
-            "verified",
+            "confirmed",
             "rewrite it",
             None,
             "guard is conditionally missing",
@@ -588,7 +588,7 @@ def test_judging_sidecar_verdict_tamper_disagrees_with_bound_parsed_batch(tmp_pa
     audit.write_text(json.dumps(data))
 
     with pytest.raises(UsageError, match="parsed batch"):
-        recover_judging_batch(store, 2, spec, [claim.id], "prompt")
+        recover_judging_batch(store, 2, spec, [claim.id], "prompt", adapter=None)
 
 
 def test_judging_replay_does_not_let_future_votes_rewrite_an_earlier_successor(

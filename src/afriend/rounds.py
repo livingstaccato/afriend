@@ -24,7 +24,7 @@ import tempfile
 import threading
 from typing import Any
 
-from . import gitproc, guarantees, isolation, usage, worktreeledger
+from . import gitproc, guarantees, isolation, reportedmodel, usage, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -41,6 +41,7 @@ from .errors import AfError, UsageError
 from .failures import AUTH, QUOTA, RepeatTracker, auth_abort_message, classify, quota_downgrade
 from .outputcontrols import EffortReport
 from .progress import Progress, disabled
+from .reportedmodel import ModelSpec
 from .runstore import RunStore
 from .spawn import MAX_CAPTURE_BYTES, SpawnResult
 from .usage import UsageSpec
@@ -689,6 +690,7 @@ def persist_result(
     external_tool_policy: ExternalToolPolicy | None,
     usage_spec: UsageSpec | None = None,
     effort_report: EffortReport | None = None,
+    model_spec: ModelSpec | None = None,
 ) -> dict[str, Any]:
     """Write one friend's raw output, stderr and metadata; return its row.
 
@@ -722,6 +724,7 @@ def persist_result(
         f"network_egress={outcome.network_egress}\n"
         f"allowed_ports={list(outcome.allowed_ports)}\n"
         f"allowed_port_ranges={[list(span) for span in outcome.allowed_port_ranges]}\n"
+        f"non_tcp_egress={outcome.non_tcp_egress}\n"
         f"external_tool_policy={policy_value}\n"
         f"external_tools={capability.external_tools}\n"
         f"external_tool_sources={list(capability.external_tool_sources)}\n"
@@ -731,13 +734,12 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
-    token_usage = usage.row_fields(
-        usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
+    token_usage, reported = reportedmodel.observed_fields(
+        outcome.stdout, outcome.usage_log, outcome.usage_log_error, usage_spec, model_spec
     )
-    meta_text += usage.meta_lines(token_usage)
-    held = guarantees.row_fields(
-        capability, spec.effort, outcome.stdout, effort_report, token_usage
-    )
+    meta_text += usage.meta_lines(token_usage) + reportedmodel.meta_lines(reported)
+    effort = outcome.dispatched_effort or spec.effort
+    held = guarantees.row_fields(capability, effort, outcome.stdout, effort_report, token_usage)
     meta_text += guarantees.meta_line(held)
     captures["meta"] = store.write_sensitive_digest(meta_path, meta_text)
     err_path = store.friend_err_path(round_no, spec.name)
@@ -778,20 +780,12 @@ def persist_result(
         "cli": spec.cli,
         "model": spec.model,
         "model_source": spec.model_source,
-        "effort": spec.effort,
+        "effort": effort,
         "transport": transport,
         "write_protected": capability.readonly,
         "declared_scope": spec.scope,
         "os_confined": outcome.os_confined,
-        **(
-            {
-                "network_egress": outcome.network_egress,
-                "allowed_ports": list(outcome.allowed_ports),
-                "allowed_port_ranges": [list(span) for span in outcome.allowed_port_ranges],
-            }
-            if outcome.network_egress is not None
-            else {}
-        ),
+        **outcome.network_row(),
         # Additive and absent when nothing was found; the report renders the
         # hint from it, so the validated `status` line keeps its shape.
         **(
@@ -819,6 +813,7 @@ def persist_result(
         "diagnostics": diagnostics,
         "diagnostics_path": diagnostics_path,
         **token_usage,
+        **reported,
         **held,
     }
     if capability.workspace_assets:

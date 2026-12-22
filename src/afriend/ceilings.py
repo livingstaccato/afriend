@@ -20,6 +20,7 @@ import math
 
 from .adapters import FriendSpec
 from .dispatch import KILL_GRACE_S
+from .tokenbudget import TokenLedger
 
 # Default ceilings.
 DEFAULT_MAX_ROUNDS = 3
@@ -77,6 +78,8 @@ class Budget:
     # no process is active to add it to this accumulator.
     prior_elapsed_s: float = 0.0
     exhausted_by: str | None = field(default=None)
+    # `--max-tokens` and the per-provider caps (tokenbudget).
+    tokens: TokenLedger = field(default_factory=TokenLedger)
 
     def __post_init__(self) -> None:
         value = self.prior_elapsed_s
@@ -96,6 +99,27 @@ class Budget:
         not started.
         """
         return self.calls + calls > self.max_calls
+
+    def would_exceed_tokens(
+        self, specs: list[FriendSpec], label: str, *, critique: bool = False
+    ) -> bool:
+        """Checked before a round, like `would_exceed_calls`, and it exhausts
+        the budget itself: the reason names the spend and the estimate."""
+        reason = self.tokens.check(specs, label, critique=critique)
+        if reason is None:
+            return False
+        self.exhaust(reason)
+        return True
+
+    def settle_tokens(self, label: str) -> bool:
+        """Checked AFTER the last dispatch: a run whose calls together spent
+        more than `--max-tokens` stops at that ceiling, exhausting the budget
+        like `would_exceed_tokens`, even when no further round would run."""
+        reason = self.tokens.overspent(label)
+        if reason is None:
+            return False
+        self.exhaust(reason)
+        return True
 
     def out_of_time(self, now: float) -> bool:
         return self.elapsed(now) >= self.max_wall_clock_s

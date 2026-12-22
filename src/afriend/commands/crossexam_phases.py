@@ -13,7 +13,7 @@ from pathlib import Path
 import threading
 from typing import TYPE_CHECKING
 
-from .. import verdicts as vd
+from .. import reportedmodel, verdicts as vd
 from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import AuthorityPolicy
 from ..ceilings import Budget, within_deadline
@@ -21,6 +21,7 @@ from ..dispatch import argv_size_warning
 from ..errors import UsageError
 from ..failures import RepeatTracker
 from ..guarantees import effort_report_for
+from ..judgeanswer import screen_judge_answer
 from ..judgebatch import (
     RecoveredJudgeBatch,
     persist_judging_batch,
@@ -34,6 +35,7 @@ from ..reviewstate import ReviewState
 from ..rounds import (
     DispatchRoundOutcome,
     RoundResult,
+    SkippedFriend,
     partition_dispatchable,
     persist_result,
     persist_skip,
@@ -45,7 +47,6 @@ from ..usage import spec_for
 from ..verdictschema import VERDICT_CONTRACT
 from .judging import (
     _never_reported,
-    _parse_verdicts,
     _prior_verdicts_by_claim,
     _slice_for,
 )
@@ -174,6 +175,7 @@ def _apply_captured_batches(
         if captured is None:
             continue
         outcome.downgrades.extend(prompt_downgrades_for.get(spec.name, []))
+        outcome.downgrades.extend(captured.downgrades)
         for verdict in captured.verdicts:
             identity = _verdict_identity(verdict)
             durable = durable_verdicts.get(identity)
@@ -194,11 +196,27 @@ def _apply_captured_batches(
                 review.apply(verdict)
                 durable_verdicts[identity] = verdict
             recovered_for_round[identity] = verdict
-        if captured.omitted_claim_ids:
+        omitted = list(captured.omitted_claim_ids)
+        if captured.refused:
+            # A refused batch reports every shown claim omitted, but verdicts
+            # appended before the crash are already in the append-only
+            # ledger: they stand, and only the rest go unjudged.
+            standing = [
+                claim_id
+                for claim_id in omitted
+                if (claim_id, friend_key(spec), round_no) in durable_verdicts
+            ]
+            omitted = [claim_id for claim_id in omitted if claim_id not in standing]
+            if standing:
+                outcome.downgrades.append(
+                    f"round {round_no}: {spec.name}'s verdicts on {', '.join(standing)} "
+                    "were already in the ledger before its batch was refused, so they stand."
+                )
+        if omitted:
             if spec.independent:
                 outcome.incomplete = True
             failed_batch = str(captured.row.get("status", "")).startswith("failed: ")
-            for claim_id in captured.omitted_claim_ids:
+            for claim_id in omitted:
                 if (claim_id, friend_key(spec), round_no) in durable_verdicts:
                     raise UsageError("cannot recover judging: captured batch conflicts with ledger")
                 recovered_missing.setdefault(claim_id, set()).add(friend_key(spec))
@@ -207,6 +225,51 @@ def _apply_captured_batches(
                         f"round {round_no}: {spec.name} returned no verdict on {claim_id}; "
                         "the captured batch records that claim as not judged."
                     )
+
+
+def _charge_recovered(
+    outcome: CrossexamOutcome,
+    recovery: RoundRecovery,
+    specs: list[FriendSpec],
+    store: RunStore,
+    round_no: int,
+    budget: Budget,
+    tracker: RepeatTracker | None,
+    announced: set[str],
+    durable_verdicts: dict[VerdictIdentity, Verdict],
+) -> None:
+    """Charge the judges recovery restored, then withdraw every pending judge
+    that charge capped.
+
+    The recovered rows carry what those judges spent before the crash, so the
+    run ceiling and the shared provider caps must see them before the round's
+    remaining judges are checked. A withdrawn judge is skipped and audited
+    like one disabled before the round. One that already cast durable votes
+    this round keeps them and stays a judge of it; only the claims it had
+    left are recorded as not judged.
+    """
+    budget.tokens.spend(outcome.friends_meta)
+    budget.tokens.disable_capped(specs, tracker)
+    if tracker is None:
+        return
+    for spec in [spec for spec in recovery.judge_specs if tracker.is_disabled(spec.name)]:
+        recovery.judge_specs.remove(spec)
+        left = recovery.pending_for.pop(spec.name, [])
+        judge = friend_key(spec)
+        if any(key[1:] == (judge, round_no) for key in durable_verdicts):
+            for claim in left:
+                recovery.recovered_missing.setdefault(claim.id, set()).add(judge)
+        else:
+            recovery.active.remove(spec)
+            skipped = SkippedFriend(spec, tracker.note(spec.name))
+            outcome.friends_meta.append(persist_skip(store, round_no, skipped))
+            outcome.dropped.add(spec.name)
+        if spec.name not in announced:
+            outcome.downgrades.append(
+                f"round {round_no}: {tracker.note(spec.name)} It is no longer counted as "
+                "one of the judges a claim needs."
+            )
+            announced.add(spec.name)
 
 
 def _recover_round_state(
@@ -272,6 +335,7 @@ def _recover_round_state(
             spec,
             [claim.id for claim in full_slice],
             full_prompt,
+            adapter=registry.get(spec.cli),
             verdicts_already_durable=all(
                 (claim.id, judge, round_no) in durable_verdicts for claim in full_slice
             ),
@@ -407,6 +471,8 @@ def _prepare_and_dispatch_judges(
             f"({budget.calls} calls spent, {len(judge_specs)} more required)"
         )
         return None
+    if budget.would_exceed_tokens(judge_specs, f"round {round_no}"):
+        return None
     if budget.out_of_time(now()):
         budget.exhaust(f"--max-wall-clock reached before round {round_no}")
         return None
@@ -539,6 +605,7 @@ def _apply_round_results(
             transport,
             provider_policy,
             usage_spec=spec_for(spec.cli, registry),
+            model_spec=reportedmodel.spec_for(spec.cli, registry),
             effort_report=effort_report_for(spec.cli, registry),
         )
         outcome.friends_meta.append(row)
@@ -556,52 +623,27 @@ def _apply_round_results(
                         f"{spec.name} had {result.failure_reason}."
                     )
             continue
-        if result.result.salvaged is not None:
-            outcome.downgrades.append(f"round {round_no}: {spec.name} {result.result.salvaged}")
-        cast = _parse_verdicts(result.result.payload or {}, friend_key(spec), round_no)
-        # The rewrite, applied before anything counts the verdict: an
-        # unverifiable dispositive verdict is not dispositive.
-        cast = [vd.downgrade_unverifiable(v) for v in cast]
         shown_order = [c.id for c in pending_for[spec.name]]
-        shown = set(shown_order)
-        omitted = shown - {v.claim_id for v in cast}
-        if omitted:
+        screened = screen_judge_answer(
+            spec, round_no, result.result, shown_order, store.ledger.rejection_reason
+        )
+        if screened.salvage_note is not None:
+            outcome.downgrades.append(screened.salvage_note)
+        if screened.omitted_note is not None:
+            outcome.downgrades.append(screened.omitted_note)
+        outcome.downgrades.extend(screened.discard_notes)
+        unjudged = screened.omitted | screened.dropped
+        if unjudged:
             any_failed = any_failed or spec.independent
-            _never_reported(missing, spec, [contested_ids[c] for c in omitted])
-            outcome.downgrades.append(
-                f"round {round_no}: {spec.name} was shown {len(shown)} claim(s) "
-                f"and returned no verdict on {sorted(omitted)}; those claims "
-                "were not judged by it."
-            )
-        accepted: list[Verdict] = []
-        dropped_claims: set[str] = set()
-        for verdict in cast:
-            if verdict.claim_id not in shown:
-                outcome.downgrades.append(
-                    f"round {round_no}: {spec.name} returned a verdict on "
-                    f"{verdict.claim_id!r}, which was not in its slice; discarded."
-                )
-                continue
-            refusal = store.ledger.rejection_reason(verdict)
-            if refusal is not None:
-                dropped_claims.add(verdict.claim_id)
-                outcome.downgrades.append(
-                    f"round {round_no}: {spec.name}'s verdict on {verdict.claim_id} "
-                    f"was dropped and is not in the ledger or the report -- {refusal}"
-                )
-                continue
-            accepted.append(verdict)
-        if dropped_claims:
-            any_failed = any_failed or spec.independent
-            _never_reported(missing, spec, [contested_ids[c] for c in dropped_claims])
-        unjudged = omitted | dropped_claims
+            _never_reported(missing, spec, [contested_ids[c] for c in sorted(unjudged)])
+        accepted = list(screened.accepted)
         persist_judging_batch(
             store,
             round_no,
             spec,
             row,
             shown_order,
-            [claim_id for claim_id in shown_order if claim_id in unjudged],
+            screened.unjudged(shown_order),
             accepted,
         )
         round_verdicts.extend(accepted)

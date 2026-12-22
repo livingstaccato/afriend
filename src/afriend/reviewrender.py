@@ -155,14 +155,30 @@ def _severity_icon(finding: Mapping[str, object]) -> str:
 
 def _names(finding: Mapping[str, object], host_family: Collection[str]) -> str:
     labels = _text_list(finding.get("friends"))
+    reported = _mapping(finding.get("friend_models")) or {}
     shown = [
         _one_line(label, FRIEND_LABEL_LIMIT)
+        + _reported_suffix(reported.get(label))
         + (f" {HOST_FAMILY_MARK}" if label in host_family else "")
         for label in labels[:NAMES_LIMIT]
     ]
     if len(labels) > NAMES_LIMIT:
         shown.append(f"… and {len(labels) - NAMES_LIMIT} more")
     return ", ".join(shown) or "unknown"
+
+
+def _reported_suffix(value: object) -> str:
+    """` (model)`: what the friend's CLI reported, never a claim of more."""
+    names = _text_list(value)[:3]
+    return f" ({_one_line(', '.join(names), FRIEND_LABEL_LIMIT)})" if names else ""
+
+
+def _reported_text(friend: Mapping[str, object]) -> str:
+    value = friend.get("reported_models")
+    if not isinstance(value, list):
+        return "reported model not recorded"
+    names = _text_list(value)[:3]
+    return f"reported {code_span(', '.join(names)[:60])}" if names else "no model reported"
 
 
 def _text_list(value: object) -> list[str]:
@@ -347,7 +363,7 @@ def _friend_line(friend: Mapping[str, object]) -> str:
     mark = f" {HOST_FAMILY_MARK}" if friend.get("host_family") is True else ""
     provider = code_span(_text(friend.get("provider"), "unknown")[:60])
     model = code_span(_text(friend.get("model"), "unknown")[:60])
-    line = f"- {label}{mark}: provider {provider}, model {model}"
+    line = f"- {label}{mark}: provider {provider}, model {model}, {_reported_text(friend)}"
     state = _text(friend.get("status"))
     if state == "failed":
         rounds = _failed_rounds(friend)

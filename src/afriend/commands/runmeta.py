@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import stopadvice
 from ..adapters import FriendSpec, independent_friend_keys
 from ..authority import AuthorityPolicy
 from ..ceilings import Budget
@@ -184,6 +185,9 @@ def _resolve_fresh_profile(args: argparse.Namespace) -> None:
             args._profile_external_tools = tuple(value)
             continue
         target = "lens" if field == "lenses" else field
+        if field == "max_tokens" and target not in explicit:
+            # Recorded so run.json can say which setting the budget came from.
+            args.max_tokens_source = f"profile {profile.name}"
         if target not in explicit:
             if field == "lenses":
                 assert isinstance(value, (list, tuple))
@@ -221,6 +225,7 @@ def validate_run_args(args: argparse.Namespace) -> tuple[argparse.Namespace, Pat
         "max_calls",
         "max_wall_clock",
         "max_loop_iterations",
+        "max_tokens",
         "require_friends",
     ):
         value = getattr(args, name, None)
@@ -455,7 +460,10 @@ def finish_run(
         print(store.run_dir)
 
     detail = runtime_error or auth_abort
-    if quorum_failed and outcome.exit_code == 12:
+    advice = stopadvice.for_run(meta) if outcome.ceiling_hit is not None else None
+    if detail is None and advice is not None:
+        detail = f"{outcome.ceiling_hit} -- {advice[0].lower()}{advice[1:]}"
+    elif quorum_failed and outcome.exit_code == 12:
         detail = (
             f"only {succeeded_friends} of {args.require_friends} required friends "
             "produced a usable answer"

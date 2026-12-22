@@ -195,6 +195,9 @@ class SpawnResult:
     network_egress: str | None = None
     allowed_ports: tuple[int, ...] = ()
     allowed_port_ranges: tuple[tuple[int, int], ...] = ()
+    # What the launcher's seccomp filter did to non-TCP sockets on Linux
+    # (netpolicy's `non_tcp_egress` values); None off bwrap.
+    non_tcp_egress: str | None = None
     # Ports outside that set which a FAILED filtered friend's own error names
     # as refused (egresshint). Advice for the report; it widens nothing.
     blocked_ports: tuple[int, ...] = ()
@@ -207,9 +210,30 @@ class SpawnResult:
     # Token-usage events the CLI wrote somewhere other than stdout -- kimi's
     # session log (see sessionusage) -- collected before its home is removed.
     usage_log: str = ""
+    # Why reading that log failed, when it did: recorded as the row's
+    # usage/reported-model reason instead of costing the friend its answer.
+    usage_log_error: str | None = None
     # Why the friend likely read only part of its prompt (an ollama context
     # window that cut it), or None. Recorded as a run downgrade.
     input_truncated: str | None = None
+    # The effort this call was dispatched at when a round control changed it
+    # (roundcontrols: a judging round's lower effort), else None. The friend's
+    # spec keeps its own effort, which is its ledger identity.
+    dispatched_effort: str | None = None
+
+    def network_row(self) -> dict[str, object]:
+        """The run.json fields saying how this friend's network was filtered;
+        empty for a friend that was not OS-confined."""
+        if self.network_egress is None:
+            return {}
+        row: dict[str, object] = {
+            "network_egress": self.network_egress,
+            "allowed_ports": list(self.allowed_ports),
+            "allowed_port_ranges": [list(span) for span in self.allowed_port_ranges],
+        }
+        if self.non_tcp_egress is not None:
+            row["non_tcp_egress"] = self.non_tcp_egress
+        return row
 
 
 def _early_failure(

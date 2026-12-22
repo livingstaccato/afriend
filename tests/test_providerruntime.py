@@ -328,6 +328,7 @@ def test_agy_confined_prepare_seed_and_cleanup(monkeypatch, tmp_path):
     seeded = setup.seeded_home / ".gemini"
     files = sorted(p.relative_to(seeded).as_posix() for p in seeded.rglob("*") if p.is_file())
     assert files == [
+        "antigravity-cli/antigravity-oauth-token",
         "antigravity-cli/antigravity-oauth-token-unified",
         "antigravity-cli/settings.json",
         "antigravity-unified-session",
@@ -339,6 +340,44 @@ def test_agy_confined_prepare_seed_and_cleanup(monkeypatch, tmp_path):
     assert runtime.cleanup_after_launch(setup) is None
     assert not private_root.exists()
     assert (gemini / "antigravity-cli" / "antigravity-oauth-token-unified").exists()
+
+
+def test_agy_seeds_the_token_where_its_file_storage_reads_it(tmp_path):
+    """Confined, agy finds no D-Bus session bus and reads its token from
+    `antigravity-cli/antigravity-oauth-token` (agy 1.6.1, traced under bwrap,
+    #21). Only `-unified` was seeded, so a confined agy reported "not logged
+    in" while the same copy, renamed, signed in and refreshed. The `-unified`
+    file is the same token format, so it stands in when the file-storage name
+    is absent."""
+    gemini = _operator_gemini(tmp_path / "operator")
+
+    home = cli_homes.seed_agy_home(tmp_path / "private", gemini)
+
+    seeded = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    assert seeded.read_text(encoding="utf-8") == '{"token":"abc"}'
+
+
+@pytest.mark.posix_only(reason="Windows has no owner-only mode bits to check")
+def test_agy_s_seeded_token_is_owner_only(tmp_path):
+    gemini = _operator_gemini(tmp_path / "operator")
+
+    home = cli_homes.seed_agy_home(tmp_path / "private", gemini)
+
+    seeded = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    assert seeded.stat().st_mode & 0o777 == 0o600
+
+
+def test_agy_prefers_its_own_file_storage_token_when_present(tmp_path):
+    gemini = _operator_gemini(tmp_path / "operator")
+    cli = gemini / "antigravity-cli"
+    (cli / "antigravity-oauth-token").write_text('{"token":"file"}', encoding="utf-8")
+    (cli / "antigravity-oauth-token-unified-session").write_text("", encoding="utf-8")
+
+    home = cli_homes.seed_agy_home(tmp_path / "private", gemini)
+
+    seeded = home / ".gemini" / "antigravity-cli"
+    assert (seeded / "antigravity-oauth-token").read_text(encoding="utf-8") == '{"token":"file"}'
+    assert (seeded / "antigravity-oauth-token-unified-session").is_file()
 
 
 def test_agy_cleanup_reports_oserror(monkeypatch, tmp_path):

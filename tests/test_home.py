@@ -145,7 +145,7 @@ def test_the_planned_run_and_commands_are_shown(fake_survey, capsys):
     for usage, text in HOME_COMMANDS:
         assert f"  {usage:<15} {text}\n" in out
     assert out.endswith("Next: afriend run docs/plan.md\n")
-    assert "afriend -h lists every command, including runs, plan and context." in out
+    assert "afriend -h lists every command, including runs, plan, context and skills." in out
 
 
 def test_a_refused_run_shows_the_reason_and_the_fix(fake_survey, capsys):
@@ -296,7 +296,7 @@ def test_json_carries_the_same_information(fake_survey, capsys):
     assert code == 0
     payload = json.loads(out)
     assert set(payload) == {"version", "host", "providers", "ready", "host_only_fallback",
-                            "problem", "planned_run", "commands", "next"}  # fmt: skip
+                            "problem", "planned_run", "commands", "next", "skills_behind"}  # fmt: skip
     assert payload["version"] == __version__
     assert payload["host"] == "claude"
     assert payload["ready"] == 3

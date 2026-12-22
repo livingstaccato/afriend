@@ -214,7 +214,7 @@ def spec_for(cli: str, registry: Mapping[str, Any]) -> UsageSpec | None:
     return found if isinstance(found, UsageSpec) else None
 
 
-def _events(raw: str, spec: UsageSpec) -> Iterator[dict[str, Any]]:
+def json_events(raw: str, match: str = "") -> Iterator[dict[str, Any]]:
     """Every JSON object the output holds: the whole text when it is one
     object (claude), otherwise one per line (NDJSON). A line that cannot
     contain the match value is skipped unparsed -- pi writes megabytes of
@@ -228,7 +228,7 @@ def _events(raw: str, spec: UsageSpec) -> Iterator[dict[str, Any]]:
         yield whole
         return
     for line in text.splitlines():
-        if spec.match and spec.match not in line:
+        if match and match not in line:
             continue
         try:
             event = json.loads(line)
@@ -277,7 +277,7 @@ def extract(raw: str, spec: UsageSpec | None) -> tuple[dict[str, int | None] | N
         ("input", "output", "cache_read", "reasoning", "turns")
     )
     matched = False
-    for event in _events(raw, spec):
+    for event in json_events(raw, spec.match):
         if spec.match_field and _dotted_get(event, spec.match_field) != spec.match:
             continue
         if spec.scope_field and _out_of_scope(event, spec):

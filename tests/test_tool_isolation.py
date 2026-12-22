@@ -156,6 +156,7 @@ def test_denied_opencode_dispatch_runs_on_the_private_config(monkeypatch, tmp_pa
         binary=sys.executable,
         base_argv=("-c", _PROBE),
         envelope=None,
+        server=None,
     )
     workdir = tmp_path / "work"
     workdir.mkdir()

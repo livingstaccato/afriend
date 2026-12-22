@@ -147,6 +147,28 @@ error. Restore the recorded repository/commit and frozen artifact; do not
 replace the snapshot with current files, because that would silently change
 what the existing claims reviewed.
 
+## Resume reports a judge as failed after recovering a judging round
+
+When a judging round is interrupted, resume rebuilds each judge's verdicts from
+its captured raw output (`round-N/<friend>.raw`) instead of trusting the saved
+parsed batch (`round-N/<friend>.json`). Two downgrades mean the rebuild did not
+stand behind the saved batch, and that judge counts as failed for the round:
+
+- `captured judging output no longer parses`: the raw output yields no valid
+  verdicts today. Either the raw file was changed together with its audit
+  digest, or the parser changed between the interrupted run and the resume.
+- `saved judging batch disagrees with what its captured raw output parses
+  to`: the raw output is valid but the saved verdicts differ from it. One of
+  the two files was changed after the round; which one cannot be told, so
+  neither is counted.
+
+Either way that judge's claims stay unjudged for the round, and an
+independent judge's failure marks the run incomplete, rather than guess. Treat either as a sign that
+the run directory was modified, or that afriend was upgraded mid-run; start a
+new run if that judge's verdicts matter. A saved batch whose digests do not
+match the audit, or one beside a judge that had already failed, is still
+refused outright with a usage error.
+
 ## Verified invocation traps
 
 These were found by running into them while building the adapters this skill
@@ -199,11 +221,20 @@ adapter default.
 The default is 900s (`--timeout` to change it). Reviewing a long document
 genuinely takes minutes — a short default would kill real reviews before they
 finish. Where a CLI has its own internal timeout (`agy --print-timeout`,
-which defaults to 5 minutes), the adapter sets it explicitly to the friend's
+which defaults to 5 minutes, and `omp --max-time`), the adapter sets it explicitly to the friend's
 configured `--timeout`, and the runner's own kill deadline is `--timeout +
 60s` — strictly *greater* than the CLI's own timeout, not equal to it. That gap exists so a CLI with its own internal timeout gets the
 chance to report its own timeout cleanly and exit, rather than being killed
 by the runner at the exact instant it was trying to write that out.
+
+A friend that fails at or after its `--timeout` under its own deadline is
+reported as `timeout: the CLI stopped itself at its own <flag> <N>s deadline
+(exit 1)`, not as a bare `exit 1`; omp's row also carries `provider: Deadline
+exceeded`. Such a failure is not transient: the same artifact at the same
+timeout will most likely run out of time again. Raise `--timeout`, or narrow
+the artifact. In the case that prompted this, omp spent 38 turns reading the
+repository for a ~160 KB artifact under the `spec-vs-reality` lens, the lens
+that sends a friend into the code, and ran out of its 900s.
 
 ## opencode looks read-only but is not
 
@@ -338,35 +369,83 @@ connections only to its allowed ports: 443 and 53 by default, plus the port of
 any `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` in its own environment (a proxy
 variable reaches a friend only through its adapter or `--pass-env`), plus the
 ports you configure. That blocks cloud instance metadata
-(`169.254.169.254:80`, which hands out temporary cloud credentials) and host
-loopback services on any other port.
+(`169.254.169.254:80`, which hands out temporary cloud credentials) unless you
+allow port 80, and host loopback services on any other port. It does not
+limit hosts: LAN and private-range services on an allowed port are reachable.
 
 - **macOS:** the Seatbelt profile allows `(remote ip "*:PORT")` per port and
   then denies `localhost:*`, so loopback stays closed on 443 and 53. It is
   re-opened only for a proxy the friend's environment names on loopback and
   for each port you allow yourself (`--allow-port`, `providers set-ports`),
   so a local model server such as ollama on 11434 works once allowed.
-  OpenCode's private server listens on a random loopback port, which this
-  profile cannot admit, so a confined OpenCode friend cannot reach it on
-  macOS (not yet verified on a macOS host).
+  OpenCode's server is started by afriend on a loopback port it chooses for
+  each launch; the profile re-allows that one port on localhost and lets the
+  server bind and accept on it, and on no other port. Seatbelt's rules cover
+  UDP as well as TCP, so a datagram to a loopback port nobody allowed is not
+  delivered. afriend's macOS CI job runs each of these under the real
+  generated profile and fails if any of them is skipped.
 - **Linux:** bwrap shares the host network, so afriend applies a Landlock
   ruleset before starting bwrap. With Landlock ABI 4 or later, TCP connect is
   limited to the allowed ports; with ABI 6 or later, host abstract UNIX
   sockets (the X server's `@/tmp/.X11-unix/X0`, through which a friend with a
   shell could type into your terminal, and similar local IPC) and signals to
   host processes are blocked too. Landlock filters by port only, so a host
-  loopback service *on* an allowed port is still reachable. OpenCode is the
-  one exception to the default set: `opencode run --standalone` talks to a
-  private server it starts on a random loopback port, so its adapter admits
-  the kernel's ephemeral range (usually 32768–60999) on Linux, and the run
-  records that range. Landlock cannot limit the range to loopback, so an
-  OpenCode friend can reach any host -- this machine's loopback services and
-  the LAN included -- on a port in that range. opencode 2.5.1 starts that
-  server with `--port 0` and offers no flag or variable to fix the port.
-  Exfiltration gains nothing (any host on 443 is reachable already); what it
-  adds is reach to services listening in that range.
-  Landlock also filters TCP only: UDP and other non-TCP traffic is not
-  checked on Linux, and each friend's egress line in report.md says so.
+  loopback service *on* an allowed port is still reachable. OpenCode talks to
+  a server of its own over loopback TCP; afriend starts that server itself
+  (`opencode serve --stdio`, the launch `--standalone` would make) on a free
+  loopback port it chooses, runs `opencode run --server <url>` against it,
+  and admits that one port alongside the friend's usual set. It shows in the
+  friend's allowed ports in run.json and report.md. Landlock cannot tie it to
+  loopback either, so a host or LAN service that happens to listen on that
+  same port is reachable for the length of the launch -- one port, not the
+  kernel's ephemeral range earlier versions admitted. The server runs under
+  the friend's own sandbox and environment, gets a fresh random password,
+  and is stopped (stdin closed, then its process group or Job Object swept)
+  when the friend finishes, times out or the run is aborted. If it does not
+  print its ready line within a minute (or the friend's timeout, if
+  shorter), the friend fails with `opencode server failed to start: ...`.
+  If another process takes the chosen port before the server binds it,
+  afriend picks a new one and tries again, three ports in all; the sandbox
+  is rebuilt for each, so only the port the server bound is admitted.
+  Landlock filters TCP only, so the same launcher also installs a seccomp
+  filter (x86_64 and aarch64): a friend cannot open a UDP, raw, ICMP, SCTP or
+  any other non-TCP network socket (it gets `EACCES`), and glibc's resolver
+  is pointed at TCP with `RES_OPTIONS=use-vc` so DNS still works over the
+  allowed port 53. Codex is a static musl binary whose resolver can only use
+  UDP, so it runs in its own network namespace instead (`bwrap
+  --unshare-net`): nothing it sends leaves the sandbox except HTTPS through a
+  CONNECT proxy afriend serves for it (`HTTPS_PROXY=http://127.0.0.1:3128`
+  inside), which admits only its allowed ports and resolves names on the
+  host. Host abstract sockets and the host's loopback are out of its direct
+  reach. The proxy also refuses any target that resolves to a loopback,
+  link-local (cloud metadata, `169.254.169.254` and `fd00:ec2::254`),
+  unspecified, `0.0.0.0/8` or multicast address, and connects only to the
+  address it checked. It does not refuse private or LAN addresses: a LAN
+  service on an allowed port is reachable, and so is a host service
+  listening on all interfaces, through the host's own LAN address. It
+  serves 64 connections at once (more get `503`) and drops a client that
+  has not sent its request within 10 seconds. The namespace needs a
+  system `python3` (3.9+) under `/usr`, `/bin` or `/opt` to open the
+  proxy's socket inside it, and is not used when codex's own environment
+  names a proxy (afriend's does not chain to it). Either way afriend does
+  not open UDP for codex, because seccomp cannot limit where a datagram
+  goes. If codex's proxy is named by IP address or `localhost`, codex runs
+  under the full filter on the shared network: every connection it makes
+  goes to that proxy, so it never looks up a name itself. Otherwise the
+  friend is refused before it starts, with a reason that says which of
+  these to fix. A name in `NO_PROXY` that codex then reaches directly
+  cannot be resolved and fails.
+  Each friend's egress line in report.md, and `non_tcp_egress` in run.json,
+  say which applied: `seccomp`, `netns-proxy`, or `unfiltered` where the
+  kernel or CPU cannot take the filter (`afriend doctor` prints
+  `non_tcp=...`). Earlier builds also wrote `seccomp-allows-udp`, which is
+  still read but no longer written. A friend whose own resolver ignores `RES_OPTIONS` and has no TCP
+  mode (a static musl or pure-Go binary) cannot resolve names under the
+  full filter; it fails with a network error rather than running
+  unfiltered. In its adapter, `udp_resolver = true` under `[sandbox]` and
+  `honors_https_proxy = true` (only if it really sends everything through
+  `HTTPS_PROXY`) put it behind the proxy; `udp_resolver` alone gets it
+  refused under bwrap rather than given UDP.
 - **Older Linux kernels** (no Landlock ABI 4), an unknown CPU architecture, or
   a setuid-root bwrap: the friend still runs — its network was never filtered
   before — and the run records a `network:` downgrade naming what stays
@@ -516,6 +595,33 @@ from the `usage.record` events in the session log the run's
 `session.resume_hint` names, before a confined friend's private home is
 removed. A row whose usage is `unavailable` says why in `usage_unavailable`.
 
+## Which model a friend reported
+
+Each friend row in `run.json` records `reported_model`: the model names the
+CLI printed in its own output (`models`), where they were read
+(`source`), and `mixed` when one call named more than one (claude lists a
+haiku helper beside the requested model in `modelUsage`). It is `null` with a
+`reported_model_unavailable` reason when the CLI named none, and absent on
+runs recorded before it existed (`not recorded`). Each adapter declares where
+to look in its `[reported_model]` table.
+
+| provider | where the model is named |
+|---|---|
+| claude | the keys of `modelUsage` in its result object |
+| omp, pi | `message.model` on each `turn_end` event |
+| kimi | `model` on each `usage.record` in its session log |
+| ollama | `model` in the `/api/generate` response |
+| codex | `payload.model` on each `turn_context` in the session rollout under `CODEX_HOME`, read before the per-run home is removed (stdout names none) |
+| opencode, agy | nowhere: their JSON output names no model |
+
+The report's friends table shows the requested model and the reported one side
+by side, and marks `(differs from requested)` when no reported name matches the
+request after dropping any provider prefix (up to the last `/`), a bracketed
+suffix such as `[1m]` and letter case; a requested alias without digits
+(`opus`) matches a reported name that contains it. The reported name is what
+the CLI said, not proof of the backend model, and qualification policies still
+compare requested identifiers only.
+
 ## kimi fails before the model is called
 
 `kimi-<lens>-N failed: exit 1` with nothing but a version line on stdout means
@@ -587,6 +693,34 @@ The Antigravity provider is named `agy` in the CLI and provider configuration.
 Use it as `--friend agy:security` or select it for automatic discovery. Its
 controlled reviewer is staged into the isolated run workspace; see the
 external-tools section above for its explicit authority boundary.
+
+### agy signs in from a token file when confined
+
+A confined agy gets a private `$HOME` seeded with copies of its credential
+files, not your `~/.gemini`. On Linux the sandbox also has no D-Bus session
+bus, so agy cannot reach the desktop keyring (GNOME Keyring, KWallet) where it
+normally keeps its token. It notices, logs "Using file-based token storage
+because no D-Bus session bus detected", and reads
+`~/.gemini/antigravity-cli/antigravity-oauth-token` instead. afriend copies
+that file into the friend's home, or `antigravity-oauth-token-unified` under
+that name when only that one exists. Measured on agy 1.6.1: an expired copy
+is refreshed inside the sandbox, the refresh lands in the copy, and the copy
+is deleted when the friend exits.
+
+If neither file exists, your agy credential lives only in the keyring and a
+confined agy fails with `authentication required. Run 'agy' to log in`, even
+though `agy` works in your own shell. agy writes the token file itself when
+it signs in without a reachable keyring, so sign in once from such a session
+and re-run. This path has not been tested from a keyring-only machine.
+
+afriend does not pass the session bus into the sandbox, even for agy alone.
+The session bus is not a keyring socket. Any client on it can ask the
+Secret Service for every unlocked secret you have stored, and can ask
+`systemd --user` to start a process outside the sandbox. A prompt-injected
+friend with that socket would hold every saved password and a way out of
+confinement. Filtering the bus down to the Secret Service would still hand
+over every secret, not only agy's. A file holding agy's own token is the
+narrower grant: the friend can read that one token and nothing else.
 
 ## A run directory already exists
 

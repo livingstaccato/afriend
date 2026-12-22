@@ -19,9 +19,12 @@ from .adapterschema import (
     _validate_default_model,
 )
 from .authority import AuthorityDecision, ExternalToolPolicy, enforce
+from .cliserver import ServerDecl, parse as parse_server
 from .envelopes import Envelope, parse_envelope
 from .errors import UsageError
 from .outputcontrols import OutputControls, parse_output_controls
+from .reportedmodel import ModelSpec, parse_spec as parse_reported_model
+from .roundcontrols import RoundControls, parse_round_controls
 from .usage import UsageSpec, parse_usage
 from .workspaceassets import WorkspaceAsset, WorkspaceAssetAudit, parse_workspace_assets
 
@@ -170,6 +173,8 @@ class Adapter:
     # (see usage.py). None only for an Adapter built in code; every shipped
     # TOML declares one or the other.
     usage: UsageSpec | None = None
+    # Where its output names the model that answered (see reportedmodel.py).
+    reported_model: ModelSpec | None = None
     # Schema and effort routes other than a plain flag: effort read back from
     # the output, effort as a model variant, and HTTP request-body fields.
     controls: OutputControls = field(default_factory=OutputControls)
@@ -226,14 +231,26 @@ class Adapter:
     # credential the operator has. Set only for a CLI verified to run
     # confined with the grants above.
     sandbox_confine: bool = False
-    # The CLI connects to a private server it starts itself on a RANDOM
-    # loopback port (opencode's `run --standalone`, measured: EACCES on
-    # 127.0.0.1:<ephemeral> under the Landlock port filter). Landlock cannot
-    # tell "its own server" from any other host on that port, so this admits
-    # the kernel's whole ephemeral port range for this adapter only, on
-    # Linux, and the run records the range. Ports below it -- metadata on 80,
-    # SSH, databases, dev servers -- stay closed. See netpolicy.
-    sandbox_loopback_ephemeral: bool = False
+    # The CLI talks to a server of its own over loopback TCP, and afriend
+    # starts that server itself on a port it chose, so the sandbox admits
+    # one port instead of the kernel's ephemeral range. See cliserver.
+    server: ServerDecl | None = None
+    # The CLI's resolver can only use UDP. Measured on codex: a static musl
+    # binary, whose resolver ignores RES_OPTIONS=use-vc and waits for the
+    # network forever without UDP. afriend never keeps UDP for it: under
+    # bwrap it runs behind the netns proxy (needs `sandbox_https_proxy`),
+    # through a proxy of its own named without DNS, or is refused
+    # (netpolicy.udp_resolver_problem).
+    sandbox_udp_resolver: bool = False
+    # What the CLI reports when its own `internal_timeout_flag` deadline
+    # stopped it, matched in its provider error or stderr. Without it a
+    # late failure is never relabelled a timeout (failures.own_deadline).
+    internal_timeout_error: str = ""
+    # The CLI sends all its HTTPS through HTTPS_PROXY when that is set, so
+    # a UDP-resolver CLI can instead run in its own network namespace behind
+    # the launcher's CONNECT proxy, with UDP refused too. Measured on codex
+    # 0.179.0: every connection it made went through the proxy.
+    sandbox_https_proxy: bool = False
     # Where this CLI's own structured output says "not authenticated".
     # Empty means unclassifiable, which is the honest default until someone
     # captures a real auth failure -- guessing at stderr substrings is what
@@ -288,6 +305,8 @@ class Adapter:
     # a stronger source selects one. Shipped adapters intentionally leave
     # this unset and defer to their own CLI defaults.
     default_model: str | None = None
+    # Judging effort and critique tool budget (`[rounds]`, see roundcontrols).
+    rounds: RoundControls = field(default_factory=RoundControls)
 
     @property
     def is_readonly(self) -> bool:
@@ -517,6 +536,13 @@ def _validate_external_tool_policy(
         )
 
 
+def _internal_timeout_error(path: Path, data: dict[str, Any]) -> str:
+    value = data.get("internal_timeout_error", "")
+    if not isinstance(value, str):
+        raise UsageError(f"{path}: internal_timeout_error must be a string")
+    return value
+
+
 def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter:
     raw_external_tools = data.get("external_tools", "unknown")
     raw_deny_argv = data.get("deny_external_tools_argv", [])
@@ -596,9 +622,13 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     readonly, self_confines, sandbox_confine, readonly_workdir = _parse_confinement_flags(
         path, data, sandbox_data, readonly_argv
     )
-    loopback_ephemeral = sandbox_data.get("loopback_ephemeral_ports", False)
-    if not isinstance(loopback_ephemeral, bool):
-        raise UsageError(f"{path}: sandbox.loopback_ephemeral_ports must be a boolean")
+    server = parse_server(path, data.get("server"), prompt_mode)
+    udp_resolver = sandbox_data.get("udp_resolver", False)
+    if not isinstance(udp_resolver, bool):
+        raise UsageError(f"{path}: sandbox.udp_resolver must be a boolean")
+    https_proxy = sandbox_data.get("honors_https_proxy", False)
+    if not isinstance(https_proxy, bool):
+        raise UsageError(f"{path}: sandbox.honors_https_proxy must be a boolean")
     _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
     if external_tools == "isolated-config" and name not in ISOLATED_CONFIG_PROVIDERS:
         raise UsageError(
@@ -619,6 +649,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         schema_inline=schema_inline,
         model_flag=data.get("model_flag", ""),
         internal_timeout_flag=data.get("internal_timeout_flag", ""),
+        internal_timeout_error=_internal_timeout_error(path, data),
         effort_kind=effort_kind,
         effort=effort_levels,
         transport=transport,
@@ -630,7 +661,9 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         readonly=readonly,
         self_confines=self_confines,
         sandbox_readonly_workdir=readonly_workdir,
-        sandbox_loopback_ephemeral=loopback_ephemeral,
+        server=server,
+        sandbox_udp_resolver=udp_resolver,
+        sandbox_https_proxy=https_proxy,
         auth=parse_auth(data.get("auth"), source=path, section="auth"),
         quota=parse_auth(data.get("quota"), source=path, section="quota"),
         env_pass=tuple(env_pass),
@@ -638,6 +671,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         structured_output=structured_output,
         envelope=parse_envelope(data.get("envelope")),
         usage=parse_usage(data.get("usage"), source=path),
+        reported_model=parse_reported_model(data.get("reported_model"), source=path),
         controls=controls,
         external_tools=external_tools,
         deny_external_tools_argv=tuple(deny_argv),
@@ -646,6 +680,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         deny_external_tools_probe_markers=tuple(probe_markers),
         workspace_assets=workspace_assets,
         default_model=default_model,
+        rounds=parse_round_controls(data.get("rounds"), source=path, effort=effort_levels),
     )
 
 

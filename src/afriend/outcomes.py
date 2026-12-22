@@ -51,6 +51,7 @@ class StopReason(StrEnum):
     MAX_LOOP_ITERATIONS = "max-loop-iterations"
     MAX_CALLS = "max-calls"
     MAX_WALL_CLOCK = "max-wall-clock"
+    MAX_TOKENS = "max-tokens"
     AUTH_ABORT = "auth-abort"
     INCOMPLETE = "incomplete"
     INTERRUPTED = "interrupted"
@@ -284,7 +285,13 @@ class RunOutcome:
             not isinstance(item, str) or not item for item in self.blocker_ids
         ):
             raise ValueError("blocker_ids must be a tuple of nonempty strings")
-        if self.ceiling_hit not in {None, "max-calls", "max-wall-clock", "max-loop-iterations"}:
+        if self.ceiling_hit not in {
+            None,
+            "max-calls",
+            "max-wall-clock",
+            "max-tokens",
+            "max-loop-iterations",
+        }:
             raise ValueError("ceiling_hit must identify a supported ceiling or be null")
         for name in (
             "attempted_calls",
@@ -391,8 +398,10 @@ def terminal_outcome(
             reason = StopReason.MAX_WALL_CLOCK
         elif "max-calls" in budget_reason:
             reason = StopReason.MAX_CALLS
+        elif "max-tokens" in budget_reason:
+            reason = StopReason.MAX_TOKENS
         else:
-            raise ValueError("budget_reason must identify max-calls or max-wall-clock")
+            raise ValueError("budget_reason must identify max-calls, max-tokens or max-wall-clock")
         exit_code, ceiling = 11, reason.value
     elif mode == "loop" and loop_exhausted and not converged:
         reason, exit_code, ceiling = (

@@ -52,7 +52,7 @@ Top level:
 | `snapshots` | Every distinct revision reviewed, in order (a `loop` run has one per iteration; a document-scope iteration of a repository run has a null-commit entry), each with `commit`, `base_commit`, `base_dirty` and `first_round` (the first round that reviewed it, or `null` on older runs). |
 | `artifact` | The reviewed file as the repository names it, else its bare file name; never an absolute path; `null` when unknown. |
 | `counts` | `total`, `by_state` and `by_severity`. They include `discarded` claims, which `findings` leaves out, so nothing disappears silently. |
-| `friends` | One row per friend: `label` (`cli · lens`), `provider`, `model`, `lens`, `status` (`ok`, `skipped` or `failed`, the worst across rounds), `failed_rounds`, `independent`, `host_family`. |
+| `friends` | One row per friend: `label` (`cli · lens`), `provider`, `model`, `reported_models` (every model name the friend's CLI printed in its own output across the rounds it was dispatched in; `[]` when every such round was recorded and named none; `null` when any of them was recorded before afriend kept the field, or the friend was never dispatched, since a partial list would read as complete; what the CLI said, not proof of the backend model), `lens`, `status` (`ok`, `skipped` or `failed`, the worst across rounds), `failed_rounds`, `independent`, `host_family`. |
 | `summary_markdown` | The whole review as one comment: counts, a table of every finding, the findings not placed on a line, and a footer naming the run, the snapshot and each friend, including any that failed. |
 | `findings` | One entry per final claim, ordered high to low severity, then by state, then by id. |
 
@@ -62,6 +62,7 @@ Each entry of `findings`:
 |---|---|
 | `id` | The claim id, for example `c-0001@1`. |
 | `friends` | Who raised it, as `cli · lens` labels. A finding two friends raised separately lists both, which is the corroboration signal. |
+| `friend_models` | `{label: [model, ...]}` for each label in `friends` whose CLI reported a model; the comment shows it as `cli · lens (model)`. |
 | `amended_by` | Judges that rewrote it; they are not counted as having raised it. |
 | `round` | The round that raised it. |
 | `snapshot_index` | Index into `snapshots` of the revision that round reviewed (`0` when the run reviewed a single revision), or `null` when it cannot be told. |

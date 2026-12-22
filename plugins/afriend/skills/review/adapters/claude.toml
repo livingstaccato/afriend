@@ -149,3 +149,11 @@ cache_read = ["usage.cache_read_input_tokens"]
 output = ["usage.output_tokens"]
 reasoning = ["usage.output_tokens_details.thinking_tokens"]
 turns = ["num_turns"]
+
+# claude's final result object names each model it used as a KEY of
+# `modelUsage` (tests/fixtures/claude_stdout_captured.json). 12 of 227 runs
+# in the author's run store named two -- a haiku helper beside the requested
+# opus (claude_model_usage_two_models.json) -- so both are recorded and the
+# row is flagged as naming several.
+[reported_model]
+keys = ["modelUsage"]

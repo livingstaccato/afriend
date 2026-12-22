@@ -17,6 +17,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from .. import reportedmodel
 from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import DENY_ALL, AuthorityPolicy
 from ..dispatch import argv_size_warning
@@ -29,6 +30,7 @@ from ..orchestrator import NeedsOrchestrator, write_extract_request
 from ..progress import Progress
 from ..prompt import _build_friend_prompt
 from ..reviewstate import ReviewState
+from ..roundcontrols import critique_tool_budget
 from ..rounds import (
     DispatchRoundOutcome,
     RoundResult,
@@ -118,7 +120,9 @@ def build_prompts(
     downgrades: list[str] = []
     try:
         for spec in specs:
-            prompt_text, advisory, lens_downgrade = _build_friend_prompt(spec, artifact_text)
+            prompt_text, advisory, lens_downgrade = _build_friend_prompt(
+                spec, artifact_text, critique_tool_budget(registry.get(spec.cli))
+            )
             if lens_downgrade:
                 downgrades.append(lens_downgrade)
             # claude, opencode, and agy all place the WHOLE prompt in one argv
@@ -317,6 +321,7 @@ def _record_round_results(
                 transport,
                 provider_policy,
                 usage_spec=spec_for(spec.cli, registry),
+                model_spec=reportedmodel.spec_for(spec.cli, registry),
                 effort_report=effort_report_for(spec.cli, registry),
             )
         )

@@ -33,6 +33,7 @@ from .commands.providers import cmd_providers
 from .commands.resolve import cmd_resolve
 from .commands.run import cmd_run
 from .commands.runs import cmd_runs
+from .commands.skills import cmd_skills
 from .commands.status import cmd_status
 from .dispatch import (
     _FAKE_CAPABILITY,
@@ -72,6 +73,7 @@ __all__ = [
     "cmd_resolve",
     "cmd_run",
     "cmd_runs",
+    "cmd_skills",
     "cmd_status",
     "main",
 ]
@@ -107,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_profiles(args)
         if args.command == "context":
             return cmd_context(args)
+        if args.command == "skills":
+            return cmd_skills(args)
         parser.print_help()
         return 0
     except AfError as exc:

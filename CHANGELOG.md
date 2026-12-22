@@ -1,5 +1,238 @@
 # Changelog
 
+## Unreleased
+
+**A leaked OpenCode server is reported as a suspected orphan.** Stopping
+the server joined its output threads but never checked them, so a `setsid()`
+descendant still holding its pipes went unreported, and the stream close that
+followed could hang the run until that descendant exited. Its output is now
+drained like a friend's, and a pump still blocked after the sweep sets
+`orphans_suspected`. A server that fails to start now carries its teardown's
+verdict into the friend's result, and a leaked one is not retried on a fresh
+port or blamed on another process taking the port.
+
+**`afriend skills update --migrate` no longer removes a shared marketplace.**
+Migrating Claude Code ran `claude plugin marketplace remove`, which uninstalls
+every plugin from that marketplace, at every scope, and deletes their data;
+Codex likewise removed any marketplace that listed afriend. A marketplace
+serving any other plugin is now never removed or repointed (the host is
+skipped with the reason); a same-named checkout marketplace is repointed in
+place, keeping project installs; anything else is replaced install-first.
+Done steps are undone when a later one fails, a host left without afriend by
+a cut-off update is reinstalled by the next one, updates hold one lock, a
+timed-out host CLI is stopped with everything it started, and a failed host
+is probed again. Copied skill folders record their version, and doctor
+reports a copy of unknown version instead of none. Windows: skill-folder
+links are repointed with the same move-aside swap as `current`, and a failed
+`current` swap puts the old copy back instead of deleting it.
+
+**Reports name the model each friend's CLI said it ran.** The friends table
+showed `Codex CLI default (no --model passed; exact model not verified)` even
+when the CLI's own output named its model. Each friend row in `run.json` now
+records `reported_model` (the names, where they were read, and whether one call
+named several), declared per adapter in a `[reported_model]` table: claude's
+`modelUsage`, omp's and pi's `turn_end`, kimi's session log, ollama's response,
+and codex's session rollout, read before its per-run `CODEX_HOME` is removed;
+opencode and agy print none. The friends table shows requested and reported
+side by side and flags a real difference; findings, verdicts, `afriend export`
+and `afriend status` attribute friends with it, e.g. `omp/security
+(gemini-4-neon)`. The name is the CLI's claim, not proof of the backend model,
+and qualification still compares requested identifiers. Older runs show `not
+recorded`.
+
+**A run stopped by a ceiling or a signal no longer says to resume it.**
+`--max-calls`, `--max-wall-clock`, `--max-loop-iterations` and signal stops
+gave `resume` as the next action, but each writes a terminal run that
+`afriend run --resume` refuses. Like `--max-tokens`, they now give `retry`, and
+the stop message, `afriend status` (`next_step`) and report.md say what works
+instead: a new run with a higher value of the flag that stopped it, naming the
+value, or after a signal the same review again.
+
+**A confined OpenCode friend no longer gets the 32768–60999 port range.**
+`opencode run --standalone` started its own server on a random loopback port,
+so on Linux its adapter admitted the kernel's whole ephemeral range, and
+Landlock cannot tie a range to loopback: every loopback and LAN service in it
+was reachable, and each run recorded a `network:` downgrade saying so. afriend
+now starts that server itself (`opencode serve --stdio --hostname 127.0.0.1
+--port N`, the launch `--standalone` makes) on a free loopback port it chooses,
+runs `opencode run --server http://127.0.0.1:N` against it, and admits only
+port N. The server runs under the friend's own sandbox and environment, since
+it is what runs the model's tools, with a fresh random `OPENCODE_PASSWORD`, and
+is stopped when the friend ends, times out or is aborted (stdin closed, then its
+process group or Job Object swept). If another process takes the chosen port
+before the server binds it, a fresh port is tried, three in all, with the
+sandbox rebuilt for each so only the bound port is admitted. The downgrade note and the adapter's
+`sandbox.loopback_ephemeral_ports` key are gone, `allowed_port_ranges` is now
+empty for OpenCode rows, and on macOS the Seatbelt profile re-allows port N on
+localhost and lets the server bind and accept there (now run for real on
+macOS CI, below). OpenCode's output schema stays `prompt-only`: the server's HTTP API has
+no output-format field on any prompt or generate route, which the adapter now
+records (#16).
+
+**The macOS Seatbelt profile now runs for real in CI.** Until now only the
+profile's text was tested; nothing had run it on a Mac. The macOS CI job now
+runs a small probe under `sandbox-exec` with the exact profile afriend
+generates and requires every case to pass, not skip: a config mask denies
+reads and writes while the file afriend staged under it stays readable;
+loopback TCP is denied except on a port re-allowed there (`--allow-port`,
+`providers set-ports`, a loopback proxy in the friend's environment), and a
+port allowed on any host stays closed on localhost; OpenCode's afriend-started
+server binds and accepts on its chosen port, and on no other, and the friend
+reaches it; and a UDP datagram to a loopback port nobody allowed is not
+delivered, while one to a re-allowed port is (#18).
+
+**Resume rebuilds a recovered judging round from the judges' raw output.**
+When `afriend run --resume` recovers an interrupted judging round, it now
+re-reads each judge's captured `.raw` output through the same parsing, salvage
+and screening a live round uses, instead of counting the saved parsed batch.
+The digest checks still run first. A saved batch that disagrees with the
+rebuild is refused, and raw output that no longer parses is treated the same
+way: that judge counts as failed for the round, with a downgrade naming it.
+A recovered judge whose answer needed salvage now records the same salvage
+downgrade the live round did. A batch beside a failed judge is still refused
+outright (#17).
+**A confined friend on Linux can no longer send UDP or other non-TCP traffic
+(#19).** Landlock rules TCP connect only, so a datagram from a bwrap-confined
+friend reached host loopback services and any host on any port -- and so did
+an SCTP stream, which a probe connected to 127.0.0.1 past the TCP filter.
+The Landlock launcher now also installs a seccomp-BPF filter, built in pure
+Python, on x86_64 and aarch64: `socket()` for UDP, raw, ICMP, SCTP and every
+family other than TCP, UNIX and netlink fails with `EACCES`, io_uring (which
+can create sockets the filter cannot see) is refused, and so is every
+syscall of a foreign ABI (i386, x32). DNS keeps working because the launcher
+sets `RES_OPTIONS=use-vc`, which sends glibc's queries -- and node's, bun's
+and a cgo Go binary's -- over TCP to the already allowed port 53; measured
+inside the real sandbox with `getent`, Python, node, bun and Go, and with a
+pi review. Codex is a static musl binary whose resolver can only use UDP
+(under the full filter it loops on "waiting for network"), so it runs in its
+own network namespace instead (`bwrap --unshare-net`) with the full filter
+on: a helper inside opens a listening socket on the namespace's loopback and
+hands it out, and the launcher serves HTTP CONNECT on it to codex's allowed
+ports only, resolving names on the host. Nothing else codex sends -- UDP,
+direct TCP, host abstract sockets -- leaves the namespace; measured with a
+codex review, which answered through the proxy. The proxy refuses targets
+that resolve to loopback, link-local (cloud metadata), unspecified or
+multicast addresses, connecting only to the address it checked; LAN and
+private addresses on allowed ports stay reachable. It serves at most 64
+connections at once and gives a client 10 seconds to send its request.
+UDP is never kept for codex: without a system `python3` for the helper, or
+with a proxy in codex's own environment, codex runs under the full filter
+if that proxy is named by IP address or `localhost` (it then looks up no
+name itself) and is refused before it starts otherwise. Adapter keys:
+`[sandbox] udp_resolver` and `honors_https_proxy`. Each bwrap friend's
+`non_tcp_egress` in run.json (`seccomp`, `netns-proxy` or `unfiltered`)
+records what applied,
+report.md's egress line states it in words in place of the old "UDP and other
+non-TCP traffic is not filtered", and `afriend doctor` prints `non_tcp=...`.
+A kernel without seccomp filters, another CPU, or a run recorded before this
+change keeps the old line.
+**A friend that stops itself at its own deadline is reported as a timeout.**
+omp and agy get afriend's `--timeout` on their own deadline flag
+(`--max-time`, `--print-timeout`). When omp's fired it aborted its last turn
+with "Deadline exceeded" and exited 1 with an empty stderr, and the report
+said only `failed: exit 1`. A failure at or past that deadline that carries
+the CLI's own deadline message (adapter key `internal_timeout_error`; omp's
+"Deadline exceeded") now reads `timeout: the CLI stopped itself at its own
+--max-time 900s deadline (exit 1)`, says that rerunning unchanged will likely
+time out again, and omp's row also carries `provider: Deadline exceeded`. A
+late failure without that message, such as a crash, keeps its own reason with
+the elapsed time added; agy declares no message yet (#21).
+
+**A confined agy signs in again on Linux.** The sandbox has no D-Bus session
+bus, so agy cannot reach the desktop keyring and falls back to its token file,
+`~/.gemini/antigravity-cli/antigravity-oauth-token`. afriend seeded only
+`antigravity-oauth-token-unified`, so a confined agy failed with
+`authentication required` while `agy` worked in the operator's shell. That
+file is now seeded, with `-unified` copied under its name when it is the only
+one present. The session bus is still not passed in: any client on it can read
+every unlocked keyring secret and start processes outside the sandbox (#21).
+
+**The Claude skill-selection eval grades `/afriend:` selectors.** Claude
+Code expands a typed slash selector itself, so it is never a Skill tool call,
+and the first live run of the slash cases scored all seven 0.00 while each had
+loaded and followed the right skill. That failure also stopped
+`make eval-claude` before its checker ran. Selector cases now use an `llm`
+grader, and `scripts/check_eval_skill_selection.py` reads the selection from
+the kept session transcript, counting it only when the command and the
+skill's own load agree. Live on Claude Code 2.1.353: 18 of 18 cases scored
+1.00 and all 13 positive cases selected the expected skill in all 26 runs
+(#21).
+
+**The Twine publication test no longer times out on a cold uv cache.** It
+ran `uvx --from twine==7.0.0` inside each 60 s upload, and the suite points
+XDG_CACHE_HOME at a fresh directory per test, so a machine without
+UV_CACHE_DIR set downloaded Twine again inside every upload. Twine is now
+installed once per session from the real cache and each timed upload talks
+only to the loopback index (#21).
+**A run can be capped in tokens (#22).** `afriend run --max-tokens N` joins
+`--max-calls` and `--max-wall-clock`: before each round the run adds the tokens
+spent so far to that round's estimate (the startup history estimate for a
+critique round, otherwise this run's own tokens per call), and a round that
+would cross `N` is not started -- the run stops with exit 11 and `max-tokens`
+as its stop reason -- and a run whose calls together spent more than `N` stops
+the same way after its last round, so it never ends exit 0 over its budget.
+It is a dispatch cutoff, not a hard cap: calls already running finish, so
+actual spend can exceed `N`, and `token_budget.overshoot` says by how much. That stop cannot be resumed, so its next action is
+`retry`: start a new run with a higher `--max-tokens`, or with none, as the
+stop message, `afriend status` and the report say. A run halted for the
+orchestrator resumes with both the budget and what was already spent. With no estimate yet (a first run with no history) the round runs and
+the report says it was unchecked. `max_tokens` can be saved in a profile, and
+`afriend providers set-run-max-tokens N` sets every run's default (flag beats
+profile beats user default). `afriend providers set-max-tokens pi 1500000`
+sets a per-run cutoff of 1.5M tokens for pi, one total shared by all pi
+friends: once they have used it together, no new pi call starts, recorded as a
+downgrade naming the provider and its total, and a resume counts what they
+spent before it, recovered judges included. Calls already running finish, so
+a provider can end past its cutoff; run.json and the report show its actual
+spend beside the cap and the overshoot. Both caps live in user configuration only.
+`afriend doctor`, the home screen, `run.json` (`token_budget`) and `report.md`
+show the effective budget. A call in flight cannot be stopped, since CLIs
+report usage when they finish; tokens, not money; and a friend with no or
+partial usage counts what it reported, labelled as an estimate.
+
+**Critique friends can be asked for at most N tool calls, and judging can run
+at its own effort (#20).** Two per-round controls, each declared per provider
+in its adapter's `[rounds]` table and overridable per run or profile:
+`critique_tool_budget` (`--critique-tool-budget N`, `0` for none) adds one
+sentence to the critique prompt asking the friend to answer after `N` tool
+calls -- guidance, since pi has no turn cap -- and `judging_effort`
+(`--judging-effort LEVEL`, `inherit` for none) sets the effort of judging
+rounds only, without changing a judge's ledger identity. Measured on pi 1.4.0
+with kimi-k3-1-pro and glm-5-4: in repo scope the budget cut critique tokens by
+about 89% (a 127 KB diff fell from 5.43M and 2.47M tokens to 0.43M and 0.39M,
+and the 45-turn timeout went away) while friend-eval recall stayed at 5 of 21
+against a 5.25 baseline mean. Neither is on by default, so reviews stay
+thorough: the eval gives a friend nothing to explore, and on the large diff the
+budgeted friends raised fewer findings (5 and 4 against 5 and 7).
+`--judging-effort low` cut glm's judging output per verdict by 85% with 20 of
+21 paired verdicts unchanged, but whole runs saved only about 5% because pi
+runs kimi-k3-1-pro at `off` regardless, so no adapter sets it by default. The
+full tables are in `references/modes.md` under "Per-round cost controls".
+
+| eval arm (doc scope, crossexam) | runs | recall of 21 | mean tokens | glm judge output per verdict |
+|---|---|---|---|---|
+| defaults | 4 | 6, 6, 3, 6 | 107,900 | 1,468 |
+| `--judging-effort low` | 3 | 5, 2, 2 | 102,900 | 221 |
+| `--judging-effort low --critique-tool-budget 8` | 3 | 5, 5, 5 | 116,900 | 221 |
+**`afriend skills` keeps host harnesses on the CLI's version of its skills
+(#23).** Upgrading the CLI used to leave each host loading whatever skills it
+was pointed at, often a git checkout, so the two drifted. `afriend skills`
+lists Claude Code, Codex, Kimi Code, OpenCode, pi and omp: whether afriend is
+installed, its version, where it loads from and whether that matches the CLI.
+`afriend skills update` refreshes only hosts that already have afriend, from
+the installed CLI's own copy: the wheel now ships the host manifests, and the
+payload is written to `$XDG_DATA_HOME/afriend/plugins/versions/...` with a
+`current` pointer switched only once a version is whole. Each host is
+refreshed with its own mechanism (`claude plugin` and `codex plugin`
+commands; Kimi Code's managed copy; the skill folders of the others). A host
+loading from a checkout or another source is left alone, with the reason,
+until `--migrate`; `--dry-run` prints every command and file change and runs
+none; every host's outcome, failures included, is reported, also as
+`--json`. `afriend doctor` and bare `afriend` add one line when an installed
+host is behind (`AFRIEND_SKILLS_CHECK=0` skips that check). Host manifests are
+now edited in `src/afriend/assets/manifests/` and projected to `plugins/` by
+`make plugin-sync-copy`.
+
 ## 0.14.0
 
 **Bare `afriend` shows a home screen instead of a usage line.** It lists each

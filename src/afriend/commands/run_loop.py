@@ -164,6 +164,8 @@ class RunLoopState:
             snapshot_first_rounds=self.snapshot_first_rounds,
         )
         meta["artifact_bytes"] = self.artifact_bytes
+        ctx.budget.tokens.spend(self.friends_meta)
+        meta["token_budget"] = ctx.budget.tokens.payload()
         if ctx.review_context is not None:
             meta["review_context"] = ctx.review_context
         if ctx.repository_scope_audit is not None:
@@ -242,12 +244,20 @@ def _prepare_iteration_specs_and_revision(
     resuming_iteration: bool,
 ) -> list[FriendSpec] | None:
     """Check iteration ceilings, cap friend deadlines, and freeze the artifact revision."""
+    # A friend that has used its per-friend token cap is disabled first, so
+    # neither ceiling below counts a friend that will not be dispatched.
+    ctx.budget.tokens.spend(state.friends_meta)
+    ctx.budget.tokens.disable_capped(state.specs, ctx.tracker)
     dispatchable, _skipped = partition_dispatchable(state.specs, ctx.tracker)
     if not resuming_iteration and ctx.budget.would_exceed_calls(len(dispatchable)):
         ctx.budget.exhaust(
             f"--max-calls={ctx.budget.max_calls} reached before iteration "
             f"{iteration}'s critique round"
         )
+        return None
+    if not resuming_iteration and ctx.budget.would_exceed_tokens(
+        dispatchable, f"round {state.current_base_round} (critique)", critique=True
+    ):
         return None
     if not resuming_iteration and ctx.budget.out_of_time(ctx.now()):
         ctx.budget.exhaust(f"--max-wall-clock reached before iteration {iteration}")
@@ -411,6 +421,7 @@ def _execute_fresh_iteration(
         announced_skips=state.announced_skips,
     )
     ctx.budget.spend(critique.calls)
+    ctx.budget.tokens.spend(critique.friends_meta)
     state.iterations_run = iteration
     state.rounds_reached = max(state.rounds_reached, base_round)
     state.friends_meta.extend(critique.friends_meta)
@@ -581,10 +592,15 @@ def _finalize_run(
     runtime_error: str | None,
 ) -> int:
     """Write terminal run artifacts and return the process exit code."""
+    meta = state.build_meta(ctx)
+    # Every mode, fresh or resumed, ends here: reconcile what was actually
+    # spent, since no pre-round check follows the last round.
+    if ctx.budget.settle_tokens(f"round {state.rounds_reached}"):
+        meta["token_budget"] = ctx.budget.tokens.payload()
     return hooks.finish_run(
         ctx.args,
         ctx.store,
-        state.build_meta(ctx),
+        meta,
         state.cross,
         ctx.setup.abort_signum["value"],
         state.any_success,

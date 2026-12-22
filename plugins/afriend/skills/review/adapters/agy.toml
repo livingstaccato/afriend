@@ -58,6 +58,9 @@ model_flag = "--model"
 models_argv = ["models"]
 models_format = "tsv"
 internal_timeout_flag = "--print-timeout"
+# No `internal_timeout_error`: what agy prints when this deadline fires has
+# not been captured, so a late agy failure keeps its own reason (with the
+# elapsed time) rather than being called a timeout on lateness alone.
 effort_kind = "native"
 structured_output = true
 # Authority evidence captured from installed agy 1.1.22 on 2026-08-30:
@@ -139,7 +142,10 @@ sha256 = "947843c36fc8f9e3793a32dccb435037ff3be287d383b0a943f5965e493372ab"
 # agy launch reads. agy has no home variable of its own, but it finds .gemini
 # under $HOME: measured against installed agy 1.6.1, `agy models` with HOME
 # pointed at an empty directory reports "Please sign in", and with only the
-# oauth token and unified-session marker copied there it lists models.
+# oauth token and unified-session marker copied there it lists models. That
+# run still reached the desktop keyring over D-Bus; confined there is no bus,
+# and agy reads antigravity-cli/antigravity-oauth-token instead, so that is
+# the file the seeded home must hold (cli_homes.AGY_FILE_TOKEN, #21).
 #
 # So dispatch (providerruntime.AgyRuntime) seeds a per-run $HOME inside the
 # friend's private root with only those credentials and settings.json, points
@@ -223,7 +229,7 @@ field = "result.error"
 # every network-denied run as an auth failure. See failures.py.
 [auth]
 stderr_contains = ["authentication required. Run 'agy' to log in"]
-remediation = "run `agy` interactively to log in, then re-run"
+remediation = "run `agy` interactively to log in, then re-run; a confined agy cannot reach the desktop keyring and signs in only from ~/.gemini/antigravity-cli/antigravity-oauth-token (or -unified) -- see troubleshooting, Using Antigravity"
 
 # Token usage (#6): `result.usage` on the terminal `result` event, captured
 # in tests/fixtures/agy_success_response_ok.ndjson and
@@ -250,3 +256,8 @@ cache_read = ["result.usage.cache_read_tokens"]
 output = ["result.usage.output_tokens"]
 reasoning = ["result.usage.thinking_tokens"]
 turns = ["result.num_turns"]
+
+# agy's stream-json events (init, step_update, result) were read in both
+# captured runs and name no model anywhere.
+[reported_model]
+unavailable = "agy's stream-json output names no model"

@@ -60,15 +60,30 @@ now closed:
   wildcard hosts do), and Landlock has no notion of an address. So ANY host
   on an allowed port is reachable -- on Linux including a host loopback
   service that listens on 443 or 53, or on a port the operator allowed.
-  An adapter whose CLI talks to its own random-port loopback server
-  (opencode, `sandbox.loopback_ephemeral_ports`) is given the kernel's whole
-  ephemeral range on Linux, and so reaches any host service listening there.
-  On macOS that range cannot be expressed and localhost stays denied, so
-  such a CLI's own server is unreachable there (unverified: no macOS host).
-* On Linux only TCP is filtered: Landlock has no rule for UDP or any other
-  non-TCP protocol, so a datagram to a host loopback service, or to any
-  host on any port, is never checked. Seatbelt's `remote ip` covers UDP
-  too.
+  An adapter whose CLI talks to a server of its own over loopback
+  (opencode) has that server started by afriend on a free port it chose
+  (cliserver), so one more port is admitted, not a range; on Linux a host
+  service that happens to listen on that same port is reachable for the
+  length of the launch. On macOS the port is re-allowed on localhost, and
+  the server may bind and accept on it and on no other port.
+* On Linux, Landlock has no rule for UDP or any other non-TCP protocol, so
+  `netconfine` also installs a seccomp filter (x86_64 and aarch64 only)
+  refusing every non-TCP network socket, with DNS sent over TCP
+  (`RES_OPTIONS=use-vc`). A CLI whose resolver can only use UDP (codex, a
+  static musl binary) runs in its own network namespace instead, behind
+  the launcher's CONNECT proxy, with the full filter on; that proxy refuses
+  host loopback, link-local and unspecified addresses, but not LAN ones.
+  Where the namespace cannot be set up, such a CLI runs under the full
+  filter only if its own proxy is named without DNS, and is refused
+  otherwise: UDP is never kept for it. Where the kernel or CPU cannot take
+  the filter, every friend can send UDP anywhere. `non_tcp_egress` in run.json says which applied. Seatbelt's
+  `remote ip` covers UDP too: a datagram to a loopback port nobody allowed
+  is not delivered.
+
+The macOS claims here -- the localhost deny, its re-allows, the server's
+bind and accept, UDP, and the config masks -- are each run under the real
+generated profile by tests/test_sandbox_darwin.py, which the macOS CI job
+requires to pass rather than skip.
 * On Linux without Landlock ABI 4 (older kernels, an unknown CPU, a
   seccomp filter refusing it, a setuid-root bwrap that `no_new_privs` would
   break) the network is unfiltered: metadata, loopback services and host
@@ -88,10 +103,12 @@ now closed:
     reports "Reconnecting... waiting for network" and agy falls back to
     re-authenticating. So a proxy would actually be traversed rather than
     bypassed.
-  - The Linux half has no stdlib answer. `--unshare-net` also severs
-    loopback to the host, so the friend cannot reach a proxy there either;
-    escaping that needs slirp4netns (a dependency this runtime does not
-    take) or root.
+  - The Linux half turned out to have a stdlib answer after all, now used
+    for codex (#19): `--unshare-net` severs loopback to the host, but a
+    socket keeps the namespace it was made in, so a helper inside opens the
+    proxy's listening socket and hands it out over an inherited UNIX
+    socket (see netconfine). The proxy there admits by port, as Landlock
+    does; filtering by hostname would be a further step.
   - It buys less than the name suggests. A friend must reach its own model
     to work at all, so an allowlist admitting `api.openai.com` still admits
     the whole artifact leaving to OpenAI.
@@ -103,7 +120,8 @@ What the sandbox removes is the rest of the filesystem -- other
 repositories, SSH and cloud key FILES, the rest of the home directory -- the
 rest of the environment, and TCP egress outside the allowed ports (cloud
 metadata, loopback services, and on Linux with Landlock ABI 6 host abstract
-UNIX sockets); on Linux, UDP egress is not filtered.
+UNIX sockets); on Linux, the seccomp filter above refuses UDP and other
+non-TCP sockets wherever the kernel and CPU can take it.
 
 The macOS profile below is built from measurement rather than documentation:
 each allowance was added because removing it stopped a process from starting
@@ -118,7 +136,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import execresolve, netpolicy
+from . import execresolve, netconfine, netpolicy
 from .secureio import secure_init_root, secure_write_text
 
 SANDBOX_EXEC = "sandbox-exec"
@@ -310,9 +328,22 @@ class SandboxPolicy:
     net_ports: tuple[int, ...] = netpolicy.BASE_PORTS
     net_loopback_ports: tuple[int, ...] = ()
     # Inclusive ranges admitted on Linux only (Landlock); SBPL cannot express
-    # a range, and macOS keeps loopback denied anyway. See
-    # adapters.Adapter.sandbox_loopback_ephemeral.
+    # a range. No shipped adapter is granted one: opencode's random-port
+    # server, the reason this existed, now runs on a port afriend chose (see
+    # cliserver), so its run.json rows carry an empty list.
     net_port_ranges: tuple[tuple[int, int], ...] = ()
+    # Loopback ports the launch may LISTEN on: the port afriend chose for an
+    # adapter's own server (cliserver). macOS needs a bind and an inbound
+    # allow for it; Landlock filters connect only, so Linux needs nothing.
+    net_listen_ports: tuple[int, ...] = ()
+    # Linux only: keep UDP sockets through the launcher's seccomp filter.
+    # Dispatch never sets it (netpolicy.udp_resolver_problem); the launcher
+    # mode stays for its own tests and for reading older runs.
+    allow_udp: bool = False
+    # Linux only: run in its own network namespace behind the launcher's
+    # CONNECT proxy instead (netconfine), for such a CLI that honors
+    # HTTPS_PROXY. Falls back to the full filter where it cannot be done.
+    netns_proxy: bool = False
     # Directories covered so the friend cannot read what is in them, even
     # though a broader grant (the system allowlist, the workdir) contains
     # them: a configuration source the CLI always loads and no flag turns off.
@@ -329,7 +360,7 @@ def _masked(paths: tuple[Path, ...]) -> list[Path]:
 
 def _darwin_kept(policy: "SandboxPolicy") -> list[Path]:
     """Each kept file plus the directories between it and its mask, so the
-    CLI can list its way down to it (unverified on macOS: no host to run on)."""
+    CLI can list its way down to it (run for real on macOS CI)."""
     kept: list[Path] = []
     for path in policy.mask_keep:
         mask = next((m for m in policy.mask_paths if m in path.parents), None)
@@ -432,7 +463,9 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         "(allow signal (target self))",
         "(allow file-read-metadata)",
         "",
-        *netpolicy.darwin_rules(policy.net_ports, policy.net_loopback_ports),
+        *netpolicy.darwin_rules(
+            policy.net_ports, policy.net_loopback_ports, policy.net_listen_ports
+        ),
         "",
         "; Read-only: system paths, plus this CLI's own config and binary.",
         "(allow file-read* " + " ".join(reads) + ")",
@@ -556,8 +589,24 @@ def wrap(
         # domain it creates is inherited across exec, so bwrap and the friend
         # both run inside it. Empty when this kernel cannot filter, which the
         # run records as a downgrade (commands.confinement).
-        prefix = netpolicy.launcher_prefix(policy.net_ports, policy.net_port_ranges)
-        return [*prefix, *linux_argv(policy), *argv]
+        prefix = netpolicy.launcher_prefix(
+            policy.net_ports,
+            policy.net_port_ranges,
+            allow_udp=policy.allow_udp,
+            netns_proxy=policy.netns_proxy,
+        )
+        bwrap = linux_argv(policy)
+        mode = netpolicy.non_tcp_for(
+            BWRAP, allow_udp=policy.allow_udp, netns_proxy=policy.netns_proxy
+        )
+        if prefix and mode == netpolicy.NON_TCP_NETNS_PROXY:
+            # The namespace and the helper that opens its one door: both or
+            # neither, decided by the same call that chose the launcher mode.
+            python = netpolicy.sandbox_python() or "python3"
+            bwrap = [*bwrap[:-1], "--unshare-net", "--"]
+            helper = [python, "-I", "-S", "-c", netconfine.NETNS_HELPER]
+            return [*prefix, *bwrap, *helper, str(netconfine.PROXY_PORT), *argv]
+        return [*prefix, *bwrap, *argv]
     raise ValueError(f"unknown sandbox mechanism: {mechanism!r}")
 
 
@@ -725,8 +774,11 @@ def policy_for(
     net_ports: tuple[int, ...] = netpolicy.BASE_PORTS,
     net_loopback_ports: tuple[int, ...] = (),
     net_port_ranges: tuple[tuple[int, int], ...] = (),
+    net_listen_ports: tuple[int, ...] = (),
     mask_paths: tuple[str, ...] = (),
     mask_keep: tuple[str, ...] = (),
+    allow_udp: bool = False,
+    netns_proxy: bool = False,
 ) -> SandboxPolicy:
     """Build a policy for one friend.
 
@@ -822,6 +874,9 @@ def policy_for(
         net_ports=tuple(sorted(set(net_ports))),
         net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
         net_port_ranges=tuple(sorted(set(net_port_ranges))),
+        net_listen_ports=tuple(sorted(set(net_listen_ports))),
+        allow_udp=allow_udp,
+        netns_proxy=netns_proxy,
         # Resolved for SBPL, like every other path; mask_argv skips links.
         mask_paths=tuple(
             Path(p).resolve() if not Path(p).is_symlink() else Path(p) for p in mask_paths

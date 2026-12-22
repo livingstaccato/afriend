@@ -64,30 +64,27 @@ def _claim() -> Claim:
 
 
 def _spawn(claim_id: str) -> SpawnResult:
+    payload = {
+        "verdicts": [
+            {
+                "claim_id": claim_id,
+                "verdict": "upheld",
+                "confidence": "high",
+                "evidence_assessment": "confirmed",
+                "reasoning": "checked it",
+                "counter_evidence": None,
+                "amended_claim": None,
+            }
+        ]
+    }
     return SpawnResult(
         argv=["fake"],
         exit_code=0,
-        stdout="captured",
+        stdout=json.dumps(payload),
         stderr="",
         duration_s=0.1,
         timed_out=False,
-        result=NormalizeResult(
-            {
-                "verdicts": [
-                    {
-                        "claim_id": claim_id,
-                        "verdict": "upheld",
-                        "confidence": "high",
-                        "evidence_assessment": "verified",
-                        "reasoning": "checked it",
-                        "counter_evidence": None,
-                        "amended_claim": None,
-                    }
-                ]
-            },
-            [],
-            True,
-        ),
+        result=NormalizeResult(payload, [], True),
         failure_reason=None,
         orphans_suspected=False,
     )

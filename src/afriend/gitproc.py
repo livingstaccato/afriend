@@ -62,11 +62,11 @@ _POLL_S = 0.05
 if sys.platform == "win32":
     from . import wingroup
 
-    _CREATIONFLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
+    NEW_GROUP_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
 else:
     from .procgroup import KILL_GRACE_SECONDS, _terminate_group
 
-    _CREATIONFLAGS = 0
+    NEW_GROUP_FLAGS = 0
 
 
 class SetupDeadline:
@@ -101,7 +101,7 @@ def round_setup_deadline(budget_s: float | None) -> SetupDeadline:
     return SetupDeadline(min(SETUP_GIT_TIMEOUT_S, float(budget_s)))
 
 
-def _reap(process: subprocess.Popen[bytes]) -> None:
+def reap_tree(process: subprocess.Popen[bytes]) -> None:
     """Terminate git and everything it started, then drain its pipes."""
     if sys.platform == "win32":
         wingroup.taskkill_tree(process.pid, timeout=5)
@@ -161,7 +161,7 @@ def run_git_bytes(
         stderr=subprocess.PIPE,
         env=childenv.protect_executable_search(os.environ if env is None else env),
         start_new_session=True,
-        creationflags=_CREATIONFLAGS,
+        creationflags=NEW_GROUP_FLAGS,
     )
     deadline = time.monotonic() + limit
     while True:
@@ -177,6 +177,6 @@ def run_git_bytes(
             reason = f"timed out after {limit:g}s"
         else:
             continue
-        _reap(process)
+        reap_tree(process)
         raise AfError(f"git {' '.join(args)} {reason}")
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)

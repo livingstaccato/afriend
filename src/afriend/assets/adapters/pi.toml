@@ -254,3 +254,34 @@ cache_read = ["message.usage.cacheRead"]
 output = ["message.usage.output"]
 reasoning = ["message.usage.reasoning"]
 count_turns = true
+
+# Per-round controls (#20; see roundcontrols.py). Measured 2026-12-20 with
+# pi 1.4.0 on Verda (kimi-k3-1-pro, glm-5-4), every number in
+# references/modes.md "Per-round cost controls":
+#
+#   critique_tool_budget (unset)  Off by default: a review explores as far as
+#     it needs to. Opt in per run or profile with --critique-tool-budget 8.
+#     pi has no turn or tool-call cap, and its critique
+#     input tracks turns. Reviewing a 127 KB diff in repo scope, kimi read for
+#     45 turns, used 4.57M input tokens and timed out with no answer; asked for
+#     at most 8 tool calls, the same review took 4 to 6 turns and 0.17 to 0.19M
+#     tokens and answered (both friends: -89% tokens, 0 of 2 timeouts against
+#     1 of 2). Friend-eval recall held at 5 of 21 against a baseline mean of
+#     5.25, but the eval gives a friend nothing to explore, and on the 127 KB diff
+#     the budgeted friends raised 5 and 4 findings against 5 and 7 unbudgeted.
+#     Prompt guidance, not enforcement: each row's `turns` shows it held.
+#
+#   judging_effort (unset)    `low` cut glm-5-4's judging output by 85% per
+#     verdict with verdicts unchanged on 20 of 21 paired claims, but pi runs
+#     kimi-k3-1-pro at `off` whatever it is asked (its catalog entry says
+#     thinking: no), so whole runs saved about 5% -- under the 20% bar for a
+#     default. Opt in per run or profile with --judging-effort low.
+
+# The model pi names on every `turn_end`, as omp does: `message.model`
+# ("kimi-k3-1-pro" under provider "verda"; tests/fixtures/
+# pi_turn_end_model.ndjson, trimmed from a real run). The provider prefix a
+# roster requests (`verda/kimi-k3-1-pro`) is not part of it.
+[reported_model]
+match_field = "type"
+match = "turn_end"
+paths = ["message.model"]

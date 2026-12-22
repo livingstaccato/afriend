@@ -14,7 +14,10 @@ afriend doctor
 Explain effective provider states: `ready`, `reachable-unconfigured`,
 `unavailable`, `disabled`, `host-excluded`, and `policy-blocked`. Disabled
 providers are not probed. `afriend doctor` is not run inspection: doctor is
-readiness only. When the user supplies a named run ID or path, inspect it with:
+readiness only. `afriend skills` reports, read-only, which afriend skills
+each host harness loads, their version and source; changing them is
+afriend:configure's `afriend skills update`. When the user supplies a named run
+ID or path, inspect it with:
 
 ```bash
 afriend status <run-id-or-path>
@@ -25,16 +28,21 @@ afriend status <run-id-or-path> --json
 The default run root is
 `${XDG_STATE_HOME:-~/.local/state}/afriend/runs/<run-id>`; use
 `--out` for a run written elsewhere. Status reports lifecycle state, mode,
-scope, profile, per-friend completion/failure, current round, claims,
-downgrades, and a next action. `--watch` renders only new lifecycle events
+scope, profile, per-friend completion/failure (with `reported_model=` when the
+friend's CLI named a model in its own output -- what the CLI said, not proof of
+the backend model), current round, claims, downgrades, and a next action. `--watch` renders only new lifecycle events
 until the terminal event and tolerates a partially written final event.
 A run whose writer died before its terminal event (nothing holds its
 `.lock`) is reported `interrupted`, and `--watch` on it exits 1 instead of
 waiting forever. Its next action is `resume` only when its `run.json` holds a
 checkpoint `afriend run --resume` accepts (a halt, or a response being
 applied); a run that died mid-round has none, so its next action is `retry`:
-run the review again (`afriend doctor --gc` removes the abandoned run). It
-falls back to `run.json` and `claims.jsonl` for what can still be
+run the review again (`afriend doctor --gc` removes the abandoned run). A
+run a ceiling or a signal stopped is final too, because `afriend run --resume`
+refuses it: its next action is `retry`, and `next_step` says what works
+instead -- a new run with a higher `--max-calls`, `--max-wall-clock`,
+`--max-tokens` (or none) or `--max-loop-iterations`, naming the value it
+stopped at, or after a signal the same review again. It falls back to `run.json` and `claims.jsonl` for what can still be
 summarized when a run has no events; it never invents a run identity or
 reads a report as lifecycle evidence.
 

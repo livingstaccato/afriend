@@ -130,7 +130,7 @@ class ProviderRuntime:
         stdout: str,
         host_env: Mapping[str, str],
     ) -> str:
-        """Usage events the CLI kept outside its stdout; read before cleanup."""
+        """Events the CLI kept outside its stdout (kimi usage, codex model); read before cleanup."""
         del setup, stdout, host_env
         return ""
 
@@ -258,6 +258,23 @@ class CodexRuntime(ProviderRuntime):
                 setup.seeded_home.parent,
                 cli_homes.codex_source_home(host_env),
             )
+
+    def usage_log(
+        self,
+        setup: ConfinedSetup | None,
+        stdout: str,
+        host_env: Mapping[str, str],
+    ) -> str:
+        # codex's stdout names no model; its rollout does (reportedmodel.py).
+        # Confined, the rollout is in the per-run home cleanup removes next.
+        try:
+            if setup is not None and setup.seeded_home is not None:
+                home = setup.seeded_home
+            else:
+                home = cli_homes.codex_source_home(host_env)
+            return sessionusage.codex_model_log(home, stdout)
+        except (OSError, ValueError, RuntimeError):
+            return ""
 
     def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:
         if setup.seeded_home is None:

@@ -118,3 +118,18 @@ def test_the_cases_select_a_skill_the_way_claude_code_does():
 
     assert selectors
     assert all("/afriend:" in text and "$afriend:" not in text for text in selectors)
+
+
+def test_slash_selector_cases_are_not_graded_on_a_skill_tool_call():
+    """Claude Code expands a typed `/afriend:status` itself, so the run never
+    calls the Skill tool. The first live run of these cases (#21) scored all
+    seven 0.00 on `tool_used: Skill` while each had loaded and followed the
+    right skill, and that non-zero exit stopped `make eval-claude` before the
+    checker that can see the selection ever ran."""
+    for prompt in M.CASES.glob("*/prompt.md"):
+        if "/afriend:" not in prompt.read_text():
+            continue
+        graders = list((prompt.parent / "graders").glob("*.md"))
+        assert graders, prompt.parent.name
+        for grader in graders:
+            assert "type: tool_used" not in grader.read_text(), grader

@@ -9,7 +9,7 @@ import sys
 import time
 from typing import Any, NamedTuple
 
-from .. import egresshint
+from .. import egresshint, reportedmodel, stopadvice
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
@@ -454,6 +454,7 @@ def _metadata_rows(meta: dict[str, Any], rows: dict[str, dict[str, object]]) -> 
             "scope": scope,
             "round": round_no,
             "status": status,
+            **reportedmodel.status_fields(entry),
         }
         # Validated digits only; a hand-edited value is dropped, not shown.
         blocked = egresshint.recorded(entry)
@@ -475,8 +476,7 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
         provider = payload["provider"]
         round_no = payload["round"]
         event_status = payload["status"]
-        assert isinstance(name, str)
-        assert isinstance(provider, str)
+        assert isinstance(name, str) and isinstance(provider, str)
         assert isinstance(round_no, int)
         assert isinstance(event_status, str)
         row = rows.setdefault(
@@ -588,6 +588,9 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(started.payload.get("profile"), str):
             profile = started.payload["profile"]
     state, outcome, reported_action = _state(meta, events)
+    # A ceiling or signal stop is final, whatever its event said: `retry`,
+    # and what to run instead.
+    reported_action, next_step = stopadvice.status_next(meta, reported_action)
     if state == "live" and not _writer_alive(run_dir, root=root):
         # The writer holds .lock for its whole lifetime and the OS drops it on
         # any exit, SIGKILL included: unfinished events without a holder mean
@@ -635,6 +638,8 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         if isinstance(downgrades, list) and all(isinstance(item, str) for item in downgrades)
         else [],
         "next_action": _next_action(state, reported_action, mode=mode, claims=claims),
+        # A sentence for the next action when it needs more than its name.
+        "next_step": next_step,
     }
 
 
@@ -735,6 +740,7 @@ def _render(summary: dict[str, object]) -> str:
             detail = "; ".join(rendered_findings) if rendered_findings else "none"
             lines.append(f"final findings: {detail}  unresolved={unresolved}")
     lines.append(f"next: {summary['next_action']}")
+    lines.extend(stopadvice.step_lines(summary))
     rounds = summary["rounds"]
     if isinstance(rounds, dict):
         lines.append(f"rounds: current={rounds['current']} final={rounds['final']}")
@@ -754,7 +760,7 @@ def _render(summary: dict[str, object]) -> str:
             if isinstance(row, dict) and isinstance(row.get("status"), str):
                 lines.append(
                     f"friend: {row['name']} {row['status']} "
-                    f"scope={row['scope']} round={row['round']}"
+                    f"scope={row['scope']} round={row['round']}{reportedmodel.status_suffix(row)}"
                 )
                 blocked = row.get("blocked_ports")
                 if isinstance(blocked, list) and blocked:

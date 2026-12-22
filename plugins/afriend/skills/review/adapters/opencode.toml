@@ -1,26 +1,30 @@
 name = "opencode"
 binary = "opencode"
-base_argv = ["run", "--standalone", "--format", "json"]
-# --standalone runs a private in-process server instead of the shared
-# background service. Without it, a confined friend that cannot see the host's
-# background service tries to start its own on the same fixed port and collides
-# with any opencode the operator already has running ("Managed service port N
-# is already in use"). --standalone makes each dispatch self-contained.
-# Verified against opencode 2.1.4: --standalone emits the same NDJSON event
-# types as the shared-service path (step_start, text, etc.).
+base_argv = ["run", "--format", "json"]
+# `run` talks to a server. Neither the operator's shared background service
+# (a confined friend cannot see it, and a run must not depend on it) nor
+# `--standalone` (it starts `serve --stdio --port 0`: a RANDOM port, so a
+# confined friend needed the kernel's whole ephemeral range -- see #16).
+# afriend starts the server itself on a loopback port it chose and appends
+# `--server <url>` (the [server] table below, and cliserver.py).
 # Verified against `opencode run --format json` with the prompt piped: it
 # reads stdin and emits its usual NDJSON. argv was the E2BIG exposure issue
 # #4 documented for claude -- Linux caps a single argument near 128KB, and a
 # composed review context passes that easily.
 prompt_mode = "stdin"
 readonly_argv = []
-# Output schema: not reachable through `opencode run`. opencode 2.5.1's
-# session API does define one -- its bundle declares `OutputFormatJsonSchema`
-# ({type: "json_schema", schema, retryCount}) and a `StructuredOutputError`
-# -- but `opencode run --help` exposes no flag that sets it, so using it would
-# mean driving `opencode serve` over HTTP: a different transport, not an
-# adapter flag. The schema reaches opencode only in its prompt, recorded
-# `prompt-only`.
+# Output schema: not reachable, through `opencode run` or its server.
+# `opencode run --help` (2.5.1) has no schema flag. The server's HTTP API
+# was checked too, since afriend now starts that server itself: its
+# /openapi.json (opencode HttpApi, captured 2026-12-20) gives
+# `POST /api/session/{id}/prompt` a body of only id, text, files, agents,
+# skills, metadata, delivery and resume; `POST /api/session/{id}/generate`
+# and `/api/experimental/generate/text` take only a prompt (and a model).
+# No route takes an output format. The binary still carries
+# `OutputFormatJsonSchema` and `StructuredOutputError`, but only as
+# `SessionV1.*` schema names, and the v1 routes are not served (`POST
+# /session` answers 405; a GET falls through to the web UI). So the schema
+# reaches opencode only in its prompt, recorded `prompt-only`.
 schema_flag = ""
 model_flag = "--model"
 models_argv = ["models"]
@@ -135,11 +139,13 @@ field = "error.message"
 # limits exposure: the operator's session state, auth tokens, and other
 # files under ~/.local/share/opencode stay read-only. HOME is passed
 # through unchanged (childenv.py does not redirect it). opencode v2.1.4
-# has no --no-session flag, but --standalone (in base_argv) runs a private
-# in-process server that does not persist sessions to the operator's
-# ~/.local/share/opencode/sessions/ — verified: zero session files after
-# a standalone run. The narrow write grant for the log dir is the only
-# remaining host-path exposure.
+# had no --no-session flag, but its --standalone private server did not
+# persist sessions to the operator's ~/.local/share/opencode/sessions/ --
+# verified then: zero session files after a standalone run. The server
+# afriend now starts is that same `serve --stdio` launch, confined the same
+# way, so the operator's opencode data directory stays read-only to it. The
+# narrow write grant for the log dir is the only remaining host-path
+# exposure.
 # ~/.config/opencode is read only when the friend was GRANTED external tools;
 # denied, it gets a private copy of the provider settings instead (see the
 # authority note above and providerruntime.OpenCodeRuntime).
@@ -156,13 +162,18 @@ read = [
 write = [
   "~/.local/share/opencode/log",
 ]
-# `run --standalone` starts a private server on a random 127.0.0.1 port and
-# talks to it over TCP. Under the Linux Landlock port filter that connect
-# failed (opencode 2.5.1: "Transport: EACCES", strace showed EACCES on
-# 127.0.0.1:<ephemeral>), so this admits the kernel's ephemeral port range for
-# opencode only. Ports below it -- cloud metadata on 80, SSH, databases, dev
-# servers -- stay closed, and abstract UNIX sockets stay scoped.
-loopback_ephemeral_ports = true
+
+# The server afriend starts for `run` (cliserver.py). It is opencode's own
+# `--standalone` launch -- `serve --stdio`, password in OPENCODE_PASSWORD --
+# with the port chosen by afriend rather than 0, so the sandbox admits that
+# one port and no range. The server runs the model's tools, so it gets the
+# friend's environment and OS policy. Measured on 2.5.1: ready line
+# {"url":"http://127.0.0.1:<port>"} on stdout, exit on stdin close, 401 for a
+# wrong password, and the password removed from its own environment.
+[server]
+argv = ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "{port}"]
+attach_argv = ["--server", "{url}"]
+password_env = "OPENCODE_PASSWORD"
 
 
 
@@ -252,3 +263,9 @@ input = ["part.tokens.input", "part.tokens.cache.read", "part.tokens.cache.write
 cache_read = ["part.tokens.cache.read"]
 output = ["part.tokens.output", "part.tokens.reasoning"]
 reasoning = ["part.tokens.reasoning"]
+
+# None of the 90 opencode runs in the author's run store names a model in
+# `run --format json` output: its step_start/text/step_finish events carry
+# session, message and part ids, tokens and cost, never a model or provider id.
+[reported_model]
+unavailable = "opencode's --format json output names no model"

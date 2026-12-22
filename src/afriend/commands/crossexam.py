@@ -32,6 +32,7 @@ from ..rounds import dispatch_round
 from ..runstore import RunStore
 from .crossexam_phases import (
     _apply_round_results,
+    _charge_recovered,
     _prepare_and_dispatch_judges,
     _recover_round_state,
     _seed_outcome,
@@ -151,6 +152,10 @@ def run_rounds(
         ]
         if not contested:
             break
+        # Charge this block's judging rows so far, then disable any friend
+        # that has used its per-friend token cap before judges are chosen.
+        budget.tokens.spend(outcome.friends_meta)
+        budget.tokens.disable_capped(specs, tracker)
 
         recovery = _recover_round_state(
             outcome=outcome,
@@ -167,6 +172,9 @@ def run_rounds(
             announced=announced,
             durable_verdicts=durable_verdicts,
             seeded=seeded,
+        )
+        _charge_recovered(
+            outcome, recovery, specs, store, round_no, budget, tracker, announced, durable_verdicts
         )
 
         if not recovery.judge_specs:

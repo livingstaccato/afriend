@@ -24,6 +24,8 @@ from .. import (
     providerconfig,
     rosterfile,
     sandbox,
+    skillsync,
+    tokenbudget,
     worktreeledger,
 )
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
@@ -227,6 +229,9 @@ def _network(policy: providerconfig.ProviderPolicy) -> dict[str, Any]:
     ports configured for it (`run --allow-port` adds more per run)."""
     return {
         "egress": netpolicy.egress_for(sandbox.detect()),
+        # What the Linux launcher's seccomp filter does to non-TCP sockets of
+        # a friend whose resolver can use TCP; null off bwrap.
+        "non_tcp": netpolicy.non_tcp_for(sandbox.detect()),
         "base_ports": list(netpolicy.BASE_PORTS),
         "default_ports": list(policy.default_ports),
         "provider_ports": {
@@ -306,10 +311,25 @@ def _run_args(profile: str | None, mode: str | None) -> argparse.Namespace:
     return build_parser().parse_args(argv)
 
 
+def _token_budget(
+    args: argparse.Namespace, policy: providerconfig.ProviderPolicy
+) -> dict[str, Any]:
+    """The token budget the run would carry: flag, profile, then user config."""
+    tokenbudget.resolve_run_budget(args, policy)
+    caps = dict(getattr(args, "provider_max_tokens", None) or {})
+    return {
+        "max_tokens": args.max_tokens,
+        "source": args.max_tokens_source,
+        "provider_caps": caps,
+        "summary": tokenbudget.describe_budget(args.max_tokens, args.max_tokens_source, caps),
+    }
+
+
 def _run_check(
     registry: dict[str, Adapter],
     profile: str | None = None,
     mode: str | None = None,
+    policy: providerconfig.ProviderPolicy | None = None,
 ) -> dict[str, Any]:
     """What `afriend run ARTIFACT [--profile NAME] [--mode MODE]` would do
     with its roster here.
@@ -339,6 +359,7 @@ def _run_check(
             "friends": [],
             "refusal": str(exc),
             "downgrades": downgrades,
+            "token_budget": None,
         }
     return {
         "ok": True,
@@ -349,6 +370,7 @@ def _run_check(
         "friends": [spec.name for spec in specs],
         "refusal": None,
         "downgrades": downgrades,
+        "token_budget": _token_budget(args, policy or providerconfig.load(registry)),
     }
 
 
@@ -404,7 +426,7 @@ def survey(args: argparse.Namespace) -> dict[str, Any]:
         "host_only_fallback_blocked": host_only_blocked,
         "network": _network(policy),
         "run_check": _run_check(
-            registry, getattr(args, "profile", None), getattr(args, "mode", None)
+            registry, getattr(args, "profile", None), getattr(args, "mode", None), policy
         ),
     }
 
@@ -422,6 +444,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if getattr(args, "gc", False):
         root = Path(args.out) if getattr(args, "out", None) else default_root()
         _count, collected = _gc(root, residue)
+    # Asks each host harness which afriend skills it loads (`afriend skills`);
+    # None when AFRIEND_SKILLS_CHECK=0 or the check itself failed.
+    skills_behind = skillsync.check_behind(os.environ)
 
     if getattr(args, "json", False):
         print(
@@ -435,6 +460,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "host_only_fallback_blocked": host_only_blocked,
                     "network": network,
                     "run_check": run_check,
+                    "skills_behind": skills_behind,
                 },
                 indent=2,
                 sort_keys=True,
@@ -456,7 +482,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f" {name}:+{','.join(map(str, value))}"
             for name, value in network["provider_ports"].items()
         )
-        print(f"network: egress={network['egress']} ports={ports}{extra}")
+        non_tcp = f" non_tcp={network['non_tcp']}" if network["non_tcp"] else ""
+        print(f"network: egress={network['egress']}{non_tcp} ports={ports}{extra}")
         if host_only_blocked is not None:
             print(f"host-only: no fallback: {host_only_blocked}")
         if host_only is not None:
@@ -476,6 +503,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         else:
             print(f"run: {command} here would refuse ({where}): {run_check['refusal']}")
+        if run_check.get("token_budget"):
+            print(f"budget: {run_check['token_budget']['summary']}")
+        skills_line = skillsync.behind_line(skills_behind or [])
+        if skills_line:
+            print(skills_line)
         for name in collected:
             print(f"collected abandoned run: {name}", file=sys.stderr)
         for item in residue:

@@ -10,7 +10,7 @@ definition of the persisted metadata contract.
 from collections.abc import Mapping
 from typing import Any
 
-from . import egresshint
+from . import egresshint, netpolicy
 from .adapters import MODEL_SOURCES
 from .cliargs import MERGE_CHOICES, RUN_MODES
 from .dispatch import STDERR_TAIL_CHARS, _stderr_tail, failure_summary
@@ -19,6 +19,7 @@ from .guarantees import row_error as guarantees_row_error
 from .outcomes import MAX_JSON_SAFE_INTEGER
 from .presets import PRESETS
 from .readiness import can_be_host_provider
+from .reportedmodel import row_error as reported_model_error
 from .trust import validate_roster_entry
 from .usage import row_usage_error
 from .workspaceassets import normalize_workspace_asset_audits
@@ -58,6 +59,14 @@ _RESUMABLE_ARGS = (
     "require_friends",
     "keep",
     "qualification_policy",
+    "judging_effort",
+    "critique_tool_budget",
+    # The token budget (#22), frozen with its source and the per-provider caps
+    # user configuration held at the start: a resume keeps the budget the
+    # run began under rather than re-reading configuration mid-run.
+    "max_tokens",
+    "max_tokens_source",
+    "provider_max_tokens",
 )
 
 # Invocation-local authority grants are recorded for audit and continuity,
@@ -80,6 +89,8 @@ _OPTIONAL_STRINGS = {
     "effort",
     "roster",
     "qualification_policy",
+    "judging_effort",
+    "max_tokens_source",
 }
 _STRING_SETTINGS = {"mode", "merge"}
 _BOOL_SETTINGS = {"attributed", "keep"}
@@ -89,6 +100,8 @@ _OPTIONAL_INTS = {
     "max_friends",
     "max_calls",
     "require_friends",
+    "critique_tool_budget",
+    "max_tokens",
 }
 _INT_SETTINGS = {
     "timeout",
@@ -142,6 +155,17 @@ def _validate_saved_setting(name: str, value: object) -> None:
     ):
         raise _resume_type_error(name, value)
     if name in _INT_SETTINGS and (isinstance(value, bool) or not isinstance(value, int)):
+        raise _resume_type_error(name, value)
+    if (
+        name == "provider_max_tokens"
+        and value is not None
+        and (
+            not isinstance(value, dict)
+            or not all(
+                isinstance(key, str) and type(cap) is int and cap > 0 for key, cap in value.items()
+            )
+        )
+    ):
         raise _resume_type_error(name, value)
     choices: tuple[str, ...] | None = None
     if name == "mode":
@@ -478,6 +502,9 @@ def normalize_friend_rows(
             for span in spans
         ):
             raise _friend_error(index, "allowed_port_ranges must be a list of [low, high]")
+        non_tcp = row.get("non_tcp_egress", netpolicy.NON_TCP_UNFILTERED)
+        if type(non_tcp) is not str or non_tcp not in netpolicy.NON_TCP_VALUES:
+            raise _friend_error(index, "non_tcp_egress is not a recorded non-TCP filter")
         blocked_error = egresshint.check_recorded(row)
         if blocked_error is not None:
             raise _friend_error(index, blocked_error)
@@ -486,7 +513,7 @@ def normalize_friend_rows(
             if type(item) is not list or any(type(entry) is not str for entry in item):
                 raise _friend_error(index, f"{field} must be a list of strings")
         # Optional: rows written before #6 recorded no usage, and must load.
-        usage_error = row_usage_error(row) or guarantees_row_error(row)
+        usage_error = row_usage_error(row) or guarantees_row_error(row) or reported_model_error(row)
         if usage_error is not None:
             raise _friend_error(index, usage_error)
         if "workspace_assets" in row:

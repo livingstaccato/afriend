@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4055-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4496-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -65,6 +65,20 @@ A plain `afriend run FILE` here would use:
 For the full detail, `afriend doctor` reports each provider's effective readiness (`ready`,
 `reachable-unconfigured`, `unavailable`, `disabled`, `host-excluded`,
 `policy-blocked`) and what controls it can genuinely enforce.
+
+**Upgrading.** The CLI and the skills a host harness loads are installed
+separately. After `uv tool upgrade afriend`, bring every host that already has
+afriend to the same version from the CLI's own copy:
+
+```bash
+afriend skills                    # each host: installed?, version, where it loads from
+afriend skills update --dry-run   # every command and file change, none run
+afriend skills update             # refresh hosts that already have afriend
+```
+
+It never installs into a host that lacks afriend. A host loading from a git
+checkout is left alone until you pass `--migrate`. `afriend doctor` and bare
+`afriend` print one line when an installed host is behind the CLI.
 
 <details>
 <summary>Other install methods &amp; platform notes</summary>
@@ -202,6 +216,14 @@ because the levels depend on the model. `afriend doctor` shows all three, and
 each run's `report.md` has an **Output guarantees** table saying what every
 friend actually had.
 
+**Reported model.** Beside the model afriend asked for, `report.md`'s friends
+table shows the model each CLI named in its own output (`CLI default → reported
+gemini-4-neon`), and findings and verdicts are attributed with it
+(`omp/security (gemini-4-neon)`). It is what the CLI said, not proof of the
+backend model that answered. claude, omp, pi, kimi (from its session log),
+ollama and codex (from the session rollout it writes under its per-run
+`CODEX_HOME`) name one; opencode and agy print none, shown as `not reported`.
+
 <details>
 <summary>Per-provider setup &amp; security notes (Antigravity, OpenCode, Kimi Code, oh-my-pi)</summary>
 
@@ -231,6 +253,10 @@ configuration started. That makes its external tools `denied` without a
 grant. OpenCode always loads a system-wide config directory (`/etc/opencode`,
 macOS `/Library/Application Support/opencode`); the OS sandbox masks it, and
 without a sandbox a non-empty one there means OpenCode needs a grant again.
+afriend also starts OpenCode's server itself (`opencode serve --stdio`) on a
+loopback port it chooses and runs `opencode run --server` against it, under
+the same sandbox, so a confined OpenCode is admitted that one port rather than
+the kernel's ephemeral range.
 
 **Kimi Code (`kimi`):** Install `@moonshot-ai/kimi-code` (Node 22.19+) and
 log in with `kimi` → `/login`, or configure an OpenAI-compatible provider in
@@ -421,16 +447,34 @@ cross-provider` (two independent non-host friends from distinct provider
 families), with explicit alternatives `distinct-sessions` and
 `distinct-models`.
 
-**Installing the plugin:** The skill payload ships inside the Python wheel and
-is mirrored under [`plugins/`](plugins/) for host loaders:
+**Installing the plugin:** The skill payload ships inside the Python wheel,
+manifests included, and is mirrored under [`plugins/`](plugins/) for host
+loaders. `afriend skills update` writes the installed CLI's copy to
+`$XDG_DATA_HOME/afriend/plugins/current` (default
+`~/.local/share/afriend/plugins/current`); the first install into a host is
+yours to make, from there or from a checkout:
 
 ```bash
 # Claude Code
-/plugin marketplace add /path/to/afriend/plugins
+claude plugin marketplace add ~/.local/share/afriend/plugins/current
+claude plugin install afriend@afriend
+
+# Codex
+codex plugin marketplace add ~/.local/share/afriend/plugins/current
+codex plugin add afriend@afriend
 
 # Kimi Code (then /reload or /new)
-/plugins install /path/to/afriend/plugins/afriend
+/plugins install ~/.local/share/afriend/plugins/current/afriend
 ```
+
+Run `afriend skills update` once first so that directory exists. After that,
+`afriend skills update` keeps each of these hosts on the CLI's version: it
+updates through `claude plugin` and `codex plugin`, replaces Kimi Code's
+managed copy, and refreshes afriend's skill folders for OpenCode
+(`~/.config/opencode/skills`), pi (`~/.pi/agent/skills`) and omp
+(`~/.omp/agent/skills`), linking each to `current` or replacing a copy with a
+fresh one. Each host's outcome is reported, failures included, and `--json`
+prints the same as data.
 
 See [installation and plugin troubleshooting](docs/installation-troubleshooting.md)
 for marketplace verification and recovery.
@@ -519,7 +563,7 @@ transcript-safe triage; `runs list` retains all runs; `runs prune` previews
 terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 `PLAN.md` proposal.
 
-**Exit codes** (there is no `--max-spend-usd`; use `--max-calls`):
+**Exit codes** (there is no `--max-spend-usd`; use `--max-tokens` or `--max-calls`):
 
 | Code | Meaning |
 |---|---|
@@ -528,9 +572,9 @@ terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 | `2` | Usage or validation error |
 | `3` | No usable friends found, or judging qualification policy not met (refused before a run directory) |
 | `10` | `--merge orchestrator` halted waiting for `RESPONSE.json` |
-| `11` | Ceiling reached (`--max-calls`, `--max-wall-clock`, `--max-loop-iterations`) |
+| `11` | Ceiling reached (`--max-calls`, `--max-wall-clock`, `--max-tokens`, `--max-loop-iterations`); cannot be resumed, so start a new run with a higher value |
 | `12` | `--require-friends N` quorum not met |
-| `128+N` | Aborted by signal `N` (isolation torn down, child trees reaped) |
+| `128+N` | Aborted by signal `N` (isolation torn down, child trees reaped); cannot be resumed, so run the review again |
 
 </details>
 
@@ -562,7 +606,8 @@ make diagrams   # re-render docs/architecture/*.puml
 ```
 
 CI runs on **Linux** (Python 3.11–3.13 + real `bwrap` confinement + mutation
-probe), **macOS** (`macos-latest` + real `sandbox-exec`), and **Windows**
+probe), **macOS** (`macos-latest` + real `sandbox-exec`, its containment
+tests required to run), and **Windows**
 (`windows-latest` + native CLI startup matrix). Use `make act-ci` for the
 closest local Linux CI run.
 

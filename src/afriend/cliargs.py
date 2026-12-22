@@ -199,6 +199,21 @@ def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
     # roster entry's own values.
     run_p.add_argument("--model", default=None, help="override every friend's model")
     run_p.add_argument("--effort", default=None, help="override every friend's effort")
+    run_p.add_argument(
+        "--judging-effort",
+        default=None,
+        metavar="LEVEL",
+        action=_ExplicitProfileSettingAction,
+        help="effort for judging rounds only; 'inherit' drops an adapter default",
+    )
+    run_p.add_argument(
+        "--critique-tool-budget",
+        type=int,
+        default=None,
+        metavar="N",
+        action=_ExplicitProfileSettingAction,
+        help="ask critique-round friends for at most N tool calls; 0 drops an adapter default",
+    )
     # Shape discovery without naming individual friends.
     run_p.add_argument(
         "--lens",
@@ -342,6 +357,15 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         type=int,
         default=DEFAULT_MAX_LOOP_ITERATIONS,
         action=_ExplicitProfileSettingAction,
+    )
+    # No default here: unset, a profile's max_tokens applies, then the user
+    # configuration's (`providers set-run-max-tokens`), then none.
+    run_p.add_argument(
+        "--max-tokens",
+        type=int,
+        metavar="N",
+        action=_ExplicitProfileSettingAction,
+        help="no new round past N tokens; spend ending past N stops it (running calls finish)",
     )
 
 
@@ -558,6 +582,19 @@ def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     set_default_ports_p = provider_sub.add_parser("set-default-ports")
     set_default_ports_p.add_argument("ports", metavar="PORTS", help="comma-separated")
     provider_sub.add_parser("clear-default-ports")
+    set_tokens_p = provider_sub.add_parser(
+        "set-max-tokens",
+        help="no new call to NAME once its friends spent N tokens (running calls finish)",
+    )
+    set_tokens_p.add_argument("name", metavar="NAME")
+    set_tokens_p.add_argument("tokens", metavar="N", type=int)
+    provider_sub.add_parser("clear-max-tokens").add_argument("name", metavar="NAME")
+    set_run_tokens_p = provider_sub.add_parser(
+        "set-run-max-tokens",
+        help="every run's --max-tokens unless a flag or profile sets one",
+    )
+    set_run_tokens_p.add_argument("tokens", metavar="N", type=int)
+    provider_sub.add_parser("clear-run-max-tokens")
 
 
 def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
@@ -584,6 +621,9 @@ def _configure_profiles_parser(profiles_p: argparse.ArgumentParser) -> None:
         profile_p.add_argument("--max-calls", type=int, default=None, metavar="N")
         profile_p.add_argument("--max-wall-clock", type=int, default=None, metavar="SECONDS")
         profile_p.add_argument("--max-loop-iterations", type=int, default=None, metavar="N")
+        profile_p.add_argument("--max-tokens", type=int, default=None, metavar="N")
+        profile_p.add_argument("--judging-effort", default=None, metavar="LEVEL")
+        profile_p.add_argument("--critique-tool-budget", type=int, default=None, metavar="N")
         grant_group = profile_p.add_mutually_exclusive_group()
         grant_group.add_argument(
             "--allow-external-tools",
@@ -636,6 +676,24 @@ def _configure_context_parser(context_p: argparse.ArgumentParser) -> None:
     context_compose.add_argument("--json", action="store_true", help="machine-readable output")
 
 
+def _configure_skills_parser(skills_p: argparse.ArgumentParser) -> None:
+    skills_p.add_argument("--json", action="store_true", help="machine-readable output")
+    skills_sub = skills_p.add_subparsers(dest="skills_command", metavar="update")
+    update_p = skills_sub.add_parser(
+        "update",
+        help="refresh hosts that already have afriend from this CLI's own copy",
+    )
+    update_p.add_argument(
+        "--dry-run", action="store_true", help="print every command and file change; run none"
+    )
+    update_p.add_argument(
+        "--migrate",
+        action="store_true",
+        help="also switch hosts that load from a checkout or another source to the CLI's copy",
+    )
+    update_p.add_argument("--json", action="store_true", help="machine-readable output")
+
+
 def _command(sub: Any, name: str) -> argparse.ArgumentParser:
     parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
     return parser
@@ -660,6 +718,7 @@ def build_parser() -> argparse.ArgumentParser:
     _configure_providers_parser(_command(sub, "providers"))
     _configure_profiles_parser(_command(sub, "profiles"))
     _configure_context_parser(_command(sub, "context"))
+    _configure_skills_parser(_command(sub, "skills"))
     return parser
 
 

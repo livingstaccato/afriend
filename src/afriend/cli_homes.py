@@ -28,8 +28,20 @@ CODEX_SEED_FILES = ("auth.json", "config.toml", "credentials.json")
 # root-level files are what earlier agy releases read credentials from.
 # Deliberately NOT copied: conversations, history, brain, MCP and plugin
 # config -- state a friend has no need to see.
+#
+# That measurement passed for the wrong reason (#21). Only HOME was moved, so
+# agy still found the session bus at /run/user/<uid>/bus and read its token
+# from the desktop keyring. Confined there is no bus: agy logs "Using
+# file-based token storage because no D-Bus session bus detected" and, traced
+# under bwrap, opens `antigravity-cli/antigravity-oauth-token` -- which was
+# never seeded, so a confined agy was never signed in. The same `-unified`
+# token copied to that name signs in and refreshes; it stands in when the
+# file-storage name itself is absent (AGY_FILE_TOKEN below).
+AGY_FILE_TOKEN = "antigravity-cli/antigravity-oauth-token"
 AGY_SEED_FILES = (
+    AGY_FILE_TOKEN,
     "antigravity-cli/antigravity-oauth-token-unified",
+    "antigravity-cli/antigravity-oauth-token-unified-session",
     "antigravity-cli/settings.json",
     "antigravity-unified-session",
     "gemini-credentials.json",
@@ -131,6 +143,8 @@ def seed_agy_home(private_root: Path, source: Path) -> Path:
         gemini.mkdir(mode=0o700)
         for name in AGY_SEED_FILES:
             origin = source / name
+            if name == AGY_FILE_TOKEN and not origin.is_file():
+                origin = source / f"{AGY_FILE_TOKEN}-unified"
             if origin.is_file():
                 target = gemini / name
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

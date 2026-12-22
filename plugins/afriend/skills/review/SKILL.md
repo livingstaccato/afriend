@@ -425,6 +425,13 @@ default. A run cancelled by a signal exits `128 + signal number`.
 For `loop`, naturally reaching `--max-loop-iterations` without convergence is
 also a ceiling: it records that stop reason and exits `11`.
 
+Only exit `10` can be resumed. A run stopped at a ceiling (`11`) or by a
+signal is final: `afriend run --resume` refuses it, and its next action is
+`retry`. Offer a new run with a higher value of the flag that stopped it
+(`--max-calls`, `--max-wall-clock`, `--max-tokens` or
+`--max-loop-iterations`), or after a signal the same review again; the stop
+message and `afriend status` name the flag and the value it stopped at.
+
 A `gate` run exits `1` while any claim still needs an answer. Discover the
 unresolved claims, then resolve one at a time:
 

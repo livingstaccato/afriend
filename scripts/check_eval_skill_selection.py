@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sys
 from typing import TypeVar
 
@@ -62,6 +63,66 @@ def skills_invoked(trace: object) -> list[str]:
                 walk(child)
 
     walk(trace)
+    return found
+
+
+_COMMAND_NAME = re.compile(r"<command-name>/([\w.-]+:[\w.-]+)</command-name>")
+_SKILL_BASE = "Base directory for this skill: "
+
+
+def _session_id(records: list[object]) -> str | None:
+    for record in records:
+        if (
+            isinstance(record, dict)
+            and record.get("type") == "system"
+            and record.get("subtype") == "init"
+            and isinstance(record.get("session_id"), str)
+        ):
+            return str(record["session_id"])
+    return None
+
+
+def _user_texts(record: object) -> list[str]:
+    if not isinstance(record, dict) or record.get("type") != "user":
+        return []
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [
+            block["text"]
+            for block in content
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ]
+    return []
+
+
+def slash_selected(trace_path: Path, records: list[object]) -> list[str]:
+    """Skills a slash selector (`/afriend:status`) loaded in this run.
+
+    Claude Code expands a typed `/plugin:skill` itself, so it is never a
+    `Skill` tool call, and the harness's trace.jsonl does not record the user
+    turn at all. The kept session transcript, `<kept>/config/projects/*/
+    <session>.jsonl`, holds both halves: the `<command-name>` record and the
+    skill's own `Base directory for this skill: .../skills/<name>` load. Both
+    must be there and agree: the command line alone proves only what was
+    typed, and an unknown command is echoed the same way while loading nothing.
+    """
+    session = _session_id(records)
+    if session is None:
+        return []
+    found: list[str] = []
+    for transcript in sorted(trace_path.parent.parent.glob(f"config/projects/*/{session}.jsonl")):
+        commands: list[str] = []
+        loaded: set[str] = set()
+        for record in load_trace(transcript):
+            for text in _user_texts(record):
+                commands.extend(_COMMAND_NAME.findall(text))
+                if text.startswith(_SKILL_BASE):
+                    first = text[len(_SKILL_BASE) :].splitlines()[0].strip()
+                    loaded.add(first.rstrip("/").rsplit("/", 1)[-1])
+        found.extend(name for name in commands if name.rsplit(":", 1)[-1] in loaded)
     return found
 
 
@@ -217,7 +278,8 @@ def check(target: Path, expected: dict[str, str] | None = None) -> int:
             # `afriend:status` twice and `afriend:review` once passed.
             for index, trace in enumerate(traces, start=1):
                 runs_read += 1
-                invoked = skills_invoked(load_trace(trace))
+                records = load_trace(trace)
+                invoked = skills_invoked(records) + slash_selected(trace, records)
                 label = f"{case} run {index} of {len(traces)}"
                 if not invoked:
                     failures.append(f"{label}: no Skill invocation in its trace, expected {want}")

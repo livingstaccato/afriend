@@ -243,3 +243,12 @@ input = ["usage.inputOther", "usage.inputCacheRead", "usage.inputCacheCreation"]
 cache_read = ["usage.inputCacheRead"]
 output = ["usage.output"]
 count_turns = true
+
+# kimi's stdout names no model; each `usage.record` line of the session log
+# [usage] already reads carries one (`"model":"kimi-k3-1-pro"`,
+# tests/fixtures/kimi_session_usage.jsonl).
+[reported_model]
+source = "session-log"
+match_field = "type"
+match = "usage.record"
+paths = ["model"]

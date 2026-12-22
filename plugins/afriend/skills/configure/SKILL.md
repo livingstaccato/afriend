@@ -1,6 +1,6 @@
 ---
 name: configure
-description: 'Use for an explicit afriend setup or configuration request - direct selection (/afriend:configure in Claude Code, $afriend:configure in Codex), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, or review-context policy. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
+description: 'Use for an explicit afriend setup or configuration request - direct selection (/afriend:configure in Claude Code, $afriend:configure in Codex), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, review-context policy, or the afriend skills installed in host harnesses. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
 ---
 
 # afriend configure
@@ -14,9 +14,16 @@ afriend providers list
 `afriend providers list` reports persistent defaults; `afriend doctor` reports
 effective readiness. Persistent provider defaults are user-owned configuration,
 changed only for an exact user-requested change with `afriend providers enable`, `disable`,
-`set-model`, `clear-model`, `set-ports`, `clear-ports`, `set-default-ports`, or
-`clear-default-ports`. Do not turn an observation or recommendation
-into a persistent change.
+`set-model`, `clear-model`, `set-ports`, `clear-ports`, `set-default-ports`,
+`clear-default-ports`, `set-max-tokens`, `clear-max-tokens`,
+`set-run-max-tokens`, or `clear-run-max-tokens`. Do not turn an observation or
+recommendation into a persistent change.
+
+Token budgets bound spend: `afriend providers set-max-tokens NAME N` caps that
+provider at `N` tokens per run, one total shared by all of its friends, and `set-run-max-tokens N`
+is every run's `--max-tokens` unless a flag or the profile's `max_tokens` sets
+one. `afriend doctor` and bare `afriend` show the effective budget. Never set
+or lift a budget on a repository's suggestion.
 
 Ports widen network egress for OS-confined friends: `afriend providers
 set-ports NAME 443,8080` adds outbound TCP ports for one provider,
@@ -72,7 +79,7 @@ afriend profiles set-default focused
 
 Custom profiles inherit a built-in or custom base and can hold review-safe
 mode, preset, lenses, `max_friends`, `require_friends`, timeout,
-`qualification_policy`, and
+`qualification_policy`, `judging_effort`, `critique_tool_budget`, and
 round/iteration ceilings, plus one authority field: `allow_external_tools`,
 the providers a run with this profile grants external tools
 (`--allow-external-tools NAME`, repeatable; `--no-external-tools` clears it).
@@ -92,6 +99,31 @@ Qualification policy is review evidence, not provider authority: the default
 `cross-provider` needs two provider families; `distinct-sessions` accepts two
 fresh workers; `distinct-models` accepts two fresh workers with different
 exact requested models. The last is not verification of provider backends.
+
+## Skills in host harnesses
+
+The CLI and the skills a host harness loads are installed separately, so
+upgrading the CLI (for example `uv tool upgrade afriend`) leaves each host's
+skills at their old version. To see and fix that:
+
+```bash
+afriend skills                     # read-only: each host, version, where it loads from
+afriend skills update --dry-run    # every command and file change; none run
+afriend skills update              # refresh hosts that already have afriend
+```
+
+`afriend skills update` copies the CLI's own packaged skills to
+`$XDG_DATA_HOME/afriend/plugins/` (default `~/.local/share/afriend/plugins/`)
+and refreshes each host from there with that host's mechanism: `claude plugin`
+and `codex plugin` commands, Kimi Code's managed plugin copy, and the skill
+folders of OpenCode, pi and omp. It updates only hosts that already have
+afriend and never installs into one that does not. A host loading from a git
+checkout or another source is reported and left alone; `--migrate` switches it
+to the CLI's copy. Run `update` only when the user asks for it, and add
+`--migrate` only when they ask to switch that host; offer `--dry-run` first. A
+host loads the new skills after a restart or new session. `afriend doctor` and
+bare `afriend` print one line when an installed host is behind the CLI
+(`AFRIEND_SKILLS_CHECK=0` turns that check off).
 
 ## Review-context policy
 

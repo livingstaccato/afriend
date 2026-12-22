@@ -1,8 +1,9 @@
 """Marks applied by rule rather than written on every test.
 
 `e2e` follows the file name, so a new end-to-end file is marked without anyone
-remembering to. `posix_only` / `windows_only` carry their reason and become a
-skip on the other platform here, in one place, instead of a `skipif` per test.
+remembering to. `posix_only` / `windows_only` / `darwin_only` carry their reason
+and become a skip on the other platforms here, in one place, instead of a
+`skipif` per test.
 """
 
 from collections.abc import Iterable
@@ -12,7 +13,7 @@ import pytest
 
 E2E_PREFIX = "test_run_end_to_end_"
 E2E_SUFFIX = "_e2e.py"
-PLATFORM_MARKS = ("posix_only", "windows_only")
+PLATFORM_MARKS = ("posix_only", "windows_only", "darwin_only")
 
 
 def is_e2e(path: Path) -> bool:
@@ -23,8 +24,12 @@ def platform_skip_reason(name: str, reason: str | None, platform: str) -> str | 
     """The reason to skip a test marked `name` on `platform`, or None to run it."""
     if not reason:
         raise pytest.UsageError(f"@pytest.mark.{name} needs reason=...")
-    windows = platform == "win32"
-    skipped = windows if name == "posix_only" else not windows
+    if name == "posix_only":
+        skipped = platform == "win32"
+    elif name == "windows_only":
+        skipped = platform != "win32"
+    else:
+        skipped = platform != "darwin"
     return reason if skipped else None
 
 

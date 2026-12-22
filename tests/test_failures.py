@@ -7,9 +7,12 @@ repeat detection merely disables one friend, so it is allowed to infer.
 
 from pathlib import Path
 
+import pytest
+
 from afriend import failures
-from afriend.adapters import Adapter, AuthMarkers
+from afriend.adapters import Adapter, AuthMarkers, load_adapters
 from afriend.normalize import NormalizeResult
+from afriend.paths import ADAPTER_DIR
 from afriend.spawn import SpawnResult
 
 
@@ -315,3 +318,85 @@ def test_an_ordinary_opencode_error_is_not_an_auth_failure():
     result = NormalizeResult(payload=_opencode_payload("UnknownError"), errors=[], succeeded=False)
     cast = dataclasses.replace(outcome(exit_code=1), result=result)
     assert failures.classify(cast, _opencode()) != failures.AUTH
+
+
+# --- A CLI's own deadline (#21) ----------------------------------------
+
+
+def _late(duration_s, reason="exit 1", payload=None):
+    result = outcome(reason=reason, payload=payload)
+    result.duration_s = duration_s
+    return result
+
+
+def test_a_failure_at_the_clis_own_deadline_is_reported_as_a_timeout():
+    """omp ran 902 s under `--max-time 900s`, aborted its last turn with
+    "Deadline exceeded" and exited 1. afriend said `failed: exit 1` and
+    nothing else, which read as a crash. The CLI's clock starts after
+    afriend's, so a failure at or past the deadline afriend handed it is
+    that deadline firing."""
+    late = _late(902.25)
+    late.provider_error = "Deadline exceeded"
+    marked = failures.own_deadline(late, "--max-time", 900, "Deadline exceeded")
+
+    assert marked.timed_out is True
+    assert marked.failure_reason is not None
+    assert marked.failure_reason.startswith("timeout: ")
+    assert "--max-time 900s" in marked.failure_reason
+    assert "--timeout" in marked.failure_reason
+
+
+def test_an_early_failure_keeps_its_own_reason():
+    plain = _late(12.0)
+
+    assert failures.own_deadline(plain, "--max-time", 900) is plain
+
+
+def test_an_adapter_without_an_internal_deadline_is_left_alone():
+    plain = _late(902.0)
+
+    assert failures.own_deadline(plain, "", 900) is plain
+
+
+def test_a_late_success_is_left_alone():
+    answered = _late(905.0, reason=None, payload={"findings": []})
+
+    assert failures.own_deadline(answered, "--max-time", 900) is answered
+
+
+def test_a_runner_timeout_is_left_alone():
+    killed = _late(960.0, reason="timeout")
+    killed.timed_out = True
+
+    assert failures.own_deadline(killed, "--max-time", 900) is killed
+
+
+@pytest.mark.parametrize("evidence", ["", "Deadline exceeded"])
+def test_a_late_failure_without_the_clis_word_keeps_its_reason(evidence):
+    """A crash or model error between the CLI's deadline and the runner's
+    kill is not that deadline firing, and must not be told to raise
+    --timeout."""
+    crashed = _late(905.0, reason="exit 139")
+    crashed.stderr = "Segmentation fault"
+
+    kept = failures.own_deadline(crashed, "--max-time", 900, evidence)
+
+    assert kept.timed_out is False
+    assert kept.failure_reason is not None
+    assert kept.failure_reason.startswith("exit 139")
+    assert "905s" in kept.failure_reason
+    assert "--max-time 900s" in kept.failure_reason
+    assert "--timeout" not in kept.failure_reason
+
+
+def test_the_marker_counts_in_stderr_too():
+    late = _late(901.0)
+    late.stderr = "error: Deadline exceeded"
+
+    assert failures.own_deadline(late, "--max-time", 900, "Deadline exceeded").timed_out
+
+
+def test_omp_declares_its_deadline_message_and_agy_none():
+    registry = load_adapters(ADAPTER_DIR)
+    assert registry["omp"].internal_timeout_error == "Deadline exceeded"
+    assert registry["agy"].internal_timeout_error == ""

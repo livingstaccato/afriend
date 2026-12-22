@@ -31,7 +31,7 @@ from collections import Counter
 from typing import Any, Final
 import unicodedata
 
-from . import egresshint, guarantees, netpolicy
+from . import egresshint, guarantees, netpolicy, reportedmodel, stopadvice, tokenbudget
 from .adapters import _friend_key_values
 from .errors import UsageError
 from .ledger import Alias, Claim, Verdict
@@ -326,6 +326,7 @@ def _render_verdict_sections(
     in this tool is entitled to decide it for them.
     """
     advisory_judges = _advisory_judge_keys(run_meta)
+    reported = reportedmodel.by_identity(run_meta)
     lines: list[str] = ["## Cross-examination", ""]
     if any(friend.get("host_self_review", False) for friend in run_meta.get("friends", [])):
         lines.extend(
@@ -399,7 +400,8 @@ def _render_verdict_sections(
                 advisory = " *(advisory)*" if verdict.judge in advisory_judges else ""
                 lines.append(
                     f"- **{_escape_cell(verdict.verdict)}** by "
-                    f"{_code_span(verdict.judge)}{advisory} "
+                    f"{_code_span(verdict.judge)}"
+                    f"{_escape_cell(reportedmodel.suffix(verdict.judge, reported))}{advisory} "
                     f"(confidence {_escape_cell(verdict.confidence)}, "
                     f"evidence {_escape_cell(verdict.evidence_assessment or 'not stated')}): "
                     f"{_escape_block(verdict.reasoning)}"
@@ -473,6 +475,9 @@ def _outcome_lines(run_meta: dict[str, Any]) -> list[str]:
             f"Converged: `{_escape_cell(run_meta['converged'])}`",
             "",
         ]
+        advice = stopadvice.for_run(run_meta)
+        if advice is not None:
+            lines.extend([f"**Next:** {_escape_block(advice)}.", ""])
         if run_meta.get("mode") == "gate":
             lines.extend(_gate_lines(run_meta))
         return lines
@@ -505,6 +510,7 @@ def _qualification_lines(run_meta: dict[str, Any]) -> list[str]:
         "",
         _QUALIFICATION_LIMITS.get(policy, ""),
         "",
+        *(_escape_block(line) for line in reportedmodel.qualification_lines(run_meta)),
     ]
 
 
@@ -550,7 +556,7 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
             f"| {_escape_cell(friend['name'])} | "
             f"{_escape_cell(role)} | "
             f"{_escape_cell(independent)} | "
-            f"{_escape_cell(_model_display(friend, run_meta))} | "
+            f"{_escape_cell(reportedmodel.cell(_model_display(friend, run_meta), friend))} | "
             f"{_escape_cell(_model_source_label(friend))} | "
             f"{_escape_cell(friend['effort'] or 'inherited')} | "
             f"{_escape_cell(transport)} | "
@@ -561,6 +567,8 @@ def _friends_section_lines(run_meta: dict[str, Any]) -> list[str]:
         )
     if not run_meta["friends"]:
         lines.append("| _(no friends were spawned)_ |  |  |  |  |  |  |  |  |  |  |")
+    else:
+        lines.extend(["", reportedmodel.CAVEAT])
     read_exposed: list[str] = []
     exposed_seen: set[str] = set()
     for friend in run_meta["friends"]:
@@ -613,17 +621,19 @@ def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
     run under a different allowlist (the egress hint's own remedy does just
     that); the line names the round each one took effect in.
     """
-    seen: dict[str, list[tuple[object, str]]] = {}
+    seen: dict[str, list[tuple[object, str, str]]] = {}
     for friend in friends:
         egress = friend.get("network_egress")
         if not isinstance(egress, str):
             continue
+        non_tcp = friend.get("non_tcp_egress")
+        non_tcp = non_tcp if isinstance(non_tcp, str) else None
         summary = netpolicy.egress_summary(
-            egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", [])
+            egress, friend.get("allowed_ports", []), friend.get("allowed_port_ranges", []), non_tcp
         )
         history = seen.setdefault(friend["name"], [])
         if not history or history[-1][1] != summary:
-            history.append((friend.get("round"), summary))
+            history.append((friend.get("round"), summary, netpolicy.non_tcp_note(egress, non_tcp)))
     if not seen:
         return []
     lines = ["", "**Network egress of OS-confined friends:**", ""]
@@ -631,14 +641,17 @@ def _network_lines(friends: list[dict[str, Any]]) -> list[str]:
         if len(history) == 1:
             text = history[0][1]
         else:
-            # The non-TCP caveat holds for every round alike: say it once.
-            note = netpolicy.NON_TCP_NOTE
-            shared = all(summary.endswith(note) for _, summary in history)
-            text = "; ".join(
-                f"{'round' if index == 0 else 'from round'} {round_no}: "
-                f"{summary.removesuffix(note) if shared else summary}"
-                for index, (round_no, summary) in enumerate(history)
-            ) + (note if shared else "")
+            # A non-TCP clause every round shares is said once, at the end.
+            notes = {note for _, _, note in history}
+            note = notes.pop() if len(notes) == 1 else ""
+            text = (
+                "; ".join(
+                    f"{'round' if index == 0 else 'from round'} {round_no}: "
+                    f"{summary.replace(note, '', 1) if note else summary}"
+                    for index, (round_no, summary, _) in enumerate(history)
+                )
+                + note
+            )
         lines.append(
             f"- {_escape_cell(_sanitize_display(name, single_line=True))}: "
             f"{_escape_cell(_sanitize_display(text, single_line=True))}"
@@ -751,6 +764,7 @@ def _findings_lines(
     claims: list[Claim],
     aliases: list[Alias],
     states: dict[str, str] | None,
+    reported: dict[str, list[str]],
 ) -> list[str]:
     lines = ["## Findings", ""]
     if not claims:
@@ -785,7 +799,8 @@ def _findings_lines(
             corroborated = (
                 f" *(corroborated by {len(claim.origin)} friends)*" if len(claim.origin) > 1 else ""
             )
-            lines.append(f"**Raised by:** {_escape_block(', '.join(claim.origin))}{corroborated}")
+            raised = ", ".join(reportedmodel.attribute(key, reported) for key in claim.origin)
+            lines.append(f"**Raised by:** {_escape_block(raised)}{corroborated}")
         lines.append("")
 
     if aliases:
@@ -823,10 +838,11 @@ def render(
     lines.extend(_friends_section_lines(run_meta))
     lines.extend(guarantees.report_lines(run_meta))
     lines.extend(_token_usage_lines(run_meta))
+    lines.extend(tokenbudget.report_lines(run_meta))
     lines.extend(_workspace_asset_lines(run_meta))
     lines.extend(_downgrades_lines(run_meta))
     if states is not None:
         lines.extend(_render_verdict_sections(claims, verdicts or [], states, run_meta))
     lines.extend(_theme_proposals_lines(run_meta))
-    lines.extend(_findings_lines(claims, aliases, states))
+    lines.extend(_findings_lines(claims, aliases, states, reportedmodel.by_identity(run_meta)))
     return "\n".join(lines) + "\n"

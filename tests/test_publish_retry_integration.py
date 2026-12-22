@@ -128,12 +128,33 @@ def registry():
         server.server_close()
 
 
-@pytest.fixture
-def twine():
-    uvx = shutil.which("uvx")
-    if uvx is None:
-        pytest.skip("uvx is required for real Twine publication integration")
-    return [uvx, "--from", "twine==7.0.0", "twine"]
+@pytest.fixture(scope="session")
+def twine(tmp_path_factory):
+    """Real Twine, installed once per session before any upload is timed.
+
+    This used to run `uvx --from twine==7.0.0 twine` inside every upload. The
+    suite's conftest points XDG_CACHE_HOME at a fresh directory per test, so
+    on a machine whose uv cache lives under it each upload resolved and
+    downloaded Twine from scratch inside the 60 s upload limit: 95 s on one
+    machine behind a package-scanning proxy (#21). CI passed only because
+    setup-uv sets UV_CACHE_DIR, which uv prefers to XDG_CACHE_HOME. Session
+    fixtures are set up before the per-test isolation, so this install uses
+    the machine's real cache, and every timed upload below is loopback only.
+    """
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv is required for real Twine publication integration")
+    venv = tmp_path_factory.mktemp("twine") / "venv"
+    for argv in (
+        [uv, "venv", "--quiet", str(venv)],
+        [uv, "pip", "install", "--quiet", "--python", str(venv), "twine==7.0.0"],
+    ):
+        installed = subprocess.run(argv, text=True, capture_output=True, timeout=600, check=False)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+    bindir = venv / ("Scripts" if os.name == "nt" else "bin")
+    executable = shutil.which("twine", path=str(bindir))
+    assert executable is not None, f"twine was not installed into {bindir}"
+    return [executable]
 
 
 def prepare(tmp_path, dist, url, project, attempt):

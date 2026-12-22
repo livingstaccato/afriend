@@ -86,6 +86,12 @@ def cmd_providers(args: argparse.Namespace) -> int:
         providerconfig.set_ports(None, ports, known=known)
     elif action == "clear-default-ports":
         providerconfig.set_ports(None, None, known=known)
+    elif action in {"set-max-tokens", "clear-max-tokens"}:
+        tokens = args.tokens if action == "set-max-tokens" else None
+        providerconfig.set_max_tokens(args.name, tokens, known=known)
+    elif action in {"set-run-max-tokens", "clear-run-max-tokens"}:
+        tokens = args.tokens if action == "set-run-max-tokens" else None
+        providerconfig.set_max_tokens(None, tokens, known=known)
     elif action in {"allow-external-tools", "deny-external-tools"}:
         allowed = action == "allow-external-tools"
         providerconfig.set_external_tools(args.name, allowed, known=known)
@@ -117,6 +123,8 @@ def cmd_providers(args: argparse.Namespace) -> int:
         # the base set plus this configuration (`run --allow-port` adds more).
         "base_ports": list(netpolicy.BASE_PORTS),
         "default_ports": list(policy.default_ports),
+        # Every run's --max-tokens unless a flag or the profile sets one.
+        "run_max_tokens": policy.run_max_tokens,
     }
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -125,6 +133,8 @@ def cmd_providers(args: argparse.Namespace) -> int:
             state = "enabled" if setting.enabled else "disabled"
             model = setting.model if setting.model is not None else "default"
             extra = f"\tports: +{_ports(setting.ports)}" if setting.ports else ""
+            if setting.max_tokens:
+                extra += f"\tmax tokens: {setting.max_tokens:,} per run, shared by its friends"
             source = authority.grant_source(name)
             tools = f"granted ({source})" if source else "denied"
             print(
@@ -133,6 +143,8 @@ def cmd_providers(args: argparse.Namespace) -> int:
             )
         default = f" +{_ports(policy.default_ports)}" if policy.default_ports else ""
         print(f"confined friends may connect to TCP ports {_ports(netpolicy.BASE_PORTS)}{default}")
+        if policy.run_max_tokens:
+            print(f"run token budget: {policy.run_max_tokens:,} unless a flag or profile sets one")
     return 0
 
 
