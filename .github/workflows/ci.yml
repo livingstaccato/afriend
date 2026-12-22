@@ -130,11 +130,11 @@ jobs:
     # Exercises macOS-specific primitives (notably Seatbelt `sandbox-exec`
     # confinement) that Linux and Windows runners never reach.
     #
-    # Two runner pools, because GitHub's macOS arm64 pool regularly has no
-    # free machine: the job then waits 15 minutes and is cancelled with "not
-    # acquired by Runner", having run nothing. The Intel pool is separate.
-    # Both run every time; the release gate (ci/verify_release_ci.py) needs
-    # at least one to pass and the other to pass or never have started.
+    # Why two pools: GitHub's macOS arm64 machines often run out
+    # (actions/runner-images#15291, since 2026-11); Intel is a separate pool.
+    # The release gate needs one pool to pass and the other to pass or never
+    # start. When to remove Intel: once that issue is fixed, or when moving to
+    # macOS 27, which has no Intel image.
     runs-on: ${{ matrix.image }}
     timeout-minutes: 20
     strategy:

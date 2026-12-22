@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**macOS CI runs on two runner pools, so a GitHub capacity shortage no longer blocks a release.** GitHub's macOS arm64 pool often had no free machine: the job was cancelled after 15 minutes as "not acquired by Runner" having run nothing, and the release gate refused the tag. CI now runs the macOS job on both `macos-26` (arm64) and `macos-26-intel`. The release gate needs one of them to pass with the Seatbelt containment tests, and accepts the other only if it passed too or GitHub never started it (cancelled, no runner, no steps). A macOS job that started and failed still blocks the release, and so does neither pool running.
+**macOS CI no longer blocks a release when GitHub has no machine.** GitHub's macOS arm64 pool often has none (actions/runner-images#15291): the job is cancelled after 15 minutes having run nothing. CI now runs macOS on `macos-26` (arm64) and `macos-26-intel`, and a new workflow re-runs jobs GitHub never started, up to 4 attempts. The release gate needs one macOS pool to pass the Seatbelt tests and accepts the other only if it passed or never started; a job that started and failed still blocks. Remove both workarounds once that issue is fixed; the Intel pool also ends at macOS 27.
 
 **CI pins numbered runner images.** Every job names its image (`ubuntu-26.04`, `macos-26`, `windows-2025`) instead of a `-latest` label, so a GitHub image switch can no longer change the platform under test without a commit; a test refuses any `-latest` label. `make act-ci` maps `ubuntu-26.04` to the matching local image.
 

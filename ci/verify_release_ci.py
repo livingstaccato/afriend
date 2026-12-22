@@ -143,8 +143,15 @@ class GitHub:
         self.token = token
 
     def get(self, path: str) -> dict[str, Any]:
+        return self.request(path)
+
+    def post(self, path: str) -> None:
+        self.request(path, method="POST")
+
+    def request(self, path: str, method: str = "GET") -> dict[str, Any]:
         request = Request(
             "https://api.github.com/" + path,
+            method=method,
             headers={
                 "Authorization": f"Bearer {self.token}",
                 "Accept": "application/vnd.github+json",
@@ -153,7 +160,10 @@ class GitHub:
         )
         try:
             with urlopen(request, timeout=20) as response:
-                data = json.load(response)
+                body = response.read()
+            if method != "GET" and not body.strip():
+                return {}
+            data = json.loads(body)
         except (HTTPError, URLError, OSError, ValueError) as exc:
             raise RuntimeError(f"cannot verify GitHub CI evidence: {exc}") from exc
         if not isinstance(data, dict):
