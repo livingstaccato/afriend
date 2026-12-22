@@ -1,6 +1,6 @@
 {
   "name": "afriend",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory. On Windows, pass --host-provider kimi.",
   "author": {
     "name": "Tim Perkins",

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 **A pi context-window overflow is named as one, and not re-sent (#11).** A
 prompt larger than the model's context ends pi's turns on `length` and a
