@@ -101,7 +101,7 @@ def round_setup_deadline(budget_s: float | None) -> SetupDeadline:
     return SetupDeadline(min(SETUP_GIT_TIMEOUT_S, float(budget_s)))
 
 
-def reap_tree(process: "subprocess.Popen[bytes] | subprocess.Popen[str]") -> None:
+def reap_tree(process: subprocess.Popen[bytes]) -> None:
     """Terminate git and everything it started, then drain its pipes."""
     if sys.platform == "win32":
         wingroup.taskkill_tree(process.pid, timeout=5)
