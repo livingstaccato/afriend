@@ -38,7 +38,14 @@ from .hostskills import (
     same_path,
 )
 from .kimihome import source_home as kimi_home
-from .pluginpayload import PLUGIN_NAME, SKILL_NAMES, aside, payload_files, replace_entry
+from .pluginpayload import (
+    PLUGIN_NAME,
+    SKILL_NAMES,
+    aside,
+    digest,
+    payload_files,
+    replace_entry,
+)
 
 
 def _payload_subtree(ctx: Context, prefix: str) -> dict[str, bytes]:
@@ -93,9 +100,10 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def relink(entry: Path, target: Path, fallback: Mapping[str, bytes]) -> None:
+def relink(entry: Path, target: Path, fallback: Mapping[str, bytes]) -> bool:
     """Point `entry` at `target` with a symlink swapped in (`replace_entry`,
-    which also covers Windows); copy where symlinks are unavailable."""
+    which also covers Windows); copy where symlinks are unavailable. True
+    when it copied."""
     entry.parent.mkdir(parents=True, exist_ok=True)
     _sweep(entry)
     staging = aside(entry, "link")
@@ -103,13 +111,40 @@ def relink(entry: Path, target: Path, fallback: Mapping[str, bytes]) -> None:
         staging.symlink_to(target, target_is_directory=True)
     except OSError:
         replace_tree(entry, fallback)
-        return
+        return True
     try:
         replace_entry(staging, entry)
     except OSError:
         if staging.is_symlink():
             staging.unlink()
         raise
+    return False
+
+
+# A copied skill folder names no version, so each copy afriend writes is
+# recorded here (path -> version and digest of what was written). A later
+# survey that finds the same bytes knows which version they are; a copy that
+# matches neither its record nor this CLI's payload is reported as unknown,
+# which `skillsync.behind` counts as behind.
+
+
+def _copies_file(ctx: Context) -> Path:
+    return ctx.payload.root / "copies.json"
+
+
+def _copies(ctx: Context) -> dict[str, Any]:
+    data = read_json_file(_copies_file(ctx))
+    return data if isinstance(data, dict) else {}
+
+
+def _record_copy(ctx: Context, entry: Path, files: Mapping[str, bytes]) -> None:
+    data = _copies(ctx)
+    data[str(entry)] = {"version": ctx.payload.version, "digest": digest(files)}
+    path = _copies_file(ctx)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = aside(path, "new")
+    staged.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    staged.replace(path)
 
 
 # ── Kimi Code ────────────────────────────────────────────────────────────────
@@ -275,9 +310,13 @@ class SkillDirHost:
                 current=kind == "managed" and same_path(target, ctx.payload.skill_dir(name)),
             )
         expected = _payload_subtree(ctx, f"{PLUGIN_NAME}/skills/{name}/")
-        same = _tree(entry) == expected
+        found = _tree(entry)
+        version = ctx.payload.version if found == expected else None
+        record = _copies(ctx).get(str(entry))
+        if version is None and isinstance(record, dict) and record.get("digest") == digest(found):
+            version = str(record.get("version") or "") or None
         return Install(
-            version=ctx.payload.version if same else None,
+            version=version,
             kind="copy",
             source=str(entry),
             ident=str(entry),
@@ -296,12 +335,18 @@ class SkillDirHost:
         name = entry.name
         files = _payload_subtree(ctx, f"{PLUGIN_NAME}/skills/{name}/")
         target = ctx.payload.skill_dir(name)
+
+        def copy_in() -> None:
+            replace_tree(entry, files)
+            _record_copy(ctx, entry, files)
+
+        def link_in() -> None:
+            if relink(entry, target, files):
+                _record_copy(ctx, entry, files)
+
         if copy:
-            return Step(
-                f"replace {entry} with a copy of {target}",
-                apply=lambda: replace_tree(entry, files),
-            )
-        return Step(f"link {entry} -> {target}", apply=lambda: relink(entry, target, files))
+            return Step(f"replace {entry} with a copy of {target}", apply=copy_in)
+        return Step(f"link {entry} -> {target}", apply=link_in)
 
     def plan(self, status: HostStatus, ctx: Context, migrate: bool) -> HostPlan:
         foreign = [i for i in status.installs if i.kind not in ("managed", "copy")]

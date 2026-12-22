@@ -91,11 +91,14 @@ def check_enabled(environ: Mapping[str, str]) -> bool:
 
 
 def behind(statuses: Sequence[HostStatus], cli: str = __version__) -> list[dict[str, Any]]:
+    """Installs older than the CLI, and copied skill folders whose version
+    cannot be told (neither afriend's record of the copy nor this CLI's
+    payload matches them), which are as likely stale as not."""
     return [
         {"host": status.host, "version": install.version, "kind": install.kind}
         for status in statuses
         for install in status.installs
-        if is_behind(install.version, cli)
+        if is_behind(install.version, cli) or (install.kind == "copy" and install.version is None)
     ]
 
 
@@ -103,9 +106,13 @@ def behind_line(found: Sequence[dict[str, Any]], cli: str = __version__) -> str 
     """The doctor/home line, or None when no installed host is behind."""
     if not found:
         return None
-    hosts = ", ".join(dict.fromkeys(f"{item['host']} {item['version']}" for item in found))
+    hosts = ", ".join(
+        dict.fromkeys(
+            f"{item['host']} {item['version'] or 'copy of unknown version'}" for item in found
+        )
+    )
     line = f"skills: {hosts} behind afriend {cli}; run `afriend skills update`"
-    if any(item["kind"] != "managed" for item in found):
+    if any(item["kind"] not in ("managed", "copy") for item in found):
         line += " (add --migrate for hosts loading from a checkout)"
     return line
 

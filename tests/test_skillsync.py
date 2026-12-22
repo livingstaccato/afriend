@@ -686,3 +686,48 @@ def test_skill_folders_removed_by_a_cut_off_update_are_put_back(hosts):
     for name in pluginpayload.SKILL_NAMES:
         assert (pi_dir / name).readlink() == _payload().skill_dir(name)
     assert not pending.exists()
+
+
+# ── copied skill folders ─────────────────────────────────────────────────────
+
+
+def _old_copies(directory: Path):
+    for name in pluginpayload.SKILL_NAMES:
+        skill = directory / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: 'an old afriend {name} skill'\n---\nold\n"
+        )
+
+
+def test_a_copy_of_unknown_version_is_reported_not_silently_current(hosts):
+    _old_copies(Path.home() / ".omp" / "agent" / "skills")
+    found = skillsync.check_behind(_env())
+    assert {"host": "omp", "version": None, "kind": "copy"} in found
+    assert skillsync.behind_line(found, "0.15.0") == (
+        "skills: omp copy of unknown version behind afriend 0.15.0; run `afriend skills update`"
+    )
+
+
+def test_a_copy_afriend_wrote_keeps_its_version_after_the_cli_moves_on(hosts, monkeypatch):
+    omp_dir = Path.home() / ".omp" / "agent" / "skills"
+    _old_copies(omp_dir)
+    skillsync.update(_env(), dry_run=False, migrate=False)
+    assert skillsync.check_behind(_env()) == []
+
+    original = pluginpayload.payload_files
+
+    def newer():
+        files = original()
+        files["afriend/skills/review/SKILL.md"] += b"\nnewer\n"
+        return files
+
+    monkeypatch.setattr(pluginpayload, "payload_files", newer)
+    monkeypatch.setattr("afriend.hostskills_dirs.payload_files", newer)
+    _, statuses = skillsync.survey(_env())
+    omp = {s.host: s for s in statuses}["omp"]
+    review = next(i for i in omp.installs if i.ident.endswith("review"))
+    assert review.version == __version__, "the record names what was written"
+    assert {"host": "omp", "version": __version__, "kind": "copy"} in skillsync.behind(
+        statuses, "999.0.0"
+    )
