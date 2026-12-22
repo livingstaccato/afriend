@@ -9,7 +9,8 @@ password, and prints what came back as one JSON line.
 `FAKE_SERVER_MODE` makes `serve` misbehave: `die` exits before it is ready,
 `silent` never prints the readiness line, `wrongurl` reports a port it was
 not given, `garbage` prints something else first, `stubborn` ignores both
-stdin closing and SIGTERM.
+stdin closing and SIGTERM, `escapee` leaves a `setsid()` descendant holding
+its stdout and stderr (its pid in `FAKE_ESCAPEE_PIDFILE`).
 `FAKE_SERVER_PIDFILE` records the serving process's pid. `FAKE_CLIENT_MODE`
 `hang` makes the client sleep after connecting.
 """
@@ -20,6 +21,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -55,6 +57,15 @@ def _serve(args: list[str]) -> int:
     elif mode != "silent":
         reported = port + 1 if mode == "wrongurl" else port
         print(json.dumps({"url": f"http://{host}:{reported}"}), flush=True)
+    if mode == "escapee":
+        # Inherits stdout and stderr, in a session of its own: invisible to
+        # a process-group sweep, but still holding the server's pipes.
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        Path(os.environ["FAKE_ESCAPEE_PIDFILE"]).write_text(str(child.pid))
     sys.stdin.read()
     if mode == "stubborn":
         while True:

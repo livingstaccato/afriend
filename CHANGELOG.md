@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A leaked OpenCode server is reported as a suspected orphan.** Stopping
+the server joined its output threads but never checked them, so a `setsid()`
+descendant still holding its pipes went unreported, and the stream close that
+followed could hang the run until that descendant exited. Its output is now
+drained like a friend's, and a pump still blocked after the sweep sets
+`orphans_suspected`. A server that fails to start now carries its teardown's
+verdict into the friend's result, and a leaked one is not retried on a fresh
+port or blamed on another process taking the port.
+
 **Reports name the model each friend's CLI said it ran.** The friends table
 showed `Codex CLI default (no --model passed; exact model not verified)` even
 when the CLI's own output named its model. Each friend row in `run.json` now

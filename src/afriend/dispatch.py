@@ -460,7 +460,7 @@ def _launch(
     whatever happened in between. Returns the outcome and the network the
     friend actually ran under (its server's port, if any, included)."""
     cleanup_error: str | None = None
-    running: cliserver.RunningServer | str | None = None
+    running: cliserver.RunningServer | cliserver.StartFailure | None = None
     server_leaked = False
     try:
         if confined_setup is not None:
@@ -474,8 +474,9 @@ def _launch(
             abort_event=abort_event,
         )
         argv, network = placement.friend(server, port)
-        if isinstance(running, str):
-            outcome = _early_failure(argv, 0.0, running)
+        if isinstance(running, cliserver.StartFailure):
+            outcome = _early_failure(argv, 0.0, running.reason)
+            server_leaked = running.leaked
         else:
             outcome = run_process(
                 argv,

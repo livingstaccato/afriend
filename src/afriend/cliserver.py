@@ -24,11 +24,17 @@ environment and under the same OS policy as the friend. The readiness
 protocol is opencode's `--stdio` one: the first stdout line is
 `{"url": "http://127.0.0.1:<port>"}`, and the server exits when its stdin
 closes. Teardown closes stdin, waits briefly, then sweeps the process group
-(POSIX) or Job Object (Windows) exactly as spawn.py sweeps a friend.
+(POSIX) or Job Object (Windows) exactly as spawn.py sweeps a friend. The
+server's output is drained by procio's pumps, as a friend's is: a pump still
+blocked after the sweep means a descendant that left the group (`setsid()`)
+still holds the pipe, and that counts as a suspected orphan, as in spawn.py.
+A server that fails to start carries its teardown's verdict with it
+(`StartFailure.leaked`), so a leak during a failed start still reaches the
+friend's `orphans_suspected`.
 
 The port is released between being chosen and being bound, so another
 process can take it. A server that then dies before it is ready, with its
-port now held by someone else, is retried on a fresh port -- ATTEMPTS in all
+port now held by someone else and its own teardown clean, is retried on a fresh port -- ATTEMPTS in all
 -- and the sandbox policy is rebuilt for each port, so only the port the
 server actually bound is ever admitted to the friend.
 
@@ -52,9 +58,9 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any
+from typing import Any
 
-from . import spawn
+from . import procio, spawn
 from .errors import UsageError
 
 if sys.platform == "win32":
@@ -74,6 +80,10 @@ STOP_GRACE_S = 3.0
 ATTEMPTS = 3
 _TAIL_BYTES = 4096
 _POLL_S = 0.05
+# What the pumps keep: stdout is read only for its first line; stderr for a
+# failure's tail. Past these they drain into the void.
+_STDOUT_LIMIT = 64 * 1024
+_STDERR_LIMIT = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -173,31 +183,46 @@ def port_taken(port: int) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class StartFailure:
+    """Why a server did not come up, and whether stopping it may have left
+    something running (the same contract as `stop`'s result)."""
+
+    reason: str
+    leaked: bool = False
+
+
 @dataclass
 class RunningServer:
     process: subprocess.Popen[bytes]
     pgid: int
     job: int | None
     port: int
-    _stderr: bytearray = field(default_factory=bytearray)
+    _stdout: list[str] = field(default_factory=list)
+    _stderr: list[str] = field(default_factory=list)
+    _stop: threading.Event = field(default_factory=threading.Event)
     _threads: list[threading.Thread] = field(default_factory=list)
 
     def stderr_tail(self) -> str:
-        return bytes(self._stderr[-_TAIL_BYTES:]).decode("utf-8", "replace").strip()
+        return "".join(self._stderr)[-_TAIL_BYTES:].strip()
+
+    def first_line(self) -> str | None:
+        """The server's first stdout line once it is complete -- or, once
+        stdout has ended, whatever came; None while still waiting."""
+        text = "".join(self._stdout)
+        if "\n" in text:
+            return text.split("\n", 1)[0]
+        if self._threads and not self._threads[0].is_alive():
+            return text
+        return None
 
 
-def _drain_stderr(stream: IO[bytes], into: bytearray) -> None:
-    for chunk in iter(lambda: stream.read(_TAIL_BYTES), b""):
-        into += chunk
-        del into[: max(0, len(into) - _TAIL_BYTES)]
-
-
-def _drain_stdout(stream: IO[bytes], first: list[bytes], ready: threading.Event) -> None:
-    for line in iter(stream.readline, b""):
-        if not first:
-            first.append(line)
-            ready.set()
-    ready.set()
+def _pump(running: RunningServer, stream: Any, into: list[str], limit: int) -> threading.Thread:
+    return threading.Thread(
+        target=procio._pump_output,
+        args=(stream, into, running._stop, limit, threading.Event()),
+        daemon=True,
+    )
 
 
 def _launch(argv: list[str], cwd: Path, env: dict[str, str], port: int) -> RunningServer | str:
@@ -207,9 +232,9 @@ def _launch(argv: list[str], cwd: Path, env: dict[str, str], port: int) -> Runni
     return RunningServer(launched.process, launched.pgid, launched.job, port)
 
 
-def _reported_url(line: bytes) -> str | None:
+def _reported_url(line: str) -> str | None:
     try:
-        data: Any = json.loads(line.decode("utf-8", "replace"))
+        data: Any = json.loads(line)
     except ValueError:
         return None
     url = data.get("url") if isinstance(data, dict) else None
@@ -225,25 +250,24 @@ def start(
     name: str = "opencode",
     ready_timeout_s: float = READY_TIMEOUT_S,
     abort_event: threading.Event | None = None,
-) -> RunningServer | str:
-    """Launch the server and wait for its readiness line; a failure reason
-    string (the server already stopped) when it does not come up as asked."""
+) -> RunningServer | StartFailure:
+    """Launch the server and wait for its readiness line; a StartFailure
+    (the server already stopped) when it does not come up as asked."""
     running = _launch(argv, cwd, env, port)
     if isinstance(running, str):
-        return f"{name} server failed to start: {running}"
+        return StartFailure(f"{name} server failed to start: {running}")
     process = running.process
     assert process.stdout is not None and process.stderr is not None
-    first: list[bytes] = []
-    ready = threading.Event()
     running._threads = [
-        threading.Thread(target=_drain_stdout, args=(process.stdout, first, ready), daemon=True),
-        threading.Thread(target=_drain_stderr, args=(process.stderr, running._stderr), daemon=True),
+        _pump(running, process.stdout, running._stdout, _STDOUT_LIMIT),
+        _pump(running, process.stderr, running._stderr, _STDERR_LIMIT),
     ]
     for thread in running._threads:
         thread.start()
     deadline = time.monotonic() + ready_timeout_s
     problem: str | None = None
-    while not ready.wait(_POLL_S):
+    while (first := running.first_line()) is None:
+        time.sleep(_POLL_S)
         if abort_event is not None and abort_event.is_set():
             problem = f"the run was aborted while the {name} server was starting"
             break
@@ -251,24 +275,26 @@ def start(
             problem = f"{name} server failed to start: not ready after {ready_timeout_s:g}s"
             break
     if problem is None:
-        reported = _reported_url(first[0]) if first else None
+        reported = _reported_url(first) if first else None
         if reported == url_for(port):
             return running
         if reported is not None:
             problem = (
                 f"{name} server failed to start: it reported {reported}, expected {url_for(port)}"
             )
-        elif first and first[0].strip():
-            line = first[0].decode("utf-8", "replace").strip()[:200]
+        elif first and first.strip():
+            line = first.strip()[:200]
             problem = f"{name} server failed to start: unexpected first line {line!r}"
-    stop(running)
+    leaked = stop(running)
     if problem is None:
         tail = running.stderr_tail()
         problem = (
             f"{name} server failed to start: exited with code {process.returncode} "
             "before it was ready" + (f": {tail}" if tail else "")
         )
-    return problem
+    if leaked:
+        problem += "; stopping it may have left processes running"
+    return StartFailure(problem, leaked)
 
 
 def launch(
@@ -279,7 +305,7 @@ def launch(
     *,
     timeout_s: float,
     abort_event: threading.Event | None,
-) -> tuple[RunningServer | str | None, int | None]:
+) -> tuple[RunningServer | StartFailure | None, int | None]:
     """`start` for a dispatch, and the port the server got: (None, None)
     when the adapter declares no server.
 
@@ -287,7 +313,9 @@ def launch(
     policy built for that port. A server that dies before it is ready while
     another process now holds its port lost a race for it (`free_port`
     released it before the server bound it), so a fresh port is tried, up to
-    ATTEMPTS in all. Any other failure ends the launch at once.
+    ATTEMPTS in all. Any other failure ends the launch at once -- and so
+    does one whose teardown may have leaked: a survivor of that server could
+    be what holds the port, so it is not blamed on someone else.
     """
     if server is None:
         return None, None
@@ -304,14 +332,21 @@ def launch(
             abort_event=abort_event,
         )
         aborted = abort_event is not None and abort_event.is_set()
-        if isinstance(result, str) and not aborted and port_taken(port):
+        if (
+            isinstance(result, StartFailure)
+            and not result.leaked
+            and not aborted
+            and port_taken(port)
+        ):
             taken.append(port)
             continue
         return result, port
     ports = ", ".join(str(port) for port in taken)
     return (
-        f"{server.name} server failed to start: another process took each of the "
-        f"{ATTEMPTS} ports it was given ({ports})",
+        StartFailure(
+            f"{server.name} server failed to start: another process took each of the "
+            f"{ATTEMPTS} ports it was given ({ports})"
+        ),
         None,
     )
 
@@ -346,10 +381,31 @@ def stop(running: RunningServer) -> bool:
             process.wait(timeout=spawn.KILL_GRACE_SECONDS)
     else:
         leaked = procgroup._terminate_group(process, running.pgid)
+    escaped = _join_pumps(running)
+    return leaked or escaped or process.returncode is None
+
+
+def _join_pumps(running: RunningServer) -> bool:
+    """Join the output pumps after the sweep; True when one was still
+    blocked -- something outside the swept group (a `setsid()` descendant)
+    still holds the pipe, the evidence spawn.py uses too.
+
+    A stream is closed here only once its pump has exited: closing it under
+    a reader still inside it could wait on that reader forever."""
     for thread in running._threads:
-        thread.join(timeout=2.0)
-    for stream in (process.stdout, process.stderr):
-        if stream is not None:
-            with contextlib.suppress(OSError):
-                stream.close()
-    return leaked or process.returncode is None
+        thread.join(timeout=procio._DRAIN_JOIN_S)
+    escaped = any(thread.is_alive() for thread in running._threads)
+    if escaped:
+        # The POSIX pumps poll this and return within one interval after
+        # their drain window; a Windows pump is unblocked only by its job's
+        # termination and, if a handle somehow survived that, stays a
+        # parked daemon thread.
+        running._stop.set()
+        for thread in running._threads:
+            thread.join(timeout=procio._DRAIN_JOIN_S + 2 * _POLL_S)
+    if not any(thread.is_alive() for thread in running._threads):
+        for stream in (running.process.stdout, running.process.stderr):
+            if stream is not None:
+                with contextlib.suppress(OSError):
+                    stream.close()
+    return escaped
