@@ -219,15 +219,23 @@ def _friend(
         outcome = "ok"
     # The model a friend last ran with, else the one its roster entry named.
     models = [row.get("model") for row in reversed(rows)] + [entry.get("model")]
-    # What its CLI said it ran: None when no row recorded it (older runs).
-    recorded = [found for row in rows if (found := reportedmodel.models_of(row)) is not None]
+    # What its CLI said it ran, across the rounds it was dispatched in. A
+    # skipped round ran nothing; one executed row without the field (an older
+    # afriend) makes the whole answer unknown, never [] or a partial list.
+    executed = [row for row in rows if status._metadata_status(row.get("status")) != "skipped"]
+    found_per_row = [reportedmodel.models_of(row) for row in executed]
+    recorded = (
+        [found for found in found_per_row if found is not None]
+        if executed and None not in found_per_row
+        else None
+    )
     return {
         "label": label,
         "provider": provider if isinstance(provider, str) else None,
         "model": next((model for model in models if isinstance(model, str)), None),
-        "reported_models": _unique(name for found in recorded for name in found)
-        if recorded
-        else None,
+        "reported_models": None
+        if recorded is None
+        else _unique(name for found in recorded for name in found),
         "lens": lens,
         "status": outcome,
         "failed_rounds": sorted(
