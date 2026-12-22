@@ -24,6 +24,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, Protocol
 
+from . import gitproc
 from .pluginpayload import Payload
 
 PROBE_TIMEOUT_S = 30.0
@@ -40,23 +41,36 @@ class Ran:
 
 
 def run_cli(argv: Sequence[str], timeout: float = PROBE_TIMEOUT_S) -> Ran:
-    """Run a host CLI with no stdin; a missing binary or timeout is a result."""
+    """Run a host CLI with no stdin; a missing binary or timeout is a result.
+
+    The CLI runs in its own process group (a process tree on Windows), and a
+    timeout stops the whole of it, as `gitproc` does for git: a plugin
+    installer the CLI started must not go on changing the host's state after
+    afriend has reported the step as failed.
+    """
     try:
-        done = subprocess.run(
+        process = subprocess.Popen(
             list(argv),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            creationflags=gitproc.NEW_GROUP_FLAGS,
         )
-    except subprocess.TimeoutExpired:
-        return Ran(124, "", f"timed out after {timeout:.0f}s")
     except OSError as exc:
         return Ran(127, "", str(exc))
-    return Ran(done.returncode, done.stdout, done.stderr)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        gitproc.reap_tree(process)
+        return Ran(
+            124, "", f"timed out after {timeout:.0f}s; it and everything it started were stopped"
+        )
+    return Ran(process.returncode, _text(out), _text(err))
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="replace")
 
 
 def tail(text: str, limit: int = 300) -> str:
@@ -107,6 +121,8 @@ class HostStatus:
     problem: str | None = None
     note: str | None = None
     executable: str | None = None
+    # What a host's own plan needs beyond `installs`, e.g. its marketplaces.
+    facts: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def installed(self) -> bool:
@@ -115,11 +131,16 @@ class HostStatus:
 
 @dataclass(frozen=True)
 class Step:
-    """One change: a host command (`argv`) or a file change (`apply`)."""
+    """One change: a host command (`argv`) or a file change (`apply`).
+
+    `undo` puts back what this step changed; when a later step of the same
+    plan fails, the done steps' undos run, last first.
+    """
 
     text: str
     argv: tuple[str, ...] | None = None
     apply: Callable[[], None] | None = None
+    undo: tuple["Step", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -128,6 +149,9 @@ class HostPlan:
     skip: str | None = None
     notes: tuple[str, ...] = ()
     restart: str | None = None
+    # (ident, scope) of installs the plan names but leaves for the user, so
+    # an old version there after the update is not a failure of the update.
+    left: tuple[tuple[str, str | None], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -138,11 +138,12 @@ def test_migrate_moves_claude_to_the_managed_copy_and_reaches_the_cli_version(ho
     current = str(_payload().current)
     assert claude["outcome"] == "updated", claude
     assert (claude["before"], claude["after"]) == (["0.13.0"], [__version__])
+    # The checkout's marketplace shares the managed one's name: it is
+    # repointed in place, never removed (which would uninstall everything
+    # installed from it and delete their data).
     assert hosts.mutations() == [
-        ["claude", "plugin", "uninstall", "afriend@afriend", "--scope", "user", "--keep-data"],
-        ["claude", "plugin", "marketplace", "remove", "afriend"],
         ["claude", "plugin", "marketplace", "add", current],
-        ["claude", "plugin", "install", "afriend@afriend", "--scope", "user"],
+        ["claude", "plugin", "update", "afriend@afriend", "--scope", "user"],
     ]
     assert result["payload"]["state"] == "written"
 
@@ -180,7 +181,7 @@ def test_a_project_scope_install_is_named_not_updated(hosts):
 def test_a_failed_step_is_reported_and_stops_that_host_only(hosts):
     _claude_checkout(hosts)
     data = hosts.read()
-    data["claude"]["fail"] = ["plugin install"]
+    data["claude"]["fail_once"] = ["plugin update"]
     hosts.state_file.write_text(json.dumps(data))
     pi_dir = Path.home() / ".pi" / "agent" / "skills"
     _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
@@ -189,11 +190,84 @@ def test_a_failed_step_is_reported_and_stops_that_host_only(hosts):
     claude = _by_host(result)["claude"]
     assert claude["outcome"] == "failed"
     assert claude["message"].startswith(
-        "`claude plugin install afriend@afriend --scope user` failed: exited 1: boom"
+        "`claude plugin update afriend@afriend --scope user` failed: exited 1: boom"
     )
-    assert [step["status"] for step in claude["steps"]] == ["done", "done", "done", "failed"]
+    assert [(step["status"], step["text"]) for step in claude["steps"]] == [
+        ("done", f"claude plugin marketplace add {_payload().current}"),
+        ("failed", "claude plugin update afriend@afriend --scope user"),
+        ("undone", f"claude plugin marketplace add {hosts.root / 'repo' / 'plugins'}"),
+        ("undone", "claude plugin update afriend@afriend --scope user"),
+    ]
+    assert claude["after"] == ["0.13.0"], "rolled back to the checkout it loaded before"
     assert _by_host(result)["pi"]["outcome"] == "updated"
     assert result["ok"] is False
+
+
+def test_a_shared_claude_marketplace_is_never_removed_or_repointed(hosts):
+    """Removing a marketplace uninstalls everything from it and deletes its
+    data; repointing it moves every plugin it serves."""
+    plugins = _claude_checkout(hosts)
+    data = hosts.read()
+    data["claude"]["plugins"].append({"id": "other@afriend", "version": "1.0", "scope": "user"})
+    hosts.state_file.write_text(json.dumps(data))
+    claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
+    assert claude["outcome"] == "skipped"
+    assert "also serves other@afriend (user)" in claude["message"]
+    assert hosts.mutations() == []
+    assert hosts.read()["claude"]["marketplaces"]["afriend"]["path"] == str(plugins)
+
+
+def test_a_project_scope_install_survives_a_migration_of_the_user_scope(hosts):
+    plugins = _claude_checkout(hosts)
+    data = hosts.read()
+    data["claude"]["plugins"].append(
+        {"id": "afriend@afriend", "version": "0.13.0", "scope": "project"}
+    )
+    hosts.state_file.write_text(json.dumps(data))
+    claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
+    assert claude["outcome"] == "updated", claude
+    assert ["claude", "plugin", "marketplace", "remove", "afriend"] not in hosts.mutations()
+    scopes = {p["scope"] for p in hosts.read()["claude"]["plugins"]}
+    assert scopes == {"user", "project"}, "the project install is still there"
+    assert any("project-scope install" in note for note in claude["notes"])
+    assert plugins.exists()
+
+
+def _claude_dev_marketplace(hosts, others=()):
+    plugins = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    entries = [{"id": "afriend@afriend-dev", "version": "0.13.0", "scope": "user"}]
+    entries += [{"id": f"{name}@afriend-dev", "version": "1.0", "scope": "user"} for name in others]
+    hosts.set(
+        "claude",
+        {
+            "marketplaces": {"afriend-dev": {"source": "directory", "path": str(plugins)}},
+            "plugins": entries,
+        },
+    )
+
+
+def test_claude_installs_the_managed_copy_before_uninstalling_the_old_one(hosts):
+    _claude_dev_marketplace(hosts, others=("helper",))
+    claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
+    assert claude["outcome"] == "updated", claude
+    assert hosts.mutations() == [
+        ["claude", "plugin", "marketplace", "add", str(_payload().current)],
+        ["claude", "plugin", "install", "afriend@afriend", "--scope", "user"],
+        ["claude", "plugin", "uninstall", "afriend@afriend-dev", "--scope", "user", "--keep-data"],
+    ]
+    ids = {p["id"] for p in hosts.read()["claude"]["plugins"]}
+    assert ids == {"afriend@afriend", "helper@afriend-dev"}
+    assert claude["notes"] == [
+        "marketplace afriend-dev left configured: it still serves helper@afriend-dev (user)"
+    ]
+
+
+def test_claude_removes_an_old_marketplace_only_when_afriend_was_all_it_held(hosts):
+    _claude_dev_marketplace(hosts)
+    claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
+    assert claude["outcome"] == "updated", claude
+    assert hosts.mutations()[-1] == ["claude", "plugin", "marketplace", "remove", "afriend-dev"]
+    assert set(hosts.read()["claude"]["marketplaces"]) == {"afriend"}
 
 
 # ── Codex ────────────────────────────────────────────────────────────────────
@@ -218,10 +292,10 @@ def test_migrate_moves_codex_off_the_checkout_marketplace(hosts):
     assert codex["outcome"] == "updated", codex
     assert codex["after"] == [__version__]
     assert hosts.mutations() == [
-        ["codex", "plugin", "remove", "afriend@afriend-local"],
-        ["codex", "plugin", "marketplace", "remove", "afriend-local"],
         ["codex", "plugin", "marketplace", "add", str(_payload().current)],
         ["codex", "plugin", "add", "afriend@afriend"],
+        ["codex", "plugin", "remove", "afriend@afriend-local"],
+        ["codex", "plugin", "marketplace", "remove", "afriend-local"],
     ]
     assert set(hosts.read()["codex"]["marketplaces"]) == {"afriend"}
 
@@ -263,10 +337,10 @@ def test_dry_run_lists_every_change_and_makes_none(hosts):
     entries = _by_host(result)
     assert entries["claude"]["outcome"] == "would update"
     assert [s["text"] for s in entries["codex"]["steps"]] == [
-        "codex plugin remove afriend@afriend-local",
-        "codex plugin marketplace remove afriend-local",
         f"codex plugin marketplace add {_payload().current}",
         "codex plugin add afriend@afriend",
+        "codex plugin remove afriend@afriend-local",
+        "codex plugin marketplace remove afriend-local",
     ]
     assert {(s["status"], s["kind"]) for s in entries["claude"]["steps"]} == {
         ("planned", "command")
@@ -303,6 +377,26 @@ def test_pi_skill_links_into_a_checkout_move_only_with_migrate(hosts):
     again = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["pi"]
     assert again["outcome"] == "up to date"
     assert again["steps"] == []
+
+
+@pytest.mark.posix_only(reason="symlinked skill folders")
+def test_skill_links_are_repointed_where_a_directory_symlink_cannot_be_replaced(hosts, monkeypatch):
+    """Windows refuses `os.replace` onto a directory symlink (WinError 5)."""
+    pi_dir = Path.home() / ".pi" / "agent" / "skills"
+    _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
+    original = Path.replace
+
+    def windows_replace(self, target):
+        if Path(target).is_symlink():
+            raise PermissionError(5, "Access is denied")
+        return original(self, target)
+
+    monkeypatch.setattr(Path, "replace", windows_replace)
+    pi = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["pi"]
+    assert pi["outcome"] == "updated", pi
+    for name in pluginpayload.SKILL_NAMES:
+        assert (pi_dir / name).readlink() == _payload().skill_dir(name)
+    assert sorted(p.name for p in pi_dir.iterdir()) == sorted(pluginpayload.SKILL_NAMES)
 
 
 def test_skill_copies_are_replaced_with_fresh_copies(hosts):
@@ -418,3 +512,222 @@ def test_the_behind_check_can_be_switched_off(hosts, monkeypatch):
     monkeypatch.setenv("AFRIEND_SKILLS_CHECK", "0")
     assert skillsync.check_behind(_env()) is None
     assert hosts.read().get("log", []) == [], "switched off means no host CLI runs"
+
+
+# ── host CLI supervision ─────────────────────────────────────────────────────
+
+
+@pytest.mark.posix_only(reason="a shebang script and a POSIX process group")
+def test_a_timed_out_host_cli_is_stopped_with_everything_it_started(tmp_path):
+    from afriend.hostskills import run_cli
+
+    marker = tmp_path / "late"
+    script = tmp_path / "slow"
+    script.write_text(f"#!/bin/sh\n(sleep 2; echo done > {marker}) &\nsleep 30\n", encoding="utf-8")
+    script.chmod(0o755)
+    ran = run_cli([str(script)], timeout=0.5)
+    assert ran.code == 124
+    import time
+
+    time.sleep(2.5)
+    assert not marker.exists(), "the CLI's child outlived the timeout"
+
+
+def test_a_failed_step_is_followed_by_a_probe_of_what_the_host_now_has(hosts):
+    _claude_checkout(hosts)
+    data = hosts.read()
+    data["claude"]["fail"] = ["plugin update"]
+    hosts.state_file.write_text(json.dumps(data))
+    claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
+    assert claude["outcome"] == "failed"
+    assert claude["after"] == ["0.13.0"], "the result shows the observed state"
+
+
+def test_a_second_update_waits_for_the_first(hosts):
+    """Survey, plan, changes and the probe after them run under one lock."""
+    import threading
+
+    from afriend.filelock import lock_exclusive, unlock
+
+    root = _payload().root
+    root.mkdir(parents=True)
+    done = threading.Event()
+    with (root / ".update.lock").open("a+b") as handle:
+        lock_exclusive(handle.fileno())
+        worker = threading.Thread(
+            target=lambda: (skillsync.update(_env(), dry_run=False, migrate=False), done.set())
+        )
+        worker.start()
+        assert not done.wait(1.0), "an update ran while another held the lock"
+        assert hosts.read().get("log", []) == [], "not even a probe ran"
+        unlock(handle.fileno())
+    worker.join(30)
+    assert done.is_set()
+
+
+# ── shared Codex marketplaces ────────────────────────────────────────────────
+
+
+def test_a_shared_codex_marketplace_keeps_its_other_plugins(hosts):
+    _codex_checkout(hosts)
+    data = hosts.read()
+    data["codex"]["others"] = {"afriend-local": ["helper"]}
+    hosts.state_file.write_text(json.dumps(data))
+    codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["codex"]
+    assert codex["outcome"] == "updated", codex
+    assert ["codex", "plugin", "marketplace", "remove", "afriend-local"] not in hosts.mutations()
+    assert "afriend-local" in hosts.read()["codex"]["marketplaces"]
+    assert codex["notes"] == ["marketplace afriend-local left configured: it also serves helper"]
+
+
+def test_a_shared_codex_marketplace_named_afriend_is_left_alone(hosts):
+    plugins = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    hosts.set(
+        "codex",
+        {
+            "marketplaces": {"afriend": {"sourceType": "local", "source": str(plugins)}},
+            "installed": {"afriend": "0.13.0"},
+            "others": {"afriend": ["helper"]},
+        },
+    )
+    codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["codex"]
+    assert codex["outcome"] == "skipped"
+    assert "also serves helper" in codex["message"]
+    assert hosts.mutations() == []
+
+
+# ── an update cut off part way ───────────────────────────────────────────────
+
+
+def _managed_codex(hosts):
+    _codex_checkout(hosts)
+    skillsync.update(_env(), dry_run=False, migrate=True)
+
+
+def test_a_failed_marketplace_swap_is_rolled_back(hosts, monkeypatch):
+    _managed_codex(hosts)
+    original = pluginpayload.payload_files
+
+    def newer():
+        files = original()
+        files["afriend/skills/review/SKILL.md"] += b"\nnewer\n"
+        return files
+
+    monkeypatch.setattr(pluginpayload, "payload_files", newer)
+    monkeypatch.setattr("afriend.hostskills_dirs.payload_files", newer)
+    old_source = hosts.read()["codex"]["marketplaces"]["afriend"]["source"]
+    data = hosts.read()
+    data["codex"]["fail_once"] = ["plugin marketplace add"]
+    hosts.state_file.write_text(json.dumps(data))
+    codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["codex"]
+    assert codex["outcome"] == "failed"
+    assert [s["status"] for s in codex["steps"]] == ["done", "failed", "not run", "undone"]
+    assert hosts.read()["codex"]["marketplaces"]["afriend"]["source"] == old_source
+    assert codex["after"] == [__version__], "still installed, on the version it had"
+    assert not (_payload().root / "pending" / "codex.json").exists()
+
+
+def test_an_update_cut_off_part_way_is_repaired_by_the_next_one(hosts, monkeypatch):
+    _managed_codex(hosts)
+    original = pluginpayload.payload_files
+
+    def newer():
+        files = original()
+        files["afriend/skills/review/SKILL.md"] += b"\nnewer\n"
+        return files
+
+    monkeypatch.setattr(pluginpayload, "payload_files", newer)
+    monkeypatch.setattr("afriend.hostskills_dirs.payload_files", newer)
+    data = hosts.read()
+    data["codex"]["fail"] = ["plugin marketplace add"]  # the undo fails too
+    hosts.state_file.write_text(json.dumps(data))
+    codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["codex"]
+    assert codex["outcome"] == "failed"
+    assert codex["after"] == [], "afriend's marketplace is gone"
+    assert (_payload().root / "pending" / "codex.json").exists()
+
+    data = hosts.read()
+    data["codex"]["fail"] = []
+    hosts.state_file.write_text(json.dumps(data))
+    codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["codex"]
+    assert codex["outcome"] == "updated", codex
+    assert codex["after"] == [__version__]
+    assert codex["notes"][0].startswith("an earlier `afriend skills update` stopped part way")
+    assert not (_payload().root / "pending" / "codex.json").exists()
+
+
+def test_a_host_never_installed_is_not_installed_into(hosts):
+    """No record of an interrupted update: a host without afriend stays so."""
+    hosts.set("codex", {"marketplaces": {}, "installed": {}})
+    codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["codex"]
+    assert codex["outcome"] == "not installed"
+    assert hosts.mutations() == []
+
+
+@pytest.mark.posix_only(reason="symlinked skill folders")
+def test_skill_folders_removed_by_a_cut_off_update_are_put_back(hosts):
+    pi_dir = Path.home() / ".pi" / "agent" / "skills"
+    _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
+    skillsync.update(_env(), dry_run=False, migrate=True)
+    pending = _payload().root / "pending" / "pi.json"
+    record = {
+        "host": "pi",
+        "installs": [
+            {"ident": str(pi_dir / name), "kind": "managed"} for name in pluginpayload.SKILL_NAMES
+        ],
+    }
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text(json.dumps(record))
+    for name in pluginpayload.SKILL_NAMES:
+        (pi_dir / name).unlink()  # what a crash between two renames leaves
+
+    pi = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["pi"]
+    assert pi["outcome"] == "updated", pi
+    for name in pluginpayload.SKILL_NAMES:
+        assert (pi_dir / name).readlink() == _payload().skill_dir(name)
+    assert not pending.exists()
+
+
+# ── copied skill folders ─────────────────────────────────────────────────────
+
+
+def _old_copies(directory: Path):
+    for name in pluginpayload.SKILL_NAMES:
+        skill = directory / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: 'an old afriend {name} skill'\n---\nold\n"
+        )
+
+
+def test_a_copy_of_unknown_version_is_reported_not_silently_current(hosts):
+    _old_copies(Path.home() / ".omp" / "agent" / "skills")
+    found = skillsync.check_behind(_env())
+    assert {"host": "omp", "version": None, "kind": "copy"} in found
+    assert skillsync.behind_line(found, "0.15.0") == (
+        "skills: omp copy of unknown version behind afriend 0.15.0; run `afriend skills update`"
+    )
+
+
+def test_a_copy_afriend_wrote_keeps_its_version_after_the_cli_moves_on(hosts, monkeypatch):
+    omp_dir = Path.home() / ".omp" / "agent" / "skills"
+    _old_copies(omp_dir)
+    skillsync.update(_env(), dry_run=False, migrate=False)
+    assert skillsync.check_behind(_env()) == []
+
+    original = pluginpayload.payload_files
+
+    def newer():
+        files = original()
+        files["afriend/skills/review/SKILL.md"] += b"\nnewer\n"
+        return files
+
+    monkeypatch.setattr(pluginpayload, "payload_files", newer)
+    monkeypatch.setattr("afriend.hostskills_dirs.payload_files", newer)
+    _, statuses = skillsync.survey(_env())
+    omp = {s.host: s for s in statuses}["omp"]
+    review = next(i for i in omp.installs if i.ident.endswith("review"))
+    assert review.version == __version__, "the record names what was written"
+    assert {"host": "omp", "version": __version__, "kind": "copy"} in skillsync.behind(
+        statuses, "999.0.0"
+    )

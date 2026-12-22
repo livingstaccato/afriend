@@ -92,13 +92,13 @@ def test_update_without_migrate_says_how_to_switch(claude_checkout, capsys):
 def test_update_reports_a_failure_and_exits_1(claude_checkout, capsys):
     _plugins, state = claude_checkout
     data = fake_hosts.read(state)
-    data["claude"]["fail"] = ["plugin marketplace remove"]
+    data["claude"]["fail"] = ["plugin update"]
     state.write_text(json.dumps(data))
     assert cli.main(["skills", "update", "--migrate", "--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     claude = {e["host"]: e for e in result["hosts"]}["claude"]
     assert claude["outcome"] == "failed"
-    assert [s["status"] for s in claude["steps"]] == ["done", "failed", "not run", "not run"]
+    assert [s["status"] for s in claude["steps"]] == ["done", "failed", "undone", "undo failed"]
 
 
 def test_update_migrate_reaches_the_cli_version(claude_checkout, capsys):

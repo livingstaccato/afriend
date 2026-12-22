@@ -37,25 +37,45 @@ CLI. `afriend skills update`:
   that project;
 - for Codex, runs `codex plugin add afriend@afriend`, after removing and
   re-adding the `afriend` marketplace when it names an older payload (Codex
-  records the resolved directory, not `current`);
+  records the resolved directory, not `current`, and will not add a second
+  source under one name);
 - for Kimi Code, which has no plugin command outside its TUI, replaces the
   copy under `~/.kimi-code/plugins/managed/afriend` and records the CLI's copy
   as its source in `plugins/installed.json`;
 - for OpenCode, pi and omp, points afriend's skill folder links at `current`
   or replaces a copied folder with a fresh copy, and adds any afriend skill
   the folder lacks. A folder of the same name that is not afriend's is left
-  alone.
+  alone. Each copy it writes is recorded in the data root's `copies.json`, so
+  a later check can tell its version.
 
 It never installs into a host without afriend. A host loading from a Git
 checkout, a Git marketplace or another directory is reported as `skipped`
-with the reason, until you pass `--migrate`, which switches it: Claude Code
-gets `plugin uninstall --keep-data`, `marketplace remove`, `marketplace add`
-of `current` and `plugin install`; Codex gets `plugin remove`, `marketplace
-remove` of the old marketplace (for example `afriend-local`), then the managed
-marketplace and `plugin add afriend@afriend`. A failed step stops that host
-only; each host's outcome, failures included, is printed (or `--json`), and
-the exit status is 1 when any host failed. Restart the host or start a new
-session to load the new skills.
+with the reason, until you pass `--migrate`, which switches it:
+
+- a checkout marketplace named `afriend` (a checkout's `plugins/`) is
+  repointed at `current` (Claude Code: `marketplace add` of `current`, which
+  keeps its installs at every scope, then `plugin update`) or swapped for it
+  (Codex: `marketplace remove`, `marketplace add`, `plugin add`);
+- an install from a marketplace with another name (for example
+  `afriend-local`) is replaced install-first: the managed marketplace is
+  added, `afriend@afriend` installed, and only then the old install removed
+  (Claude Code with `--keep-data`). The old marketplace is removed only when
+  afriend was all it held.
+
+A marketplace that serves any other plugin, installed or listed, is never
+removed or repointed: Claude Code's `marketplace remove` uninstalls every
+plugin from it and deletes their data. If the `afriend` marketplace itself is
+shared that way, the host is skipped with the reason.
+
+A failed step stops that host only, and the steps already done are undone
+(a removed marketplace re-added, a new install removed), last first. The host
+is then probed again and the result shows what it now has. If an update is
+cut off part way and leaves a host without afriend, a record under the data
+root's `pending/` says it had afriend, so the next `afriend skills update`
+reinstalls it instead of reporting it as not installed. Only one update runs
+at a time. Each host's outcome, failures included, is printed (or `--json`),
+and the exit status is 1 when any host failed. Restart the host or start a
+new session to load the new skills.
 
 `afriend doctor` and bare `afriend` add one line when an installed host is
 behind the CLI. Set `AFRIEND_SKILLS_CHECK=0` to skip that check and the host

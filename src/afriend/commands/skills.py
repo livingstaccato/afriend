@@ -57,12 +57,14 @@ def _step_lines(steps: list[dict[str, Any]]) -> list[str]:
         ("planned", "file"): "would change",
         ("done", "command"): "ran",
         ("done", "file"): "changed",
+        ("undone", "command"): "rolled back, ran",
+        ("undone", "file"): "rolled back, changed",
     }
     lines = []
     for step in steps:
         label = labels.get((step["status"], step["kind"]), step["status"])
         line = f"    {label}: {step['text']}"
-        if step["status"] == "failed" and step["detail"]:
+        if step["status"] in ("failed", "undo failed") and step["detail"]:
             line += f" ({step['detail']})"
         lines.append(line)
     return lines
@@ -79,7 +81,10 @@ def _host_line(entry: dict[str, Any]) -> str:
         return f"{name} would update (now {_join(entry['before'])})"
     if outcome == "not installed":
         return f"{name} not installed ({entry['message']}); left alone"
-    return f"{name} {outcome}: {entry['message']}"
+    line = f"{name} {outcome}: {entry['message']}"
+    if outcome == "failed" and entry["steps"] and entry["after"] is not None:
+        line += f" (now {_join(entry['after'])})" if entry["after"] else " (now not installed)"
+    return line
 
 
 def _update_lines(result: dict[str, Any]) -> list[str]:
