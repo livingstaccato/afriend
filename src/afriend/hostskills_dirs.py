@@ -325,6 +325,17 @@ class SkillDirHost:
                 steps.append(self._step(entry, ctx, copy=copies))
         return HostPlan(tuple(steps), notes=tuple(notes), restart=self._restart)
 
+    def repair(self, status: HostStatus, ctx: Context, record: dict[str, Any]) -> HostPlan:
+        """Put back the skill folders an update that was cut off removed;
+        a path something else now occupies is left alone."""
+        steps = []
+        for install in record.get("installs", []):
+            entry = Path(str(install.get("ident") or ""))
+            if not install.get("ident") or entry.is_symlink() or entry.exists():
+                continue
+            steps.append(self._step(entry, ctx, copy=install.get("kind") == "copy"))
+        return HostPlan(tuple(steps), restart=self._restart)
+
 
 HOSTS_DIRS = (
     KimiHost(),

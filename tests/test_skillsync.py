@@ -662,3 +662,27 @@ def test_a_host_never_installed_is_not_installed_into(hosts):
     codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["codex"]
     assert codex["outcome"] == "not installed"
     assert hosts.mutations() == []
+
+
+@pytest.mark.posix_only(reason="symlinked skill folders")
+def test_skill_folders_removed_by_a_cut_off_update_are_put_back(hosts):
+    pi_dir = Path.home() / ".pi" / "agent" / "skills"
+    _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
+    skillsync.update(_env(), dry_run=False, migrate=True)
+    pending = _payload().root / "pending" / "pi.json"
+    record = {
+        "host": "pi",
+        "installs": [
+            {"ident": str(pi_dir / name), "kind": "managed"} for name in pluginpayload.SKILL_NAMES
+        ],
+    }
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text(json.dumps(record))
+    for name in pluginpayload.SKILL_NAMES:
+        (pi_dir / name).unlink()  # what a crash between two renames leaves
+
+    pi = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["pi"]
+    assert pi["outcome"] == "updated", pi
+    for name in pluginpayload.SKILL_NAMES:
+        assert (pi_dir / name).readlink() == _payload().skill_dir(name)
+    assert not pending.exists()
