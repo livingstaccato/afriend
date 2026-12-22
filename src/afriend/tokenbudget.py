@@ -2,7 +2,9 @@
 
 A friend's CLI reports its usage only when it finishes, so an in-flight call
 cannot be stopped by a token budget -- `--timeout` stays the backstop for
-that. What the budget can do is refuse to START a round that would cross it.
+that, and a round's calls run concurrently, so actual spend can exceed the
+ceiling. What the budget can do is refuse to START a round that would cross it,
+and stop the run at the ceiling once the calls it did make spent more.
 Before each round the run compares the tokens spent so far plus that round's
 estimate against `--max-tokens`; a round that would not fit is not
 dispatched, and the run stops with exit 11 and `max-tokens` as its ceiling,
@@ -29,8 +31,11 @@ their tokens together reach N, the repeat tracker disables every friend of
 that provider with a `token budget:` reason naming the provider and its
 total, so none is dispatched again this run, each skip is audited like any
 disabled friend, and the disabling survives a resume with the rest of the
-tracker. A resume also replays the saved friend rows, so tokens spent before
-it count toward the provider's total.
+tracker. It is a dispatch cutoff, not a hard cap: calls already running
+finish, and a round's calls are checked only before it starts, so a provider
+can end past N; run.json and the report show its actual spend beside the cap
+and the overshoot. A resume also replays the saved friend rows, and recovered
+judges' rows, so tokens spent before it count toward the provider's total.
 
 Tokens, not money: afriend has no pricing data. A friend whose CLI reported
 no usage, or only part of it (`total_tokens` unknown), counts what it did
@@ -214,6 +219,23 @@ class TokenLedger:
         self.checks = [*self.checks, entry][-MAX_CHECKS:]
         return reason
 
+    def overspent(self, label: str) -> str | None:
+        """Why a run that has finished dispatching is over `--max-tokens`, or None.
+
+        The check before a round is an estimate, and a round with no estimate
+        is not refused, so the calls a run made can together exceed the
+        ceiling. Spending exactly the ceiling fits it; spending more stops
+        the run at `max-tokens` even though no further round would have run.
+        """
+        if self.max_tokens is None or self.spent <= self.max_tokens:
+            return None
+        entry = {"after": label, "spent": self.spent, "estimate": None, "result": "exceeded"}
+        self.checks = [*self.checks, entry][-MAX_CHECKS:]
+        return (
+            f"--max-tokens={self.max_tokens} exceeded by {label} "
+            f"({self.spent} tokens spent; calls already running are not stopped)"
+        )
+
     def provider_spent(self, cli: str) -> int:
         """Tokens every friend of provider `cli` has spent this run."""
         return sum(
@@ -249,6 +271,8 @@ class TokenLedger:
                 "spent": self.provider_spent(cli),
                 "cap": cap,
                 "capped": self.provider_spent(cli) >= cap,
+                # Tokens spent past the cap: calls already running finish.
+                "overshoot": max(0, self.provider_spent(cli) - cap),
             }
             for cli, cap in sorted(self.provider_caps.items())
         }
@@ -261,6 +285,8 @@ class TokenLedger:
             "max_tokens": self.max_tokens,
             "source": self.source,
             "spent_tokens": self.spent,
+            # Tokens spent past --max-tokens, 0 when under it or with none.
+            "overshoot": max(0, self.spent - self.max_tokens) if self.max_tokens else 0,
             "complete": self.complete,
             "incomplete_friends": sorted(self.incomplete),
             "provider_caps": dict(sorted(self.provider_caps.items())),
@@ -288,8 +314,11 @@ def _cell(value: object) -> str:
 def _check_line(check: Mapping[str, Any]) -> str:
     spent = check.get("spent")
     estimate = check.get("estimate")
-    before = _cell(check.get("before", "?"))
     spent_text = f"{spent:,}" if type(spent) is int else "?"
+    if check.get("result") == "exceeded":
+        after = _cell(check.get("after", "?"))
+        return f"- after {after}: {spent_text} spent, over the budget: stopped the run"
+    before = _cell(check.get("before", "?"))
     if estimate is None:
         return (
             f"- before {before}: {spent_text} spent; **no estimate** (no history for "
@@ -314,9 +343,10 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
     spent = budget.get("spent_tokens", 0)
     lines = ["## Token budget", ""]
     if type(max_tokens) is int:
+        over = f", **{spent - max_tokens:,} over it**" if spent > max_tokens else ""
         lines.append(
             f"Run budget: **{max_tokens:,} tokens** ({_cell(budget.get('source') or 'unknown')}); "
-            f"{spent:,} spent."
+            f"{spent:,} spent{over}."
         )
     else:
         lines.append(f"No token budget was set for this run; {spent:,} tokens spent.")
@@ -325,16 +355,19 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
         each = ", ".join(
             f"{_cell(name)} {row.get('spent', 0):,} of {row.get('cap', 0):,}"
             + (" (reached)" if row.get("capped") else "")
+            + (f", {extra:,} over" if type(extra := row.get("overshoot")) is int and extra else "")
             for name, row in sorted(providers.items())
             if isinstance(row, dict)
         )
         lines.append(
-            f"Per-provider caps from user configuration, each shared by its friends: {each}."
+            f"Per-provider cutoffs from user configuration, each shared by its friends: {each}. "
+            "No new call once reached; calls already running finish."
         )
     elif isinstance(caps, dict) and caps:
         each = ", ".join(f"{_cell(name)} {cap:,}" for name, cap in sorted(caps.items()))
         lines.append(
-            f"Per-provider caps from user configuration, each shared by its friends: {each}."
+            f"Per-provider cutoffs from user configuration, each shared by its friends: {each}. "
+            "No new call once reached; calls already running finish."
         )
     incomplete = budget.get("incomplete_friends") or []
     if incomplete:
@@ -354,7 +387,7 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
         )
     checks = budget.get("checks") or []
     if checks:
-        lines.extend(["", "Checks before each round:", ""])
+        lines.extend(["", "Checks before each round, and of the final spend:", ""])
         lines.extend(_check_line(check) for check in checks if isinstance(check, dict))
     lines.append("")
     return lines

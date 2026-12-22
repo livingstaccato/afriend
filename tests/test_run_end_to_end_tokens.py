@@ -201,3 +201,29 @@ def test_the_budget_and_the_tokens_spent_survive_a_resume(tmp_path):
     assert meta["token_budget"]["max_tokens"] == 5000
     assert meta["token_budget"]["spent_tokens"] == 2 * PER_CALL
     assert {row["round"] for row in meta["friends"]} == {1}
+
+
+@pytest.mark.parametrize("mode", ["report", "crossexam", "gate", "loop"])
+def test_a_run_that_ends_over_max_tokens_stops_at_the_ceiling(tmp_path, mode):
+    """The pre-round check cannot refuse a first round with no estimate, and
+    nothing checked the spend after the last call: a report run then ended
+    exit 0 at 3,500 tokens against a 1,000-token budget. Every mode has to
+    reconcile what it actually spent before it reports success."""
+    result = run_af(tmp_path, _artifact(tmp_path), *FRIENDS, "--max-tokens", "1000", mode=mode)
+    assert result.returncode == 11, (result.returncode, result.stderr)
+    meta = _meta(tmp_path)
+    assert meta["stop_reason"] == "max-tokens"
+    assert meta["ceiling_hit"] == "max-tokens"
+    budget = meta["token_budget"]
+    assert budget["spent_tokens"] >= 2 * PER_CALL > budget["max_tokens"]
+    assert budget["overshoot"] == budget["spent_tokens"] - 1000
+    assert "start a new run with a higher `--max-tokens` than 1,000" in result.stderr
+    report = (_run_dir(tmp_path) / "report.md").read_text()
+    assert "## Token budget" in report and "3,500" in report
+    assert "over it" in report
+
+
+def test_spending_exactly_the_budget_is_not_a_ceiling_stop(tmp_path):
+    result = run_af(tmp_path, _artifact(tmp_path), *FRIENDS, "--max-tokens", str(2 * PER_CALL))
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert _meta(tmp_path)["ceiling_hit"] is None

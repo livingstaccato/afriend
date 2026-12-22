@@ -35,6 +35,7 @@ from ..reviewstate import ReviewState
 from ..rounds import (
     DispatchRoundOutcome,
     RoundResult,
+    SkippedFriend,
     partition_dispatchable,
     persist_result,
     persist_skip,
@@ -195,11 +196,27 @@ def _apply_captured_batches(
                 review.apply(verdict)
                 durable_verdicts[identity] = verdict
             recovered_for_round[identity] = verdict
-        if captured.omitted_claim_ids:
+        omitted = list(captured.omitted_claim_ids)
+        if captured.refused:
+            # A refused batch reports every shown claim omitted, but verdicts
+            # appended before the crash are already in the append-only
+            # ledger: they stand, and only the rest go unjudged.
+            standing = [
+                claim_id
+                for claim_id in omitted
+                if (claim_id, friend_key(spec), round_no) in durable_verdicts
+            ]
+            omitted = [claim_id for claim_id in omitted if claim_id not in standing]
+            if standing:
+                outcome.downgrades.append(
+                    f"round {round_no}: {spec.name}'s verdicts on {', '.join(standing)} "
+                    "were already in the ledger before its batch was refused, so they stand."
+                )
+        if omitted:
             if spec.independent:
                 outcome.incomplete = True
             failed_batch = str(captured.row.get("status", "")).startswith("failed: ")
-            for claim_id in captured.omitted_claim_ids:
+            for claim_id in omitted:
                 if (claim_id, friend_key(spec), round_no) in durable_verdicts:
                     raise UsageError("cannot recover judging: captured batch conflicts with ledger")
                 recovered_missing.setdefault(claim_id, set()).add(friend_key(spec))
@@ -208,6 +225,51 @@ def _apply_captured_batches(
                         f"round {round_no}: {spec.name} returned no verdict on {claim_id}; "
                         "the captured batch records that claim as not judged."
                     )
+
+
+def _charge_recovered(
+    outcome: CrossexamOutcome,
+    recovery: RoundRecovery,
+    specs: list[FriendSpec],
+    store: RunStore,
+    round_no: int,
+    budget: Budget,
+    tracker: RepeatTracker | None,
+    announced: set[str],
+    durable_verdicts: dict[VerdictIdentity, Verdict],
+) -> None:
+    """Charge the judges recovery restored, then withdraw every pending judge
+    that charge capped.
+
+    The recovered rows carry what those judges spent before the crash, so the
+    run ceiling and the shared provider caps must see them before the round's
+    remaining judges are checked. A withdrawn judge is skipped and audited
+    like one disabled before the round. One that already cast durable votes
+    this round keeps them and stays a judge of it; only the claims it had
+    left are recorded as not judged.
+    """
+    budget.tokens.spend(outcome.friends_meta)
+    budget.tokens.disable_capped(specs, tracker)
+    if tracker is None:
+        return
+    for spec in [spec for spec in recovery.judge_specs if tracker.is_disabled(spec.name)]:
+        recovery.judge_specs.remove(spec)
+        left = recovery.pending_for.pop(spec.name, [])
+        judge = friend_key(spec)
+        if any(key[1:] == (judge, round_no) for key in durable_verdicts):
+            for claim in left:
+                recovery.recovered_missing.setdefault(claim.id, set()).add(judge)
+        else:
+            recovery.active.remove(spec)
+            skipped = SkippedFriend(spec, tracker.note(spec.name))
+            outcome.friends_meta.append(persist_skip(store, round_no, skipped))
+            outcome.dropped.add(spec.name)
+        if spec.name not in announced:
+            outcome.downgrades.append(
+                f"round {round_no}: {tracker.note(spec.name)} It is no longer counted as "
+                "one of the judges a claim needs."
+            )
+            announced.add(spec.name)
 
 
 def _recover_round_state(

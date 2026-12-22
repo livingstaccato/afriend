@@ -592,10 +592,15 @@ def _finalize_run(
     runtime_error: str | None,
 ) -> int:
     """Write terminal run artifacts and return the process exit code."""
+    meta = state.build_meta(ctx)
+    # Every mode, fresh or resumed, ends here: reconcile what was actually
+    # spent, since no pre-round check follows the last round.
+    if ctx.budget.settle_tokens(f"round {state.rounds_reached}"):
+        meta["token_budget"] = ctx.budget.tokens.payload()
     return hooks.finish_run(
         ctx.args,
         ctx.store,
-        state.build_meta(ctx),
+        meta,
         state.cross,
         ctx.setup.abort_signum["value"],
         state.any_success,

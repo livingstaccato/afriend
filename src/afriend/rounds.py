@@ -734,11 +734,8 @@ def persist_result(
         meta_text += (
             f"workspace_assets={[asset.as_dict() for asset in capability.workspace_assets]}\n"
         )
-    token_usage = usage.row_fields(
-        usage.source_text(usage_spec, outcome.stdout, outcome.usage_log), usage_spec
-    )
-    reported = reportedmodel.row_fields(
-        reportedmodel.source_text(model_spec, outcome.stdout, outcome.usage_log), model_spec
+    token_usage, reported = reportedmodel.observed_fields(
+        outcome.stdout, outcome.usage_log, outcome.usage_log_error, usage_spec, model_spec
     )
     meta_text += usage.meta_lines(token_usage) + reportedmodel.meta_lines(reported)
     effort = outcome.dispatched_effort or spec.effort

@@ -365,7 +365,7 @@ def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
         type=int,
         metavar="N",
         action=_ExplicitProfileSettingAction,
-        help="stop before a round whose estimate would take the run past N tokens",
+        help="no new round past N tokens; spend ending past N stops it (running calls finish)",
     )
 
 
@@ -584,7 +584,7 @@ def _configure_providers_parser(providers_p: argparse.ArgumentParser) -> None:
     provider_sub.add_parser("clear-default-ports")
     set_tokens_p = provider_sub.add_parser(
         "set-max-tokens",
-        help="cap NAME at N tokens per run, shared by all its friends (user configuration only)",
+        help="no new call to NAME once its friends spent N tokens (running calls finish)",
     )
     set_tokens_p.add_argument("name", metavar="NAME")
     set_tokens_p.add_argument("tokens", metavar="N", type=int)

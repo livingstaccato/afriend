@@ -232,10 +232,13 @@ def test_a_friend_over_its_provider_cap_is_not_dispatched_again(tmp_path, monkey
     assert all("provider fake" in note and "5,250" in note for note in capped), capped
     assert all("5,000-token cap" in note and "shared" in note for note in capped), capped
     budget = meta["token_budget"]
-    assert budget["providers"] == {"fake": {"spent": 5_250, "cap": 5_000, "capped": True}}
+    assert budget["providers"] == {
+        "fake": {"spent": 5_250, "cap": 5_000, "capped": True, "overshoot": 250}
+    }
     friends = budget["friends"]
     assert friends["fake-judge_usage_a-0"] == {"spent": 1_750, "provider": "fake", "capped": True}
     report = (run_dir / "report.md").read_text()
     assert "shared by its friends" in report
-    assert "fake 5,250 of 5,000" in report
+    assert "fake 5,250 of 5,000 (reached), 250 over" in report
+    assert "calls already running finish" in report
     assert meta["repeat_tracker"]["disabled"]["fake-judge_usage_a-0"].startswith("token budget:")

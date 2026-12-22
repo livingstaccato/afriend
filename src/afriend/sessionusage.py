@@ -47,7 +47,9 @@ def session_id(stdout: str) -> str | None:
             event = json.loads(line)
         except (ValueError, RecursionError):
             continue
-        value = event.get("session_id") if isinstance(event, dict) else None
+        if not isinstance(event, dict):
+            continue
+        value = event.get("session_id")
         if (
             isinstance(value, str)
             and event.get("type") == "session.resume_hint"
@@ -151,7 +153,9 @@ def thread_id(stdout: str) -> str | None:
             event = json.loads(line)
         except (ValueError, RecursionError):
             continue
-        value = event.get("thread_id") if isinstance(event, dict) else None
+        if not isinstance(event, dict):
+            continue
+        value = event.get("thread_id")
         if event.get("type") == "thread.started" and isinstance(value, str):
             return value if _THREAD_ID.fullmatch(value) else None
     return None
@@ -219,7 +223,9 @@ def codex_model_log(home: Path, stdout: str) -> str:
                     event = json.loads(line)
                 except (ValueError, RecursionError):
                     continue
-                payload = event.get("payload") if isinstance(event, dict) else None
+                if not isinstance(event, dict):
+                    continue
+                payload = event.get("payload")
                 model = payload.get("model") if isinstance(payload, dict) else None
                 if event.get("type") == "turn_context" and isinstance(model, str):
                     lines.append(json.dumps({"type": "turn_context", "payload": {"model": model}}))

@@ -117,13 +117,17 @@ exits `11` — it has neither converged nor cleared anything.
 
 ### Token budget
 
-`--max-tokens N` caps the tokens a run spends. A CLI reports its usage only
-when it finishes, so a call in flight cannot be stopped by the budget
-(`--timeout` stays the backstop for a runaway friend). Instead, before each
-round the run adds the tokens spent so far to that round's estimate, and does
-not start a round that would take it past `N`: the run stops with exit `11`,
-`stop_reason` and `ceiling_hit` `max-tokens`, and the downgrade names the
-round, the spend and the estimate. That stop is final: `afriend run --resume`
+`--max-tokens N` is a dispatch cutoff, not a hard cap. A CLI reports its
+usage only when it finishes, so a call in flight cannot be stopped by the
+budget (`--timeout` stays the backstop for a runaway friend), and a round's
+calls run concurrently: actual spend can exceed `N`. Before each round the run
+adds the tokens spent so far to that round's estimate, and does not start a
+round that would take it past `N`. After the last round it compares what was
+actually spent with `N`, so a run whose calls together spent more than `N`
+stops too, even when no further round would have run. Either way the run
+stops with exit `11`, `stop_reason` and `ceiling_hit` `max-tokens`, and the
+downgrade names the spend (and, before a round, the estimate). That stop is
+final: `afriend run --resume`
 accepts only a run halted for the orchestrator, so a run stopped by its token
 budget cannot be resumed at any budget. To review further, start a new run
 with a higher `--max-tokens`, or with none; the stop message, the
@@ -141,12 +145,15 @@ report record that the check had no estimate.
 The budget comes from, in order: `--max-tokens`, the profile's `max_tokens`
 (`afriend profiles create NAME --max-tokens N`), then user configuration
 (`afriend providers set-run-max-tokens N`). `afriend providers set-max-tokens
-NAME N` also caps provider `NAME` at `N` tokens per run, one total shared by
-all of its friends: once their tokens together reach `N`, none of that
-provider's friends is dispatched again this run, and each skip is a recorded
-downgrade naming the provider and its total. A resume counts the tokens its
+NAME N` also sets a per-run cutoff for provider `NAME`, one total shared by
+all of its friends: once their tokens together reach `N`, no new call goes to
+that provider's friends this run, and each skip is a recorded downgrade naming
+the provider and its total. Calls already running finish, and a round's calls
+are checked only before it starts, so actual spend can exceed `N`. A resume counts the tokens its
 friends spent before it. `run.json`'s `token_budget.providers` holds each
-capped provider's `spent`, `cap` and `capped`. Both live in user configuration only, never in the
+capped provider's actual `spent` beside its `cap`, `capped`, and
+`overshoot` (tokens spent past the cap, 0 when under it); report.md names any
+overshoot. Both live in user configuration only, never in the
 reviewed repository. `afriend doctor`, the bare `afriend` home screen,
 `run.json` (`token_budget`) and `report.md` show the effective budget.
 
@@ -427,7 +434,8 @@ this repository, critique only (`--mode report`):
 | 127 KB diff | 8 | 0.43M, 0.39M | 6 / 7, 4 / 4 | 0 of 4 calls | 5, 4 | 679 s, 214 s |
 
 So the budget cut repo-scope critique tokens by about 89% and removed the
-timeout, with eval recall inside the rule; it ships on for pi. Its cost is
+timeout, with eval recall inside the rule. It still ships off, for pi as for
+every adapter: opt in with `--critique-tool-budget 8` or a profile. Its cost is
 depth: on the large diff the budgeted friends raised the same themes (UDP not
 filtered, the opencode port range) but fewer findings. Judging at `low` cut
 glm-5-4's output per verdict by 85%, and re-judging three identical baseline
@@ -628,7 +636,9 @@ the runner cannot know what an unvalidated flag re-enabled. Use the `=` form:
 **There is no `--max-spend-usd`.** Bounding spend in dollars needs per-CLI
 cost reporting nobody has captured, and a flag that silently never fires is
 worse than none — you would set it and believe you were protected. Use
-`--max-tokens` or `--max-calls`, which are actually enforced.
+`--max-calls`, which is enforced before dispatch, or `--max-tokens`, which
+stops new calls once reported spend reaches it (calls already running finish,
+so spend can exceed it; see the token budget above).
 
 ### Token usage
 
