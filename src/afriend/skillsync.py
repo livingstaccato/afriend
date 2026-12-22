@@ -12,12 +12,14 @@ host's skills are older than the CLI. `AFRIEND_SKILLS_CHECK=0` turns that
 line, and the host CLI calls behind it, off.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from dataclasses import asdict
 from typing import Any
 
 from . import __version__, pluginpayload
+from .filelock import lock_exclusive, unlock
 from .hostskills import (
     UPDATE_TIMEOUT_S,
     Context,
@@ -209,6 +211,25 @@ def _outcome(
     return entry | {"outcome": "updated", "message": None, "restart": plan.restart}
 
 
+@contextlib.contextmanager
+def _update_lock(payload: pluginpayload.Payload, dry_run: bool) -> Iterator[None]:
+    """One update at a time per data root, from the first probe to the last.
+
+    Two updates at once would interleave host CLI commands and file swaps
+    for the same hosts. A dry run changes nothing and takes no lock.
+    """
+    if dry_run:
+        yield
+        return
+    payload.root.mkdir(parents=True, exist_ok=True)
+    with (payload.root / ".update.lock").open("a+b") as handle:
+        lock_exclusive(handle.fileno())
+        try:
+            yield
+        finally:
+            unlock(handle.fileno())
+
+
 def update(
     environ: Mapping[str, str],
     *,
@@ -217,13 +238,14 @@ def update(
     hosts: Sequence[Host] = HOSTS,
 ) -> dict[str, Any]:
     ctx = _context(environ)
-    statuses = probe_all(hosts, ctx)
     payload = ctx.payload
-    state = _payload_state(payload, dry_run)
-    results = [
-        _outcome(host, status, ctx, dry_run, migrate)
-        for host, status in zip(hosts, statuses, strict=True)
-    ]
+    with _update_lock(payload, dry_run):
+        statuses = probe_all(hosts, ctx)
+        state = _payload_state(payload, dry_run)
+        results = [
+            _outcome(host, status, ctx, dry_run, migrate)
+            for host, status in zip(hosts, statuses, strict=True)
+        ]
     return {
         "cli_version": payload.version,
         "dry_run": dry_run,

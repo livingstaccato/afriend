@@ -467,3 +467,25 @@ def test_a_failed_step_is_followed_by_a_probe_of_what_the_host_now_has(hosts):
     claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
     assert claude["outcome"] == "failed"
     assert claude["after"] is not None, "the result shows the observed state"
+
+
+def test_a_second_update_waits_for_the_first(hosts):
+    """Survey, plan, changes and the probe after them run under one lock."""
+    import threading
+
+    from afriend.filelock import lock_exclusive, unlock
+
+    root = _payload().root
+    root.mkdir(parents=True)
+    done = threading.Event()
+    with (root / ".update.lock").open("a+b") as handle:
+        lock_exclusive(handle.fileno())
+        worker = threading.Thread(
+            target=lambda: (skillsync.update(_env(), dry_run=False, migrate=False), done.set())
+        )
+        worker.start()
+        assert not done.wait(1.0), "an update ran while another held the lock"
+        assert hosts.read().get("log", []) == [], "not even a probe ran"
+        unlock(handle.fileno())
+    worker.join(30)
+    assert done.is_set()
