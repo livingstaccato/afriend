@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**`afriend skills update --migrate` no longer removes a shared marketplace.**
+Migrating Claude Code ran `claude plugin marketplace remove`, which uninstalls
+every plugin from that marketplace, at every scope, and deletes their data;
+Codex likewise removed any marketplace that listed afriend. A marketplace
+serving any other plugin is now never removed or repointed (the host is
+skipped with the reason); a same-named checkout marketplace is repointed in
+place, keeping project installs; anything else is replaced install-first.
+Done steps are undone when a later one fails, a host left without afriend by
+a cut-off update is reinstalled by the next one, updates hold one lock, a
+timed-out host CLI is stopped with everything it started, and a failed host
+is probed again. Copied skill folders record their version, and doctor
+reports a copy of unknown version instead of none. Windows: skill-folder
+links are repointed with the same move-aside swap as `current`, and a failed
+`current` swap puts the old copy back instead of deleting it.
+
 **Reports name the model each friend's CLI said it ran.** The friends table
 showed `Codex CLI default (no --model passed; exact model not verified)` even
 when the CLI's own output named its model. Each friend row in `run.json` now

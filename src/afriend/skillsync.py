@@ -3,13 +3,17 @@
 `survey` probes every host in parallel (each probe is one or two short host
 CLI calls or a directory read). `update` refreshes only hosts that already
 have afriend: it writes the CLI's payload to the data root, runs each host's
-plan step by step, stops a host at its first failed step, and probes it
-again so the reported version is what the host now says, not what the steps
-were meant to do. With `dry_run` nothing is written or run.
+plan step by step, stops a host at its first failed step and runs the done
+steps' undos, and probes it again, failed or not, so the reported version is
+what the host now says, not what the steps were meant to do. The whole of it
+runs under one lock in the data root, and a host whose update is cut off
+part way is repaired by the next one (see `_pending_file`). With `dry_run`
+nothing is written or run.
 
 `behind` backs the one line `afriend doctor` and bare `afriend` show when a
-host's skills are older than the CLI. `AFRIEND_SKILLS_CHECK=0` turns that
-line, and the host CLI calls behind it, off.
+host's skills are older than the CLI, or are a copy whose version cannot be
+told. `AFRIEND_SKILLS_CHECK=0` turns that line, and the host CLI calls
+behind it, off.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
