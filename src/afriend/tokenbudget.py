@@ -214,6 +214,23 @@ class TokenLedger:
         self.checks = [*self.checks, entry][-MAX_CHECKS:]
         return reason
 
+    def overspent(self, label: str) -> str | None:
+        """Why a run that has finished dispatching is over `--max-tokens`, or None.
+
+        The check before a round is an estimate, and a round with no estimate
+        is not refused, so the calls a run made can together exceed the
+        ceiling. Spending exactly the ceiling fits it; spending more stops
+        the run at `max-tokens` even though no further round would have run.
+        """
+        if self.max_tokens is None or self.spent <= self.max_tokens:
+            return None
+        entry = {"after": label, "spent": self.spent, "estimate": None, "result": "exceeded"}
+        self.checks = [*self.checks, entry][-MAX_CHECKS:]
+        return (
+            f"--max-tokens={self.max_tokens} exceeded by {label} "
+            f"({self.spent} tokens spent; calls already running are not stopped)"
+        )
+
     def provider_spent(self, cli: str) -> int:
         """Tokens every friend of provider `cli` has spent this run."""
         return sum(
@@ -288,8 +305,11 @@ def _cell(value: object) -> str:
 def _check_line(check: Mapping[str, Any]) -> str:
     spent = check.get("spent")
     estimate = check.get("estimate")
-    before = _cell(check.get("before", "?"))
     spent_text = f"{spent:,}" if type(spent) is int else "?"
+    if check.get("result") == "exceeded":
+        after = _cell(check.get("after", "?"))
+        return f"- after {after}: {spent_text} spent, over the budget: stopped the run"
+    before = _cell(check.get("before", "?"))
     if estimate is None:
         return (
             f"- before {before}: {spent_text} spent; **no estimate** (no history for "
@@ -354,7 +374,7 @@ def report_lines(run_meta: Mapping[str, Any]) -> list[str]:
         )
     checks = budget.get("checks") or []
     if checks:
-        lines.extend(["", "Checks before each round:", ""])
+        lines.extend(["", "Checks before each round, and of the final spend:", ""])
         lines.extend(_check_line(check) for check in checks if isinstance(check, dict))
     lines.append("")
     return lines

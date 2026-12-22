@@ -111,6 +111,16 @@ class Budget:
         self.exhaust(reason)
         return True
 
+    def settle_tokens(self, label: str) -> bool:
+        """Checked AFTER the last dispatch: a run whose calls together spent
+        more than `--max-tokens` stops at that ceiling, exhausting the budget
+        like `would_exceed_tokens`, even when no further round would run."""
+        reason = self.tokens.overspent(label)
+        if reason is None:
+            return False
+        self.exhaust(reason)
+        return True
+
     def out_of_time(self, now: float) -> bool:
         return self.elapsed(now) >= self.max_wall_clock_s
 
