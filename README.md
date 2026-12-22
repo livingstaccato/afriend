@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4524-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4542-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -606,7 +606,7 @@ make diagrams   # re-render docs/architecture/*.puml
 ```
 
 CI runs on **Linux** (Python 3.11–3.13 + real `bwrap` confinement + mutation
-probe), **macOS** (`macos-26` + real `sandbox-exec`, its containment
+probe), **macOS** (`macos-26` arm64 and `macos-26-intel`, real `sandbox-exec`, its containment
 tests required to run), and **Windows**
 (`windows-2025` + native CLI startup matrix). Use `make act-ci` for the
 closest local Linux CI run.

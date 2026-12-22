@@ -45,7 +45,9 @@ def test_ci_workflow_pins_actions_and_limits_top_level_permissions():
 
 def test_ci_macos_job_runs_pytest_on_python_313():
     macos = _jobs()["macos"]
-    assert "runs-on: macos-26" in macos
+    assert "runs-on: ${{ matrix.image }}" in macos
+    assert re.findall(r"^\s+image: (\S+)$", macos, re.MULTILINE) == ["macos-26", "macos-26-intel"]
+    assert "fail-fast: false" in macos
     assert 'python-version: "3.13"' in macos
     assert re.search(r"^\s+run: uv run pytest -n 4$", macos, re.MULTILINE)
 
@@ -72,8 +74,9 @@ def test_every_job_pins_a_numbered_runner_image():
         label
         for path in workflows
         for label in re.findall(
-            r"^\s*runs-on:\s*(\S+)", path.read_text(encoding="utf-8"), re.MULTILINE
+            r"^\s*(?:runs-on|image):\s*(\S+)", path.read_text(encoding="utf-8"), re.MULTILINE
         )
+        if not label.startswith("${{")
     ]
-    assert labels
+    assert "macos-26-intel" in labels
     assert not [label for label in labels if label.endswith("-latest")], labels

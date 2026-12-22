@@ -1,0 +1,33 @@
+name: Re-run unacquired CI jobs
+
+# Why: GitHub's hosted macOS pools often have no free machine
+# (actions/runner-images#15291, since 2026-11); such a job is cancelled after
+# 15 minutes having run nothing. This re-runs it, up to 4 attempts in total.
+# When to remove: once that issue is fixed.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    name: Re-run jobs GitHub never started
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      # The default branch's own script; nothing from the CI run is executed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Re-run unacquired jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 ci/rerun_unacquired.py
+          --repository "$GITHUB_REPOSITORY"
+          --run-id "${{ github.event.workflow_run.id }}"
+          --attempt "${{ github.event.workflow_run.run_attempt }}"

@@ -126,11 +126,25 @@ jobs:
         run: ci/assert_sandbox_tested.sh
 
   macos:
-    name: macos
+    name: macos (${{ matrix.pool }})
     # Exercises macOS-specific primitives (notably Seatbelt `sandbox-exec`
     # confinement) that Linux and Windows runners never reach.
-    runs-on: macos-26
+    #
+    # Why two pools: GitHub's macOS arm64 machines often run out
+    # (actions/runner-images#15291, since 2026-11); Intel is a separate pool.
+    # The release gate needs one pool to pass and the other to pass or never
+    # start. When to remove Intel: once that issue is fixed, or when moving to
+    # macOS 27, which has no Intel image.
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pool: arm64
+            image: macos-26
+          - pool: intel
+            image: macos-26-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

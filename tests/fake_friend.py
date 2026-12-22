@@ -150,6 +150,19 @@ MODES = {
 }
 
 
+def _write_pid(pidfile: str, pid: int) -> None:
+    """Write a pid so a reader never sees the file before its contents.
+
+    A plain write_text creates the file empty and fills it a moment later;
+    _await_pidfile or a test could read that empty file and fail with
+    "invalid literal for int()". Writing a sibling and renaming it in place
+    makes the pidfile appear only once complete.
+    """
+    staged = Path(f"{pidfile}.tmp-{os.getpid()}")
+    staged.write_text(str(pid))
+    staged.replace(pidfile)
+
+
 def _await_pidfile(pidfile: str, timeout: float = 30.0) -> None:
     """Block until a spawned descendant has recorded its pid, or `timeout`.
 
@@ -189,7 +202,7 @@ def _descendant(argv: list) -> None:
     files: each level is just this script invoked with mode `_descendant`.
     """
     pidfile = argv[0]
-    Path(pidfile).write_text(str(os.getpid()))
+    _write_pid(pidfile, os.getpid())
     rest = argv[1:]
     if rest:
         subprocess.Popen([sys.executable, __file__, "_descendant", *rest])
@@ -443,7 +456,7 @@ def main() -> int:
         # which is not guaranteed to be readable/flushed by that point.
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         if len(POSITIONALS) > 1:
-            Path(POSITIONALS[1]).write_text(str(child.pid))
+            _write_pid(POSITIONALS[1], child.pid)
         else:
             print(f"child_pid={child.pid}", flush=True)
         time.sleep(600)
@@ -581,7 +594,7 @@ def main() -> int:
         # Attack: the friend itself ignores SIGTERM. SIGKILL cannot be
         # blocked or ignored, so escalation must still finish it off.
         pidfile = POSITIONALS[1]
-        Path(pidfile).write_text(str(os.getpid()))
+        _write_pid(pidfile, os.getpid())
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         time.sleep(600)
         return 0
