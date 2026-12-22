@@ -11,8 +11,9 @@ tools -- what `run --allow-external-tools=NAME` grants for one run. It lives
 here for the same reason: neither the reviewed repository nor a host agent
 can write it.
 
-`max_tokens` (per provider) caps that provider at that many tokens per run,
-one total shared by all of its friends, and `run_max_tokens` is every run's `--max-tokens` unless a
+`max_tokens` (per provider) is a per-run dispatch cutoff for that provider,
+one total shared by all of its friends: no new call once it is reached, but
+calls already running finish, so actual spend can exceed it; and `run_max_tokens` is every run's `--max-tokens` unless a
 flag or the profile sets one (see tokenbudget). Here for the same reason
 again: a repository under review must not be able to lift a spending limit.
 """

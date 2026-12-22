@@ -216,9 +216,11 @@ def test_a_run_that_ends_over_max_tokens_stops_at_the_ceiling(tmp_path, mode):
     assert meta["ceiling_hit"] == "max-tokens"
     budget = meta["token_budget"]
     assert budget["spent_tokens"] >= 2 * PER_CALL > budget["max_tokens"]
+    assert budget["overshoot"] == budget["spent_tokens"] - 1000
     assert "start a new run with a higher `--max-tokens` than 1,000" in result.stderr
     report = (_run_dir(tmp_path) / "report.md").read_text()
     assert "## Token budget" in report and "3,500" in report
+    assert "over it" in report
 
 
 def test_spending_exactly_the_budget_is_not_a_ceiling_stop(tmp_path):

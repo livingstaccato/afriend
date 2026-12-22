@@ -165,7 +165,9 @@ def test_a_provider_cap_is_shared_by_all_of_its_friends():
         assert "failed identically" not in note
     assert not tracker.is_disabled("x")
     payload = ledger.payload()
-    assert payload["providers"] == {"pi": {"spent": 3_100, "cap": 3_000, "capped": True}}
+    assert payload["providers"] == {
+        "pi": {"spent": 3_100, "cap": 3_000, "capped": True, "overshoot": 100}
+    }
     assert payload["friends"]["pi-sec-1"] == {"spent": 1_200, "provider": "pi", "capped": True}
     assert payload["friends"]["x"] == {"spent": 9_999, "provider": None, "capped": False}
 
@@ -179,7 +181,12 @@ def test_three_friends_under_their_shared_cap_keep_running():
     specs = [_spec("pi-ops-0", "pi"), _spec("pi-sec-1", "pi"), _spec("pi-arch-2", "pi")]
     ledger.disable_capped(specs, tracker)
     assert not any(tracker.is_disabled(spec.name) for spec in specs)
-    assert ledger.payload()["providers"]["pi"] == {"spent": 2_900, "cap": 3_000, "capped": False}
+    assert ledger.payload()["providers"]["pi"] == {
+        "spent": 2_900,
+        "cap": 3_000,
+        "capped": False,
+        "overshoot": 0,
+    }
 
 
 def test_a_provider_total_counts_friends_no_longer_in_the_round():
