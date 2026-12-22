@@ -44,6 +44,10 @@ at all, as opposed to an answer in the wrong shape. The rest says why:
 | `...its last turn stopped on 'aborted'` | the CLI abandoned the turn |
 | `no answer: the endpoint returned an empty response (done_reason='length')` | ollama hit its generation limit |
 
+pi says so outright when the prompt itself did not fit and its recovery
+failed: that friend fails with `prompt exceeded the model's context window`
+instead (see "pi fails with ..." below).
+
 A status such as `payload has no 'verdicts' array` is the other kind: the
 friend answered, but not in the shape asked for. That can only happen to a
 friend whose schema is `prompt-only` (see "Which guarantees a friend had").
@@ -661,6 +665,21 @@ If a launch still fails with `Argument list too long` -- a resumed run, which
 replays its roster without the preflight, or a judging prompt that grew past
 the limit -- that friend is not dispatched again in the run: every later
 prompt is at least as large. The report says it `failed deterministically`.
+
+## pi fails with "prompt exceeded the model's context window"
+
+`pi-<lens>-N failed: prompt exceeded the model's context window (input N
+tokens)` means the composed prompt did not fit the model: pi cut every turn
+off at the window (`stopReason: "length"`), tried to compact the context and
+failed. pi's own sentence (`Context overflow recovery failed: ...`) follows as
+the provider error, and the whole stream is in `round-N/<friend>.raw`. N is
+the largest `usage.input` pi reported; it is omitted when pi reported none.
+
+This is not an adapter problem, and retrying the same prompt cannot help, so
+that friend is not dispatched again in the run (judging prompts are larger
+still); the report says it `failed deterministically`. Review a smaller
+artifact, or give that friend a model with a larger context window
+(`pi --list-models` shows each model's `context`).
 
 ## ollama reports unreachable, or a run fails
 

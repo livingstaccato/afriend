@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A pi context-window overflow is named as one, and not re-sent (#11).** A
+prompt larger than the model's context ends pi's turns on `length` and a
+failed context recovery, which afriend reported as a stream with no answer.
+pi's adapter now declares that recovery failure a `context-overflow` error, so
+the friend fails with `prompt exceeded the model's context window (input N
+tokens)` and pi's own sentence as the provider error, and is not sent the
+larger judging prompt in later rounds. A `length` turn is still never accepted
+as an answer.
+
 **A kimi prompt too large to launch is refused, not sent (#12).** kimi takes
 its prompt as one argv element, which over Linux's 131072-byte per-argument
 cap fails with E2BIG before kimi starts, and the run only warned and

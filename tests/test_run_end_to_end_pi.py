@@ -452,3 +452,20 @@ def test_pi_judging_effort_lowers_only_judging_rounds(pi):
     assert len(round_one) == 2
     assert all("at most 7 tool calls" in text for text in round_one)
     assert all("tool calls" not in text for name, text in prompts if name != "round-1")
+
+
+def test_pi_context_overflow_is_named_and_not_re_dispatched(pi):
+    """Issue #11: an overflow is the prompt's fault, and the judging prompt
+    is larger still, so the friend sits out the rest of the run."""
+    result = pi.run(mode="crossexam", models=("overflow", "upheld-a", "upheld-b"))
+
+    overflow_calls = [call for call in pi.calls if call["model"] == "test/overflow"]
+    assert [call["judging"] for call in overflow_calls] == [False], result.stderr
+    assert any(call["judging"] for call in pi.calls), result.stderr
+    rows = [row for row in pi.meta["friends"] if row["model"] == "test/overflow"]
+    first = next(row for row in rows if row["round"] == 1)
+    assert "prompt exceeded the model's context window (input 187369 tokens)" in first["status"]
+    assert "envelope path" not in first["status"]
+    later = [row for row in rows if row["round"] > 1]
+    assert later and all(row["status"].startswith("skipped") for row in later), rows
+    assert any("context window" in note for note in pi.meta["downgrades"])

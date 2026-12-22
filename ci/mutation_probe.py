@@ -31,8 +31,8 @@ MUTATIONS = [
     (
         "ndjson error: first event wins instead of last",
         "src/afriend/envelopes.py",
-        "        found = value.strip()\n    return found",
-        "        return value.strip()\n    return found",
+        "        found = rule, value.strip()\n    return found",
+        "        return rule, value.strip()\n    return found",
         ["tests/test_provider_error.py"],
     ),
     (

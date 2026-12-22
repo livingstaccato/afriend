@@ -73,6 +73,24 @@ class EnvelopeRule:
     field: str
     where: str = ""
     equals: str = ""
+    # error_rules only: what the matched error MEANS, when that is more than
+    # "the CLI failed". `context-overflow` says the prompt did not fit the
+    # model's context window and the CLI could not recover, which is final
+    # for that prompt (issue #11).
+    kind: str = ""
+
+
+# The `kind` values an error rule may declare.
+CONTEXT_OVERFLOW = "context-overflow"
+_ERROR_RULE_KINDS = frozenset({"", CONTEXT_OVERFLOW})
+
+
+@dataclass(frozen=True)
+class ContextOverflow:
+    """A stream that ended because the prompt overflowed the context window."""
+
+    message: str
+    input_tokens: int | None
 
 
 @dataclass(frozen=True)
@@ -134,6 +152,10 @@ class Envelope:
     # stopped on 'length'" is the diagnosis; "payload has no 'verdicts'
     # array", which the raw scan of the CLI's own wrapper produced, was not.
     stop_rules: tuple[EnvelopeRule, ...] = ()
+    # ndjson only: where the stream reports how many input tokens the model
+    # was given (pi: `message_end`'s `message.usage.input`). Read only to
+    # size a context-overflow diagnostic; the largest value seen wins.
+    input_tokens: EnvelopeRule | None = None
 
 
 def _rule_equals(rule: Mapping[str, object]) -> str:
@@ -172,12 +194,21 @@ def _parse_rules(raw: object, *, field_name: str) -> tuple[EnvelopeRule, ...]:
             raise UsageError(f"envelope.{field_name} rule `type` must be a non-empty string")
         if not isinstance(field, str) or not field:
             raise UsageError(f"envelope.{field_name} rule `field` must be a non-empty string")
+        kind = rule.get("kind", "")
+        if "kind" in rule and field_name != "error_rules":
+            raise UsageError(f"envelope.{field_name} rules take no `kind`; only error_rules do")
+        if not isinstance(kind, str) or kind not in _ERROR_RULE_KINDS:
+            raise UsageError(
+                f"envelope.{field_name} rule `kind` must be one of "
+                f"{sorted(k for k in _ERROR_RULE_KINDS if k)}, got {kind!r}"
+            )
         parsed.append(
             EnvelopeRule(
                 match_value=match_value,
                 field=field,
                 where=_rule_where(rule),
                 equals=_rule_equals(rule),
+                kind=kind,
             )
         )
     return tuple(parsed)
@@ -238,6 +269,9 @@ def parse_envelope(data: object) -> "Envelope | None":
         rules = _parse_rules(data.get("rules", []), field_name="rules")
         error_rules = _parse_rules(data.get("error_rules", []), field_name="error_rules")
         stop_rules = _parse_rules(data.get("stop_rules", []), field_name="stop_rules")
+        input_tokens = None
+        if "input_tokens" in data:
+            input_tokens = _parse_rules([data["input_tokens"]], field_name="input_tokens")[0]
         return Envelope(
             kind="ndjson",
             match_field=match_field,
@@ -245,6 +279,7 @@ def parse_envelope(data: object) -> "Envelope | None":
             error_rules=error_rules,
             terminal_event=terminal_event,
             stop_rules=stop_rules,
+            input_tokens=input_tokens,
         )
     return None
 
@@ -342,6 +377,43 @@ def _scan_ndjson(raw: str, envelope: Envelope, rules: tuple[EnvelopeRule, ...]) 
     failed friend look like it replied), which is exactly the kind of
     invariant that a silent divergence in the shared half would break.
     """
+    for _rule, value in _rule_matches(raw, envelope, rules):
+        yield value
+
+
+def _rule_matches(
+    raw: str, envelope: Envelope, rules: tuple[EnvelopeRule, ...]
+) -> Iterator[tuple[EnvelopeRule, str]]:
+    """`_scan_ndjson`'s values, each with the rule that matched it."""
+    for parsed, rule in _matching_events(raw, envelope, rules):
+        value = _dotted_get(parsed, rule.field)
+        if isinstance(value, str):
+            if value.strip():
+                yield rule, value
+        elif isinstance(value, dict) and value:
+            yield rule, json.dumps(value)
+        elif isinstance(value, list) and value:
+            # A rule may name structured data rather than a string. agy
+            # carries its findings array beside the prose `response` in
+            # the same `result` event, and a rule that could only take
+            # strings could not reach it -- so a run whose response was
+            # unrelated prose failed with "no findings" while the real
+            # findings sat one key away.
+            #
+            # A bare array is not an answer any consumer recognises, so
+            # it is re-keyed under the name the rule reached it by:
+            # `result.findings` yields {"findings": [...]}, which is the
+            # shape normalize is looking for. Everything downstream still
+            # receives answer TEXT.
+            segment = rule.field.rsplit(".", 1)[-1]
+            key = segment.partition("[")[0] or segment
+            yield rule, json.dumps({key: value})
+
+
+def _matching_events(
+    raw: str, envelope: Envelope, rules: tuple[EnvelopeRule, ...]
+) -> Iterator[tuple[dict[str, object], EnvelopeRule]]:
+    """Every (event, rule) pair where a rule's type and `where` match."""
     for line in strip_ansi(raw).splitlines():
         line = line.strip()
         if not line:
@@ -358,39 +430,46 @@ def _scan_ndjson(raw: str, envelope: Envelope, rules: tuple[EnvelopeRule, ...]) 
                 continue
             if rule.where and _dotted_get(parsed, rule.where) != rule.equals:
                 continue
-            value = _dotted_get(parsed, rule.field)
-            if isinstance(value, str):
-                if value.strip():
-                    yield value
-            elif isinstance(value, dict) and value:
-                yield json.dumps(value)
-            elif isinstance(value, list) and value:
-                # A rule may name structured data rather than a string. agy
-                # carries its findings array beside the prose `response` in
-                # the same `result` event, and a rule that could only take
-                # strings could not reach it -- so a run whose response was
-                # unrelated prose failed with "no findings" while the real
-                # findings sat one key away.
-                #
-                # A bare array is not an answer any consumer recognises, so
-                # it is re-keyed under the name the rule reached it by:
-                # `result.findings` yields {"findings": [...]}, which is the
-                # shape normalize is looking for. Everything downstream still
-                # receives answer TEXT.
-                segment = rule.field.rsplit(".", 1)[-1]
-                key = segment.partition("[")[0] or segment
-                yield json.dumps({key: value})
+            yield parsed, rule
+
+
+def _last_ndjson_error(raw: str, envelope: Envelope) -> tuple[EnvelopeRule, str] | None:
+    """The last error a rule matched, with its rule. Later events supersede
+    earlier ones: a stream that restates its failure has restated it, not
+    reported two."""
+    if not envelope.error_rules:
+        return None
+    found: tuple[EnvelopeRule, str] | None = None
+    for rule, value in _rule_matches(raw, envelope, envelope.error_rules):
+        found = rule, value.strip()
+    return found
 
 
 def _ndjson_error(raw: str, envelope: Envelope) -> str | None:
-    """The last error a rule matched. Later events supersede earlier ones:
-    a stream that restates its failure has restated it, not reported two."""
-    if not envelope.error_rules:
+    found = _last_ndjson_error(raw, envelope)
+    return found[1] if found is not None else None
+
+
+def context_overflow(raw: str, envelope: Envelope) -> ContextOverflow | None:
+    """The overflow a stream ended on, when its last error says so.
+
+    Only the LAST error counts, as in `envelope_error`: an overflow the CLI
+    recovered from and then followed with an unrelated failure is that
+    failure, not an overflow.
+    """
+    if envelope.kind != "ndjson":
         return None
-    found: str | None = None
-    for value in _scan_ndjson(raw, envelope, envelope.error_rules):
-        found = value.strip()
-    return found
+    found = _last_ndjson_error(raw, envelope)
+    if found is None or found[0].kind != CONTEXT_OVERFLOW:
+        return None
+    tokens: int | None = None
+    if envelope.input_tokens is not None:
+        rule = envelope.input_tokens
+        for parsed, _rule in _matching_events(raw, envelope, (rule,)):
+            value = _dotted_get(parsed, rule.field)
+            if type(value) is int and value > 0 and (tokens is None or value > tokens):
+                tokens = value
+    return ContextOverflow(found[1], tokens)
 
 
 def stop_reason(raw: str, envelope: Envelope) -> str | None:
