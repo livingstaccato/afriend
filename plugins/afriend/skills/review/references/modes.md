@@ -434,7 +434,8 @@ this repository, critique only (`--mode report`):
 | 127 KB diff | 8 | 0.43M, 0.39M | 6 / 7, 4 / 4 | 0 of 4 calls | 5, 4 | 679 s, 214 s |
 
 So the budget cut repo-scope critique tokens by about 89% and removed the
-timeout, with eval recall inside the rule; it ships on for pi. Its cost is
+timeout, with eval recall inside the rule. It still ships off, for pi as for
+every adapter: opt in with `--critique-tool-budget 8` or a profile. Its cost is
 depth: on the large diff the budgeted friends raised the same themes (UDP not
 filtered, the opencode port range) but fewer findings. Judging at `low` cut
 glm-5-4's output per verdict by 85%, and re-judging three identical baseline
