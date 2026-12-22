@@ -16,9 +16,18 @@ base_argv = ["--output-format", "stream-json"]
 # mode reads `opts.prompt` and nothing else.
 #
 # This is the one shipped adapter left with the exposure issue #4 documented
-# for claude: a single argv element is capped near 128KB on Linux. dispatch
-# already warns when a composed prompt approaches that cap for any
-# non-stdin adapter (dispatch.PROMPT_ARGV_WARN_BYTES), and the run records it.
+# for claude: Linux caps a single argv element at 131072 bytes. dispatch
+# warns when a composed prompt approaches that cap for any non-stdin adapter
+# (dispatch.PROMPT_ARGV_WARN_BYTES), and since issue #12 the run preflight
+# refuses the friend outright once its prompt is past the platform's hard
+# limit (dispatch.argv_size_refusal), before a run directory exists. A friend
+# whose launch still fails with E2BIG is not dispatched again that run.
+#
+# Passing the prompt as a staged file under .afriend-kimi/ instead was
+# considered and rejected: kimi 2.5.0's Read tool returns at most 100,000
+# characters per call (its `[read] maxChars` default), so every prompt that
+# would need the file is one kimi would have to page through by itself, with
+# no evidence that it reached the instructions and schema at the end.
 prompt_mode = "flag-value"
 prompt_flag = "--prompt"
 # `--model` takes a model ALIAS -- a key under `[models.<alias>]` in

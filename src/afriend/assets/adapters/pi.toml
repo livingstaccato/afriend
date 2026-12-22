@@ -134,6 +134,27 @@ where = "message.stopReason"
 equals = "error"
 field = "message.errorMessage"
 
+# A prompt larger than the model's context window (issue #11), captured
+# from pi 1.4.0 against verda/kimi-k3-1-pro with a 900 KB artifact: every
+# assistant turn ends `stopReason: "length"` with `usage.input` at the
+# window (187369) and one output token, then context recovery runs and fails:
+#   {"type":"compaction_start","reason":"overflow"}
+#   {"type":"compaction_end","reason":"overflow","aborted":false,
+#    "willRetry":false,"errorMessage":"Context overflow recovery failed: ..."}
+#   {"type":"agent_settled","aborted":false}
+# pi exits 0. A "length" turn is still never an answer (the answer rule
+# below), so this fell through to a no-answer diagnosis naming the last
+# turn's stopReason ("pending", the failed recovery's own turn). The rule
+# reports pi's own sentence, and `kind` marks it as final for this prompt:
+# the friend is not sent the same, or a larger judging, prompt again. A
+# recovery that succeeds carries no errorMessage and matches nothing.
+[[envelope.error_rules]]
+type = "compaction_end"
+where = "reason"
+equals = "overflow"
+field = "errorMessage"
+kind = "context-overflow"
+
 # Why the last assistant turn ended, read only to explain a stream with no
 # answer. Measured in the author's run store (#8): pi judges whose final turn
 # ended "length" holding only a thinking block -- the model spent its output
@@ -150,6 +171,11 @@ type = "message_end"
 where = "message.stopReason"
 equals = "stop"
 field = "message.content[*].text"
+
+# Sizes the overflow diagnostic ("input 187369 tokens"); the largest wins.
+[envelope.input_tokens]
+type = "message_end"
+field = "message.usage.input"
 
 [effort_report]
 match_field = "type"

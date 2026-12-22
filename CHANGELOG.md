@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+**A pi context-window overflow is named as one, and not re-sent (#11).** A
+prompt larger than the model's context ends pi's turns on `length` and a
+failed context recovery, which afriend reported as a stream with no answer.
+pi's adapter now declares that recovery failure a `context-overflow` error, so
+the friend fails with `prompt exceeded the model's context window (input N
+tokens)` and pi's own sentence as the provider error, and is not sent the
+larger judging prompt in later rounds. A `length` turn is still never accepted
+as an answer.
+
+**A kimi prompt too large to launch is refused, not sent (#12).** kimi takes
+its prompt as one argv element, which over Linux's 131072-byte per-argument
+cap fails with E2BIG before kimi starts, and the run only warned and
+dispatched it again every round. The run preflight now refuses such a friend
+before the run directory exists, naming the size, the cap and the way out; the
+rest of the roster still runs unless that leaves nobody or fewer than
+`--require-friends`. A launch that fails with E2BIG anyway disables the friend
+after that round instead of sending it the larger judging prompt.
+
 **A leaked OpenCode server is reported as a suspected orphan.** Stopping
 the server joined its output threads but never checked them, so a `setsid()`
 descendant still holding its pipes went unreported, and the stream close that

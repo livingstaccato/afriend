@@ -48,7 +48,7 @@ class RunSetup:
     authority_policy: AuthorityPolicy = field(default_factory=AuthorityPolicy.deny_all)
 
 
-def prepare_run(args: argparse.Namespace) -> RunSetup:
+def prepare_run(args: argparse.Namespace, artifact_text: str | None = None) -> RunSetup:
     """Resolve the roster and install process-level state.
 
     Returns everything `cmd_run` then owns for the rest of the run. The
@@ -93,7 +93,12 @@ def prepare_run(args: argparse.Namespace) -> RunSetup:
             "every friend regardless of what its adapter emitted."
         )
 
-    resolved, specs = roster_for_run(args, registry, fake_cmd, downgrades, authority_policy)
+    # `artifact_text` is given for a fresh run only: a resumed run replays
+    # its frozen roster, and the repeat tracker keeps a friend that already
+    # failed for its prompt's size from being dispatched again.
+    resolved, specs = roster_for_run(
+        args, registry, fake_cmd, downgrades, authority_policy, artifact_text=artifact_text
+    )
     # Judging effort and critique tool budget for this run (roundcontrols).
     registry, round_notes = roundcontrols.apply_run_overrides(
         registry,

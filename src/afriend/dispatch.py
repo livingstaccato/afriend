@@ -72,6 +72,16 @@ PROMPT_ARGV_WARN_BYTES = 100_000
 # an argv prompt fails there far sooner than on Linux.
 PROMPT_ARGV_WARN_CHARS_WINDOWS = 30_000
 STDERR_TAIL_CHARS = 200
+# The HARD limits, past which an argv prompt cannot be exec'd at all, unlike
+# the warning thresholds above (issue #12). Linux caps one argv element at
+# MAX_ARG_STRLEN = 32 pages = 131072 bytes, counting its terminating NUL, and
+# the kernel returns E2BIG for anything longer whatever the rest of argv
+# holds. Windows caps the whole CreateProcess command line at 32,767 UTF-16
+# units. Other POSIX systems (macOS) have no per-element cap, only ARG_MAX
+# for argv and the environment together, so one element at least that large
+# cannot fit either.
+LINUX_MAX_ARG_STRLEN = 131_072
+WINDOWS_MAX_COMMAND_LINE = 32_767
 
 
 def argv_size_warning(spec_name: str, adapter: "Adapter", prompt_text: str) -> str | None:
@@ -109,6 +119,60 @@ def argv_size_warning(spec_name: str, adapter: "Adapter", prompt_text: str) -> s
         "caps a single argument near 128KB (the limit varies by "
         "OS), so this friend's dispatch may fail with 'Argument "
         "list too long' (E2BIG)."
+    )
+
+
+def _hard_argv_overflow(prompt_text: str) -> tuple[int, str, int, str] | None:
+    """(size, unit, cap, cap name) when one argv element cannot be exec'd here."""
+    if sys.platform == "win32":
+        units = len(subprocess.list2cmdline([prompt_text]).encode("utf-16-le")) // 2
+        if units < WINDOWS_MAX_COMMAND_LINE:
+            return None
+        return units, "UTF-16 characters", WINDOWS_MAX_COMMAND_LINE, "the Windows command line"
+    size = len(prompt_text.encode("utf-8"))
+    if sys.platform.startswith("linux"):
+        # strlen + 1 for the NUL is what the kernel compares with the cap.
+        if size + 1 <= LINUX_MAX_ARG_STRLEN:
+            return None
+        return size, "bytes", LINUX_MAX_ARG_STRLEN, "Linux's per-argument cap (MAX_ARG_STRLEN)"
+    try:
+        arg_max = os.sysconf("SC_ARG_MAX")
+    except (AttributeError, OSError, ValueError):
+        return None
+    if arg_max <= 0 or size + 1 <= arg_max:
+        return None
+    return size, "bytes", arg_max, "ARG_MAX, the limit on argv and environment together"
+
+
+def argv_size_refusal(spec_name: str, adapter: "Adapter", prompt_text: str) -> str | None:
+    """Why this friend must not be dispatched with this prompt, or None.
+
+    `argv_size_warning` says a prompt MAY be too large; this says it IS. A
+    prompt past the platform's hard limit fails at exec every time, in every
+    round, and the judging prompts that follow are larger still. The run
+    preflight refuses such a friend before a run directory exists, the way
+    it refuses an unavailable provider, so `--require-friends` can stop the
+    run before the other friends are paid for.
+
+    Passing the prompt as a staged file instead (issue #12's second option)
+    was rejected for kimi 2.5.0: its Read tool returns at most 100,000
+    characters a call (`[read] maxChars`), so every prompt that needs the
+    detour is one the reviewer would have to page through on its own, with
+    nothing to show whether it read the instructions and schema at the end.
+    """
+    if spec_name.startswith("fake") or adapter.prompt_mode == "stdin":
+        return None
+    overflow = _hard_argv_overflow(prompt_text)
+    if overflow is None:
+        return None
+    size, unit, cap, cap_name = overflow
+    return (
+        f"{spec_name}: refused before dispatch: its prompt is {size} {unit} and "
+        f"{adapter.name} passes it as a single argv element "
+        f"(prompt_mode={adapter.prompt_mode!r}), over {cap_name} of {cap} {unit}, "
+        "so its launch would fail with 'Argument list too long' (E2BIG) in "
+        "every round. Review a smaller artifact, or use a provider whose "
+        "adapter reads the prompt on stdin."
     )
 
 

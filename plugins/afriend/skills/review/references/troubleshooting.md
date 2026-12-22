@@ -44,6 +44,10 @@ at all, as opposed to an answer in the wrong shape. The rest says why:
 | `...its last turn stopped on 'aborted'` | the CLI abandoned the turn |
 | `no answer: the endpoint returned an empty response (done_reason='length')` | ollama hit its generation limit |
 
+pi says so outright when the prompt itself did not fit and its recovery
+failed: that friend fails with `prompt exceeded the model's context window`
+instead (see "pi fails with ..." below).
+
 A status such as `payload has no 'verdicts' array` is the other kind: the
 friend answered, but not in the shape asked for. That can only happen to a
 friend whose schema is `prompt-only` (see "Which guarantees a friend had").
@@ -638,10 +642,44 @@ kimi refused the turn itself; its reason is the last line of
 A key read through `api_key_env` is invisible to a confined friend until you
 pass it: `--pass-env VERDA_API_KEY` (or whichever variable your config names).
 
+## kimi is refused before dispatch: "refused before dispatch: its prompt is N bytes"
+
 kimi takes its prompt as the value of `--prompt` (it has no stdin prompt
-path), so a composed prompt over about 100 KB triggers the E2BIG warning and
-can fail with `Argument list too long` on Linux. Review a smaller artifact, or
-use a stdin adapter for that friend.
+path), so the whole prompt is one argv element. Over about 100 KB the run
+records an E2BIG warning. Past the platform's hard limit it refuses the
+friend at preflight, before the run directory exists:
+
+| Platform | Hard limit |
+|---|---|
+| Linux | 131072 bytes in one argument, counting its terminating NUL (`MAX_ARG_STRLEN`) |
+| Windows | 32,767 characters for the whole command line |
+| macOS and other POSIX | `ARG_MAX` for argv and the environment together (no per-argument cap) |
+
+The other friends still run, and the refusal is listed in the report's
+downgrades. When it leaves nobody, or fewer than `--require-friends N`, the run
+stops before any friend is called. Review a smaller artifact, or use a
+provider whose adapter reads the prompt on stdin (claude, codex, opencode, agy,
+pi, omp, ollama) for that friend.
+
+If a launch still fails with `Argument list too long` -- a resumed run, which
+replays its roster without the preflight, or a judging prompt that grew past
+the limit -- that friend is not dispatched again in the run: every later
+prompt is at least as large. The report says it `failed deterministically`.
+
+## pi fails with "prompt exceeded the model's context window"
+
+`pi-<lens>-N failed: prompt exceeded the model's context window (input N
+tokens)` means the composed prompt did not fit the model: pi cut every turn
+off at the window (`stopReason: "length"`), tried to compact the context and
+failed. pi's own sentence (`Context overflow recovery failed: ...`) follows as
+the provider error, and the whole stream is in `round-N/<friend>.raw`. N is
+the largest `usage.input` pi reported; it is omitted when pi reported none.
+
+This is not an adapter problem, and retrying the same prompt cannot help, so
+that friend is not dispatched again in the run (judging prompts are larger
+still); the report says it `failed deterministically`. Review a smaller
+artifact, or give that friend a model with a larger context window
+(`pi --list-models` shows each model's `context`).
 
 ## ollama reports unreachable, or a run fails
 

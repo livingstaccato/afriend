@@ -26,7 +26,7 @@ def emit(event):
     print(json.dumps(event), flush=True)
 
 
-def message(payload=None, *, error=None, stop="stop"):
+def message(payload=None, *, error=None, stop="stop", tokens_in=10, tokens_out=10):
     msg = {
         "role": "assistant",
         "content": [],
@@ -36,11 +36,11 @@ def message(payload=None, *, error=None, stop="stop"):
         "stopReason": stop,
         "timestamp": 1793125400000,
         "usage": {
-            "input": 10,
-            "output": 10,
+            "input": tokens_in,
+            "output": tokens_out,
             "cacheRead": 0,
             "cacheWrite": 0,
-            "totalTokens": 20,
+            "totalTokens": tokens_in + tokens_out,
             "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0},
         },
     }
@@ -110,6 +110,28 @@ def main():
         parser.error("large stdin prompt was truncated")
     if scenario.startswith("hang"):
         time.sleep(120)
+    if scenario.startswith("overflow"):
+        # The ending in tests/fixtures/pi_context_overflow.ndjson: turns cut
+        # off at the context window, then a context recovery that fails.
+        for _ in range(3):
+            cut = message(stop="length", tokens_in=187369, tokens_out=1)
+            emit({"type": "turn_end", "message": cut, "toolResults": []})
+        emit({"type": "agent_end", "messages": [cut], "willRetry": True})
+        emit({"type": "compaction_start", "reason": "overflow"})
+        message(stop="pending", tokens_in=0, tokens_out=0)
+        emit(
+            {
+                "type": "compaction_end",
+                "reason": "overflow",
+                "aborted": False,
+                "willRetry": False,
+                "errorMessage": "Context overflow recovery failed: Turn prefix "
+                "summarization failed: generation hit the token cap and the "
+                "summary is incomplete",
+            }
+        )
+        emit({"type": "agent_settled", "aborted": False})
+        return 0
     if scenario.startswith("auth"):
         msg = message(error='401: {"type":"auth_error"}', stop="error")
     else:

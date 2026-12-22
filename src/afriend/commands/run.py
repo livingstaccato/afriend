@@ -377,10 +377,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     resume_dir = getattr(args, "_resume_dir", None)
     started_as_resume = resume_dir is not None
     captured_review_context: CapturedReviewContext | None = None
+    artifact_text: str | None = None
     if resume_dir is None:
-        _text, captured_review_context = capture_artifact_input(artifact)
+        artifact_text, captured_review_context = capture_artifact_input(artifact)
 
-    setup = prepare_run(args)
+    setup = prepare_run(args, artifact_text=artifact_text)
     saved_downgrades = list(getattr(args, "_resume_downgrades", []))
     downgrades: list[str] = []
     extend_unique(downgrades, [*saved_downgrades, *setup.downgrades])

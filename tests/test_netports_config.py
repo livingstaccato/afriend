@@ -150,7 +150,7 @@ def test_flag_and_user_config_merge_in_prepare_run(config_home, monkeypatch):
     providerconfig.set_ports(None, (8443,), known=load_adapters(ADAPTER_DIR))
     seen = {}
 
-    def stop(args, registry, fake_cmd, downgrades, authority_policy):
+    def stop(args, registry, fake_cmd, downgrades, authority_policy, artifact_text=None):
         seen["policy"] = authority_policy
         raise UsageError("stop here")
 
