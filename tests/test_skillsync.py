@@ -305,6 +305,28 @@ def test_pi_skill_links_into_a_checkout_move_only_with_migrate(hosts):
     assert again["steps"] == []
 
 
+@pytest.mark.posix_only(reason="symlinked skill folders")
+def test_skill_links_are_repointed_where_a_directory_symlink_cannot_be_replaced(
+    hosts, monkeypatch
+):
+    """Windows refuses `os.replace` onto a directory symlink (WinError 5)."""
+    pi_dir = Path.home() / ".pi" / "agent" / "skills"
+    _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
+    original = Path.replace
+
+    def windows_replace(self, target):
+        if Path(target).is_symlink():
+            raise PermissionError(5, "Access is denied")
+        return original(self, target)
+
+    monkeypatch.setattr(Path, "replace", windows_replace)
+    pi = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["pi"]
+    assert pi["outcome"] == "updated", pi
+    for name in pluginpayload.SKILL_NAMES:
+        assert (pi_dir / name).readlink() == _payload().skill_dir(name)
+    assert sorted(p.name for p in pi_dir.iterdir()) == sorted(pluginpayload.SKILL_NAMES)
+
+
 def test_skill_copies_are_replaced_with_fresh_copies(hosts):
     omp_dir = Path.home() / ".omp" / "agent" / "skills"
     for name in pluginpayload.SKILL_NAMES:

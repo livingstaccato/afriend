@@ -21,6 +21,7 @@ import functools
 import json
 from pathlib import Path
 import shutil
+import tempfile
 from typing import Any
 
 from .cli_homes import omp_source_home
@@ -37,7 +38,7 @@ from .hostskills import (
     same_path,
 )
 from .kimihome import source_home as kimi_home
-from .pluginpayload import PLUGIN_NAME, SKILL_NAMES, payload_files
+from .pluginpayload import PLUGIN_NAME, SKILL_NAMES, aside, payload_files, replace_entry
 
 
 def _payload_subtree(ctx: Context, prefix: str) -> dict[str, bytes]:
@@ -57,20 +58,32 @@ def _tree(root: Path) -> dict[str, bytes]:
     }
 
 
-def replace_tree(target: Path, files: Mapping[str, bytes]) -> None:
-    """Write `files` beside `target`, then swap it in and drop the old copy."""
-    staging = target.with_name(f".{target.name}.afriend-new")
-    old = target.with_name(f".{target.name}.afriend-old")
-    for leftover in (staging, old):
+def _sweep(dest: Path) -> None:
+    """Drop what an interrupted earlier update left beside `dest`.
+
+    Every caller holds the update lock (`skillsync.update`), so a sibling
+    with afriend's staging prefix belongs to a run that is no longer going.
+    Left in place, a hidden copy of a skill could be loaded beside the real one.
+    """
+    for leftover in dest.parent.glob(f".{dest.name}.afriend-*"):
         _remove(leftover)
-    for name, content in files.items():
-        path = staging / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-    if target.is_symlink() or target.exists():
-        target.rename(old)
-    staging.rename(target)
-    _remove(old)
+
+
+def replace_tree(target: Path, files: Mapping[str, bytes]) -> None:
+    """Write `files` beside `target`, then swap it in and drop the old copy;
+    on failure the old copy is put back."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _sweep(target)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.afriend-new-", dir=target.parent))
+    try:
+        for name, content in files.items():
+            path = staging / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        replace_entry(staging, target)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def _remove(path: Path) -> None:
@@ -81,23 +94,22 @@ def _remove(path: Path) -> None:
 
 
 def relink(entry: Path, target: Path, fallback: Mapping[str, bytes]) -> None:
-    """Point `entry` at `target` with an atomic symlink replace; copy where
-    symlinks are unavailable."""
-    staging = entry.with_name(f".{entry.name}.afriend-link")
-    _remove(staging)
+    """Point `entry` at `target` with a symlink swapped in (`replace_entry`,
+    which also covers Windows); copy where symlinks are unavailable."""
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    _sweep(entry)
+    staging = aside(entry, "link")
     try:
         staging.symlink_to(target, target_is_directory=True)
     except OSError:
         replace_tree(entry, fallback)
         return
-    if entry.is_symlink() or not entry.exists():
-        staging.replace(entry)
-        return
-    old = entry.with_name(f".{entry.name}.afriend-old")
-    _remove(old)
-    entry.rename(old)
-    staging.replace(entry)
-    _remove(old)
+    try:
+        replace_entry(staging, entry)
+    except OSError:
+        if staging.is_symlink():
+            staging.unlink()
+        raise
 
 
 # ── Kimi Code ────────────────────────────────────────────────────────────────
@@ -152,7 +164,7 @@ class KimiHost:
                 ):
                     entry["originalSource"] = plugin_dir
                     entry["updatedAt"] = stamp
-            staged = registry.with_name(f".{registry.name}.afriend-new")
+            staged = aside(registry, "new")
             staged.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             staged.replace(registry)
 
