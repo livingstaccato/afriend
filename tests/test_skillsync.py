@@ -306,9 +306,7 @@ def test_pi_skill_links_into_a_checkout_move_only_with_migrate(hosts):
 
 
 @pytest.mark.posix_only(reason="symlinked skill folders")
-def test_skill_links_are_repointed_where_a_directory_symlink_cannot_be_replaced(
-    hosts, monkeypatch
-):
+def test_skill_links_are_repointed_where_a_directory_symlink_cannot_be_replaced(hosts, monkeypatch):
     """Windows refuses `os.replace` onto a directory symlink (WinError 5)."""
     pi_dir = Path.home() / ".pi" / "agent" / "skills"
     _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
@@ -440,3 +438,32 @@ def test_the_behind_check_can_be_switched_off(hosts, monkeypatch):
     monkeypatch.setenv("AFRIEND_SKILLS_CHECK", "0")
     assert skillsync.check_behind(_env()) is None
     assert hosts.read().get("log", []) == [], "switched off means no host CLI runs"
+
+
+# ── host CLI supervision ─────────────────────────────────────────────────────
+
+
+@pytest.mark.posix_only(reason="a shebang script and a POSIX process group")
+def test_a_timed_out_host_cli_is_stopped_with_everything_it_started(tmp_path):
+    from afriend.hostskills import run_cli
+
+    marker = tmp_path / "late"
+    script = tmp_path / "slow"
+    script.write_text(f"#!/bin/sh\n(sleep 2; echo done > {marker}) &\nsleep 30\n", encoding="utf-8")
+    script.chmod(0o755)
+    ran = run_cli([str(script)], timeout=0.5)
+    assert ran.code == 124
+    import time
+
+    time.sleep(2.5)
+    assert not marker.exists(), "the CLI's child outlived the timeout"
+
+
+def test_a_failed_step_is_followed_by_a_probe_of_what_the_host_now_has(hosts):
+    _claude_checkout(hosts)
+    data = hosts.read()
+    data["claude"]["fail"] = ["plugin uninstall"]
+    hosts.state_file.write_text(json.dumps(data))
+    claude = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["claude"]
+    assert claude["outcome"] == "failed"
+    assert claude["after"] is not None, "the result shows the observed state"

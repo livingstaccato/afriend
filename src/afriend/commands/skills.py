@@ -79,7 +79,10 @@ def _host_line(entry: dict[str, Any]) -> str:
         return f"{name} would update (now {_join(entry['before'])})"
     if outcome == "not installed":
         return f"{name} not installed ({entry['message']}); left alone"
-    return f"{name} {outcome}: {entry['message']}"
+    line = f"{name} {outcome}: {entry['message']}"
+    if outcome == "failed" and entry["steps"] and entry["after"] is not None:
+        line += f" (now {_join(entry['after'])})" if entry["after"] else " (now not installed)"
+    return line
 
 
 def _update_lines(result: dict[str, Any]) -> list[str]:

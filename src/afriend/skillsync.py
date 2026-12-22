@@ -189,10 +189,12 @@ def _outcome(
     if dry_run:
         outcome = "up to date" if already and not steps else "would update"
         return entry | {"outcome": outcome, "message": None}
+    # Probed after a failed step too: a step can change the host before it
+    # fails, and the result must say what the host now has.
+    after = _probe(host, ctx)
+    entry["after"] = None if after.problem else _versions(after)
     if failure is not None:
         return entry | {"outcome": "failed", "message": failure}
-    after = _probe(host, ctx)
-    entry["after"] = _versions(after)
     if after.problem or not after.installed:
         problem = after.problem or "afriend is no longer listed"
         return entry | {"outcome": "failed", "message": f"after the update: {problem}"}
