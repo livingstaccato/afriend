@@ -5,14 +5,14 @@
 #   make act-dry       # validate the workflow without running containers
 #   make act-ci        # run the quality job end-to-end (slow on first pull)
 
-# Runner image. catthehacker/ubuntu:runner-24.04 (~1.4 GB) rather than the
-# smaller act-24.04 (~250 MB): runner-XX.XX puts node in /usr/bin, matching
+# Runner image. catthehacker/ubuntu:runner-26.04 rather than the
+# smaller act-26.04: runner-XX.XX puts node in /usr/bin, matching
 # the GitHub-hosted runner layout. act-XX.XX installs node via nvm, which the
 # raw `docker exec` calls act makes do not source -- so the JS actions this
 # workflow uses (actions/checkout, astral-sh/setup-uv) fail with
 # "node: not found". A one-time larger pull buys parity between `make act-ci`
 # and the real CI run.
--P ubuntu-latest=catthehacker/ubuntu:runner-24.04
+-P ubuntu-26.04=catthehacker/ubuntu:runner-26.04
 
 # Apple Silicon: force amd64 emulation so amd64 images pull and run.
 --container-architecture linux/amd64

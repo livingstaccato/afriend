@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     name: Build and verify distributions
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Check out the selected source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,7 +36,7 @@ jobs:
   publish-afriend:
     name: Publish afriend to TestPyPI
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: testpypi-afriend
       url: https://test.pypi.org/p/afriend
@@ -70,7 +70,7 @@ jobs:
   publish-adversarial-friends:
     name: Publish adversarial-friends to TestPyPI
     needs: publish-afriend
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: testpypi-adversarial-friends
       url: https://test.pypi.org/p/adversarial-friends
@@ -104,7 +104,7 @@ jobs:
   publish-afriends:
     name: Publish afriends compatibility distribution to TestPyPI
     needs: publish-adversarial-friends
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: testpypi-afriends
       url: https://test.pypi.org/p/afriends

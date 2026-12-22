@@ -10,7 +10,7 @@ permissions:
 jobs:
   build:
     name: Build and verify distributions
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read
@@ -89,7 +89,7 @@ jobs:
   publish:
     name: Publish distributions to PyPI
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: pypi
       url: https://pypi.org/p/afriend
@@ -128,7 +128,7 @@ jobs:
   publish-adversarial-friends:
     name: Publish adversarial-friends compatibility distribution to PyPI
     needs: publish
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: pypi
       url: https://pypi.org/p/adversarial-friends
@@ -167,7 +167,7 @@ jobs:
   publish-afriends:
     name: Publish afriends compatibility distribution to PyPI
     needs: publish-adversarial-friends
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # PyPI requires a pending publisher's OIDC identity to be unique. This
     # distinct environment reserves the typo alias without broadening the
     # canonical publisher's authority.
@@ -209,7 +209,7 @@ jobs:
   github-release:
     name: Create GitHub release
     needs: publish-afriends
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

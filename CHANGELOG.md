@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**CI pins numbered runner images.** Every job names its image (`ubuntu-26.04`, `macos-26`, `windows-2025`) instead of a `-latest` label, so a GitHub image switch can no longer change the platform under test without a commit; a test refuses any `-latest` label. `make act-ci` maps `ubuntu-26.04` to the matching local image.
+
 ## 0.15.0
 
 **A pi context-window overflow is named as one, and not re-sent (#11).** A

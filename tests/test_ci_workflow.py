@@ -45,7 +45,7 @@ def test_ci_workflow_pins_actions_and_limits_top_level_permissions():
 
 def test_ci_macos_job_runs_pytest_on_python_313():
     macos = _jobs()["macos"]
-    assert "runs-on: macos-latest" in macos
+    assert "runs-on: macos-26" in macos
     assert 'python-version: "3.13"' in macos
     assert re.search(r"^\s+run: uv run pytest -n 4$", macos, re.MULTILINE)
 
@@ -64,3 +64,16 @@ def test_the_windows_job_names_each_test_as_it_finishes():
     which a single -v only cancels -- the first attempt still printed dots."""
     windows = _jobs()["windows"]
     assert re.search(r"^\s+run: uv run pytest -n 4 -vv$", windows, re.MULTILINE)
+
+
+def test_every_job_pins_a_numbered_runner_image():
+    workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    labels = [
+        label
+        for path in workflows
+        for label in re.findall(
+            r"^\s*runs-on:\s*(\S+)", path.read_text(encoding="utf-8"), re.MULTILINE
+        )
+    ]
+    assert labels
+    assert not [label for label in labels if label.endswith("-latest")], labels
