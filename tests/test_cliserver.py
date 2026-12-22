@@ -7,10 +7,12 @@ port. These tests drive the lifecycle against `fake_cliserver.py`, a stand-in
 with opencode's readiness line and stdin-close exit.
 """
 
+import contextlib
 import dataclasses
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sys
 import threading
@@ -139,25 +141,30 @@ def test_the_server_starts_answers_and_stops(tmp_path, monkeypatch):
 
 def test_a_server_that_exits_before_it_is_ready_is_a_named_failure(tmp_path, monkeypatch):
     _port, failure = _start(tmp_path, monkeypatch, "die", ready_timeout_s=30)
-    assert isinstance(failure, str)
-    assert "exited with code 3 before it was ready" in failure
-    assert "Failed to start server" in failure
+    assert isinstance(failure, cliserver.StartFailure)
+    assert failure.leaked is False
+    assert "exited with code 3 before it was ready" in failure.reason
+    assert "Failed to start server" in failure.reason
 
 
 def test_a_server_reporting_another_port_is_refused_and_stopped(tmp_path, monkeypatch):
     pidfile = tmp_path / "pid"
     monkeypatch.setenv("FAKE_SERVER_PIDFILE", str(pidfile))
     port, failure = _start(tmp_path, monkeypatch, "wrongurl", ready_timeout_s=30)
-    assert isinstance(failure, str)
-    assert f"http://127.0.0.1:{port + 1}" in failure
-    assert f"expected http://127.0.0.1:{port}" in failure
+    assert isinstance(failure, cliserver.StartFailure)
+    assert failure.leaked is False
+    assert f"http://127.0.0.1:{port + 1}" in failure.reason
+    assert f"expected http://127.0.0.1:{port}" in failure.reason
     if sys.platform != "win32":
         assert not _alive(int(pidfile.read_text()))
 
 
 def test_a_server_printing_something_else_first_is_refused(tmp_path, monkeypatch):
     _port, failure = _start(tmp_path, monkeypatch, "garbage", ready_timeout_s=30)
-    assert failure == "opencode server failed to start: unexpected first line 'Listening, probably'"
+    assert (
+        failure.reason
+        == "opencode server failed to start: unexpected first line 'Listening, probably'"
+    )
 
 
 def test_a_server_that_never_gets_ready_is_stopped_at_the_deadline(tmp_path, monkeypatch):
@@ -165,8 +172,9 @@ def test_a_server_that_never_gets_ready_is_stopped_at_the_deadline(tmp_path, mon
     monkeypatch.setenv("FAKE_SERVER_PIDFILE", str(pidfile))
     started = time.monotonic()
     _port, failure = _start(tmp_path, monkeypatch, "silent", ready_timeout_s=1.5)
-    assert isinstance(failure, str)
-    assert "not ready after 1.5s" in failure
+    assert isinstance(failure, cliserver.StartFailure)
+    assert failure.leaked is False
+    assert "not ready after 1.5s" in failure.reason
     assert time.monotonic() - started < 15
     if sys.platform != "win32":
         assert not _alive(int(pidfile.read_text()))
@@ -176,7 +184,7 @@ def test_an_abort_stops_a_server_that_is_still_starting(tmp_path, monkeypatch):
     abort = threading.Event()
     threading.Timer(0.5, abort.set).start()
     _port, failure = _start(tmp_path, monkeypatch, "silent", ready_timeout_s=60, abort_event=abort)
-    assert failure == "the run was aborted while the opencode server was starting"
+    assert failure.reason == "the run was aborted while the opencode server was starting"
 
 
 @pytest.mark.posix_only(reason="SIGTERM can be ignored only on POSIX")
@@ -187,6 +195,32 @@ def test_a_server_that_ignores_stdin_and_sigterm_is_still_killed(tmp_path, monke
     assert isinstance(running, cliserver.RunningServer), running
     assert cliserver.stop(running) is False
     assert running.process.poll() is not None
+
+
+@pytest.mark.process
+@pytest.mark.posix_only(reason="os.setsid() escapes a POSIX process group")
+def test_a_setsid_descendant_holding_the_servers_pipes_is_a_suspected_orphan(tmp_path, monkeypatch):
+    escapee = tmp_path / "escapee.pid"
+    monkeypatch.setenv("FAKE_ESCAPEE_PIDFILE", str(escapee))
+    _port, running = _start(tmp_path, monkeypatch, "escapee", ready_timeout_s=30)
+    assert isinstance(running, cliserver.RunningServer), running
+    try:
+        for _ in range(100):
+            if escapee.exists() and escapee.read_text():
+                break
+            time.sleep(0.05)
+        started = time.monotonic()
+        # The server itself exits cleanly and its group is empty: only the
+        # still-open pipes show the descendant that got away.
+        assert cliserver.stop(running) is True
+        assert time.monotonic() - started < 15
+        assert running.process.poll() is not None
+        for thread in running._threads:
+            thread.join(timeout=1.0)
+            assert not thread.is_alive()
+    finally:
+        with contextlib.suppress(ProcessLookupError, ValueError, OSError):
+            os.kill(int(escapee.read_text()), signal.SIGKILL)
 
 
 # --- Dispatch ------------------------------------------------------------------
@@ -335,6 +369,48 @@ def test_three_taken_ports_are_a_named_failure(tmp_path, monkeypatch):
     )
     assert outcome.stdout == ""
     assert not any(str(port) in part for port in ports for part in outcome.argv)
+
+
+@pytest.mark.process
+def test_a_failed_start_that_leaked_is_not_retried_or_blamed_on_the_port(tmp_path, monkeypatch):
+    held = _occupied()
+    taken = held.getsockname()[1]
+    monkeypatch.setenv("FAKE_SERVER_MODE", "die")
+    monkeypatch.setattr(cliserver, "free_port", lambda: taken)
+    real_stop = cliserver.stop
+    stops: list[bool] = []
+
+    def leaky_stop(running):
+        real_stop(running)
+        stops.append(True)
+        return True
+
+    monkeypatch.setattr(cliserver, "stop", leaky_stop)
+    try:
+        outcome, wrapped = _dispatch(
+            tmp_path, _fake_opencode(), confined=True, monkeypatch=monkeypatch
+        )
+    finally:
+        held.close()
+    # One attempt: a survivor of that server may be what holds the port.
+    assert len(stops) == 1
+    assert [policy.net_listen_ports for _argv, policy in wrapped] == [(taken,), (taken,)]
+    assert outcome.orphans_suspected is True
+    assert outcome.failure_reason is not None
+    assert "another process took" not in outcome.failure_reason
+    assert "exited with code 3 before it was ready" in outcome.failure_reason
+    assert "may have left processes running" in outcome.failure_reason
+
+
+def test_a_leak_on_an_earlier_attempt_ends_the_launch(tmp_path, monkeypatch):
+    plan = cliserver.plan("opencode", [], load_adapters(ADAPTER_DIR)["opencode"].server)
+    results = iter([cliserver.StartFailure("first", leaked=True)])
+    monkeypatch.setattr(cliserver, "start", lambda *_a, **_k: next(results))
+    monkeypatch.setattr(cliserver, "port_taken", lambda _port: True)
+    result, _port = cliserver.launch(
+        plan, lambda _p: [], tmp_path, {}, timeout_s=10, abort_event=None
+    )
+    assert result == cliserver.StartFailure("first", leaked=True)
 
 
 @pytest.mark.process

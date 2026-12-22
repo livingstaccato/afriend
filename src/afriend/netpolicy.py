@@ -107,7 +107,12 @@ def proxy_endpoints(env: Mapping[str, str]) -> list[tuple[int, bool]]:
     One that does not parse contributes nothing: the CLI cannot use it
     either, so admitting a guessed port would only widen the set.
     """
-    endpoints: list[tuple[int, bool]] = []
+    return [(port, _is_loopback(host)) for port, host in _proxies(env)]
+
+
+def _proxies(env: Mapping[str, str]) -> list[tuple[int, str]]:
+    """(port, host) for every proxy variable in `env` that parses."""
+    endpoints: list[tuple[int, str]] = []
     for name, value in sorted(env.items()):
         if name.upper() not in PROXY_VARIABLES or not value.strip():
             continue
@@ -122,8 +127,20 @@ def proxy_endpoints(env: Mapping[str, str]) -> list[tuple[int, bool]]:
             port = _DEFAULT_PROXY_PORTS.get(scheme)
         if port is None or not parsed.hostname:
             continue
-        endpoints.append((port, _is_loopback(parsed.hostname)))
+        endpoints.append((port, parsed.hostname))
     return endpoints
+
+
+def _needs_no_dns(host: str) -> bool:
+    """An address literal, or `localhost`, which every resolver answers
+    from /etc/hosts without asking a name server."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def allowed_ports(env: Mapping[str, str], configured: Iterable[int] = ()) -> tuple[int, ...]:
@@ -270,6 +287,45 @@ def wants_netns_proxy(honors_https_proxy: bool, env: Mapping[str, str]) -> bool:
     return honors_https_proxy and not proxy_endpoints(env)
 
 
+def udp_resolver_problem(
+    mechanism: str | None, udp_resolver: bool, honors_https_proxy: bool, env: Mapping[str, str]
+) -> str | None:
+    """Why a CLI whose resolver can only use UDP cannot run under bwrap
+    here, or None when it can.
+
+    afriend does not open UDP outside a network namespace: seccomp can
+    refuse a UDP socket but cannot limit where its datagrams go. So such a
+    CLI runs behind the netns proxy, or through a proxy of its own that it
+    reaches without a name lookup (measured with codex 0.179.0 under the
+    full filter: every connection, its model's included, went to an
+    `HTTPS_PROXY` named `127.0.0.1` or `localhost`) -- or not at all.
+    """
+    if not udp_resolver or mechanism != "bwrap":
+        return None
+    netns = wants_netns_proxy(honors_https_proxy, env)
+    if non_tcp_for(mechanism, netns_proxy=netns) != NON_TCP_BLOCKED:
+        return None
+    proxies = _proxies(env)
+    if honors_https_proxy and proxies and all(_needs_no_dns(host) for _, host in proxies):
+        return None
+    if not honors_https_proxy:
+        why = "and it does not send everything through HTTPS_PROXY"
+    elif proxies:
+        why = (
+            "and its proxy is named by a host name it would look up over UDP; "
+            "name the proxy by IP address or localhost"
+        )
+    else:
+        why = (
+            "and the network-namespace proxy that replaces DNS needs a system "
+            "python3 (3.9+) under /usr, /bin or /opt, and none was found"
+        )
+    return (
+        "refused: its resolver can only use UDP, which afriend does not open "
+        f"outside a network namespace, {why}"
+    )
+
+
 def non_tcp_for(
     mechanism: str | None, *, allow_udp: bool = False, netns_proxy: bool = False
 ) -> str | None:
@@ -277,7 +333,8 @@ def non_tcp_for(
 
     None off bwrap: Seatbelt's per-port rules already cover UDP, and an
     unconfined friend has no record at all. `netns_proxy` falls back to
-    keeping UDP where no system interpreter can run the helper.
+    refusing UDP where no system interpreter can run the helper; dispatch
+    refuses a friend that cannot work that way (`udp_resolver_problem`).
     """
     if mechanism != "bwrap":
         return None
@@ -286,7 +343,7 @@ def non_tcp_for(
         return NON_TCP_UNFILTERED
     if netns_proxy and sandbox_python() is not None:
         return NON_TCP_NETNS_PROXY
-    return NON_TCP_ALLOW_UDP if allow_udp or netns_proxy else NON_TCP_BLOCKED
+    return NON_TCP_ALLOW_UDP if allow_udp else NON_TCP_BLOCKED
 
 
 def egress_for(mechanism: str | None) -> str:
@@ -368,7 +425,9 @@ _NON_TCP_NOTES = {
     NON_TCP_NETNS_PROXY: (
         "; it ran in its own network namespace, so nothing it sent left the sandbox "
         "except TCP through afriend's CONNECT proxy to those ports (names resolved on "
-        "the host); UDP and other non-TCP network sockets are refused (seccomp)"
+        "the host), which refuses this host's loopback, link-local (cloud metadata) and "
+        "unspecified addresses but not LAN ones; UDP and other non-TCP network sockets "
+        "are refused (seccomp)"
     ),
 }
 

@@ -289,6 +289,36 @@ def observe_session_log(
         return "", f"reading this run's session log failed ({type(exc).__name__})"
 
 
+def _own_deadline(adapter: Adapter | None) -> tuple[str, str]:
+    """The CLI's own deadline flag and the message it reports when that
+    fires. The fake cli has no adapter, so no deadline of its own."""
+    if adapter is None:
+        return "", ""
+    return adapter.internal_timeout_flag, adapter.internal_timeout_error
+
+
+def _screen_argv(argv: list[str], adapter: Adapter, mechanism: str | None) -> list[str]:
+    """The argv with its outer read-only flag dropped where no OS sandbox
+    will bind it, after the denied-value screen."""
+    declares_outer_readonly = (
+        adapter.sandbox_readonly_workdir
+        and adapter.sandbox_confine
+        and not adapter.is_self_confining
+    )
+    if declares_outer_readonly and mechanism is None:
+        # Stripped rather than refused here: the refusal in _dispatch is
+        # keyed on whether the CLI restrains ITSELF, and this is only about
+        # not emitting a flag whose precondition is absent. A friend the
+        # operator allowed through with --allow-unsandboxed-friend runs
+        # without the weakening flag instead of with it.
+        argv = strip_outer_readonly_argv(argv)
+    check_denied_values(
+        argv,
+        allow_outer_readonly=declares_outer_readonly and mechanism is not None,
+    )
+    return argv
+
+
 def _confined_policy(
     cwd: Path,
     adapter: Adapter,
@@ -320,7 +350,9 @@ def _confined_policy(
         net_listen_ports=server_ports,
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
-        allow_udp=adapter.sandbox_udp_resolver,
+        # UDP is never kept: a UDP-resolver CLI runs behind the netns proxy,
+        # through a proxy it needs no DNS for, or is refused before this
+        # (netpolicy.udp_resolver_problem).
         netns_proxy=adapter.sandbox_udp_resolver
         and netpolicy.wants_netns_proxy(adapter.sandbox_https_proxy, friend_env),
     )
@@ -471,14 +503,14 @@ def _launch(
     envelope: Envelope | None,
     structured_output: bool,
     contract: PayloadContract,
-    deadline_flag: str,
+    deadline: tuple[str, str],
 ) -> tuple[SpawnResult, _Network]:
     """Seed, start the adapter's own server if it has one, run the friend,
     then stop the server and remove what was seeded -- in that order, and
     whatever happened in between. Returns the outcome and the network the
     friend actually ran under (its server's port, if any, included)."""
     cleanup_error: str | None = None
-    running: cliserver.RunningServer | str | None = None
+    running: cliserver.RunningServer | cliserver.StartFailure | None = None
     server_leaked = False
     try:
         if confined_setup is not None:
@@ -492,8 +524,9 @@ def _launch(
             abort_event=abort_event,
         )
         argv, network = placement.friend(server, port)
-        if isinstance(running, str):
-            outcome = _early_failure(argv, 0.0, running)
+        if isinstance(running, cliserver.StartFailure):
+            outcome = _early_failure(argv, 0.0, running.reason)
+            server_leaked = running.leaked
         else:
             outcome = run_process(
                 argv,
@@ -526,7 +559,7 @@ def _launch(
         if confined_setup is not None:
             cleanup_error = runtime.cleanup_after_launch(confined_setup)
     outcome.orphans_suspected = outcome.orphans_suspected or server_leaked
-    outcome = failures.own_deadline(outcome, deadline_flag, spec.timeout)
+    outcome = failures.own_deadline(outcome, deadline[0], spec.timeout, deadline[1])
     if cleanup_error is not None:
         outcome = dataclasses.replace(outcome, failure_reason=cleanup_error)
     return outcome, network
@@ -650,22 +683,7 @@ def _dispatch(
         # The exception is about a policy that BINDS, so the screen has to
         # know whether it will.
         mechanism = sandbox.detect() if binary_present and adapter.needs_os_confinement else None
-        declares_outer_readonly = (
-            adapter.sandbox_readonly_workdir
-            and adapter.sandbox_confine
-            and not adapter.is_self_confining
-        )
-        if declares_outer_readonly and mechanism is None:
-            # Stripped rather than refused here: the refusal below is keyed
-            # on whether the CLI restrains ITSELF, and this is only about not
-            # emitting a flag whose precondition is absent. A friend the
-            # operator allowed through with --allow-unsandboxed-friend runs
-            # without the weakening flag instead of with it.
-            argv = strip_outer_readonly_argv(argv)
-        check_denied_values(
-            argv,
-            allow_outer_readonly=declares_outer_readonly and mechanism is not None,
-        )
+        argv = _screen_argv(argv, adapter, mechanism)
         envelope = adapter.envelope
         structured_output = adapter.structured_output
         # A friend whose binary is not installed is not sandboxed. Wrapping
@@ -758,6 +776,14 @@ def _dispatch(
                 # Found the first time codex ran confined: it died with
                 # "Failed to read output schema file". opencode never hit it
                 # because it declares no schema flag.
+                udp_problem = netpolicy.udp_resolver_problem(
+                    mechanism,
+                    adapter.sandbox_udp_resolver,
+                    adapter.sandbox_https_proxy,
+                    child_env,
+                )
+                if udp_problem is not None:
+                    return spec, capability, _early_failure(argv, 0.0, udp_problem), provider_policy
                 inputs = tuple(str(f) for f in (prompt_file, schema_file) if f and Path(f).exists())
                 # Created before the policy is built: the write grant below
                 # resolves the path, and on macOS an isolation directory is
@@ -867,8 +893,7 @@ def _dispatch(
         envelope,
         structured_output,
         contract,
-        # The fake cli has no adapter, so no deadline of its own.
-        registry[spec.cli].internal_timeout_flag if spec.cli in registry else "",
+        _own_deadline(registry.get(spec.cli)),
     )
     if os_confined:
         marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)

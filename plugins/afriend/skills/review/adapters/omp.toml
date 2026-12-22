@@ -20,6 +20,9 @@ model_flag = "--model"
 # Verified live against omp v19.8.2: `--max-time 30s` is accepted and stops
 # the session before afriend's outer KILL_GRACE_S deadline.
 internal_timeout_flag = "--max-time"
+# What omp reports when that deadline fires (its provider error; see the
+# "aborted" error rule below). Only a failure carrying it is called a timeout.
+internal_timeout_error = "Deadline exceeded"
 # Measured against omp v19.8.2 with the dispatch argv below:
 #   Tool list     `omp --tools read,grep,find,ls` exits 2 ("Unknown tool in
 #                 --tools: ls" and "Built-in tool unavailable in this session:

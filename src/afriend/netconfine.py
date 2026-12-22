@@ -20,8 +20,8 @@ section below). DNS survives because glibc's resolver -- and node's c-ares,
 and a cgo Go binary through it -- honours `RES_OPTIONS=use-vc` and asks
 over TCP on the allowed port 53. A CLI whose resolver cannot do that
 (codex: static musl) runs with `--non-tcp proxy` in its own network
-namespace behind a CONNECT proxy this launcher serves (see that section);
-`--non-tcp allow-udp`, keeping UDP, is the fallback where that cannot run.
+namespace behind a CONNECT proxy this launcher serves (see that section).
+`--non-tcp allow-udp` keeps UDP; afriend's dispatch no longer chooses it.
 
 This module runs on the HOST, before bwrap: it builds a ruleset that
 handles `CONNECT_TCP` and allows it only for the given ports, scopes
@@ -53,6 +53,7 @@ from collections.abc import MutableMapping
 import contextlib
 import ctypes
 from dataclasses import dataclass
+import ipaddress
 import os
 from pathlib import Path
 import platform
@@ -60,6 +61,8 @@ import signal
 import socket
 import sys
 import threading
+import time
+from typing import Any
 
 # Generic syscall numbers. Landlock arrived after the syscall tables were
 # unified, so every mainstream architecture uses the same three; the odd ones
@@ -400,7 +403,15 @@ def dns_over_tcp(env: MutableMapping[str, str]) -> None:
 # socket out over an inherited UNIX socket, points the proxy variables at it,
 # and execs the friend. The launcher, outside, accepts on that socket and
 # serves HTTP CONNECT to the friend's allowed TCP ports only, resolving names
-# on the host -- so the friend needs no DNS at all. The launcher stays the
+# on the host -- so the friend needs no DNS at all. It refuses a target that
+# resolves to a host-local address (loopback, link-local -- cloud metadata
+# among them -- unspecified, 0.0.0.0/8, multicast) and connects only to the
+# addresses it checked, so a name cannot pass the check and then resolve
+# somewhere else. Private and LAN addresses are NOT refused: the host's own
+# non-loopback addresses, and any LAN service, stay reachable on the allowed
+# ports. At most MAX_CLIENTS connections are served at once and a client gets
+# HEAD_TIMEOUT_S to send its request; an established tunnel has no idle
+# limit, which the cap bounds. The launcher stays the
 # friend's parent (bwrap's --die-with-parent ties them) and exits with its
 # status. Measured with codex 0.179.0: every request goes through the proxy.
 
@@ -408,6 +419,15 @@ PROXY_PORT = 3128
 PROXY_FD_ENV = "AFRIEND_NETNS_PROXY_FD"
 _HEAD_LIMIT = 8192
 _CONNECT_TIMEOUT = 30.0
+# Connections served at once (each a thread, two once tunnelling); past it a
+# client is turned away with 503. A CLI that needs more is refused, not the
+# host's thread and descriptor tables exhausted.
+MAX_CLIENTS = 64
+# How long a client has to send its whole CONNECT request.
+HEAD_TIMEOUT_S = 10.0
+# AWS's IPv6 instance metadata address; the IPv4 one is link-local.
+_METADATA_V6 = ipaddress.ip_address("fd00:ec2::254")
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 
 NETNS_HELPER = r"""
 import os, socket, sys
@@ -448,6 +468,78 @@ def connect_target(head: bytes, allowed: set[int]) -> tuple[str, int] | int:
     return (host, port) if port in allowed else 403
 
 
+def forbidden_address(raw: str) -> bool:
+    """Whether the proxy refuses to connect to this address: it is this
+    host's or the local link's rather than somewhere on a network."""
+    try:
+        address = ipaddress.ip_address(raw.split("%", 1)[0])
+    except ValueError:
+        return True
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if isinstance(address, ipaddress.IPv4Address) and address in _THIS_NETWORK:
+        return True
+    return (
+        address.is_loopback
+        or address.is_link_local
+        or address.is_unspecified
+        or address.is_multicast
+        or address == _METADATA_V6
+    )
+
+
+_AddrInfo = tuple[int, int, int, str, tuple[Any, ...]]
+
+
+def resolve_target(host: str, port: int) -> list[_AddrInfo] | int:
+    """The addresses to try for an admitted target, else an HTTP status.
+
+    Every address the name resolves to is checked, and one forbidden address
+    refuses the lot: a name that mixes a public address with 127.0.0.1 is
+    not one to pick from. The caller connects to exactly these addresses, so
+    a second lookup cannot answer differently.
+    """
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return 502
+    if not infos:
+        return 502
+    if any(forbidden_address(str(info[4][0])) for info in infos):
+        return 403
+    return [(info[0], info[1], info[2], info[3], tuple(info[4])) for info in infos]
+
+
+def _open_upstream(infos: list[_AddrInfo]) -> "socket.socket | None":
+    for family, kind, proto, _, address in infos:
+        upstream = socket.socket(family, kind, proto)
+        upstream.settimeout(_CONNECT_TIMEOUT)
+        try:
+            upstream.connect(address)
+        except OSError:
+            upstream.close()
+            continue
+        return upstream
+    return None
+
+
+def _read_head(client: "socket.socket") -> bytes | None:
+    """The request head and anything after it, or None when the client
+    closed or missed HEAD_TIMEOUT_S."""
+    deadline = time.monotonic() + HEAD_TIMEOUT_S
+    head = b""
+    while b"\r\n\r\n" not in head and len(head) < _HEAD_LIMIT:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        client.settimeout(remaining)
+        chunk = client.recv(4096)
+        if not chunk:
+            return None
+        head += chunk
+    return head
+
+
 def _pump(source: "socket.socket", sink: "socket.socket") -> None:
     try:
         while data := source.recv(65536):
@@ -460,25 +552,24 @@ def _pump(source: "socket.socket", sink: "socket.socket") -> None:
 
 
 def _tunnel(client: "socket.socket", allowed: set[int]) -> None:
-    with client:
-        head = b""
-        while b"\r\n\r\n" not in head and len(head) < _HEAD_LIMIT:
-            chunk = client.recv(4096)
-            if not chunk:
-                return
-            head += chunk
-        head, _, rest = head.partition(b"\r\n\r\n")
-        target = connect_target(head, allowed)
-        if isinstance(target, int):
-            client.sendall(b"HTTP/1.1 %d Refused by afriend\r\n\r\n" % target)
+    with client, contextlib.suppress(OSError):
+        received = _read_head(client)
+        if received is None:
             return
-        try:
-            upstream = socket.create_connection(target, timeout=_CONNECT_TIMEOUT)
-        except OSError:
+        head, _, rest = received.partition(b"\r\n\r\n")
+        target = connect_target(head, allowed)
+        infos = resolve_target(*target) if isinstance(target, tuple) else target
+        if isinstance(infos, int):
+            reason = b"Bad Gateway" if infos == 502 else b"Refused by afriend"
+            client.sendall(b"HTTP/1.1 %d %s\r\n\r\n" % (infos, reason))
+            return
+        upstream = _open_upstream(infos)
+        if upstream is None:
             client.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             return
         with upstream:
             upstream.settimeout(None)
+            client.settimeout(None)
             client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
             if rest:
                 upstream.sendall(rest)
@@ -488,13 +579,30 @@ def _tunnel(client: "socket.socket", allowed: set[int]) -> None:
             back.join()
 
 
+def _serve_one(client: "socket.socket", allowed: set[int], slots: threading.Semaphore) -> None:
+    try:
+        _tunnel(client, allowed)
+    finally:
+        slots.release()
+
+
 def _serve(listener: "socket.socket", allowed: set[int]) -> None:
+    slots = threading.BoundedSemaphore(MAX_CLIENTS)
     while True:
         try:
             client, _ = listener.accept()
         except OSError:
             return
-        threading.Thread(target=_tunnel, args=(client, allowed), daemon=True).start()
+        if not slots.acquire(blocking=False):
+            with client, contextlib.suppress(OSError):
+                client.settimeout(1.0)
+                client.sendall(b"HTTP/1.1 503 Too many connections\r\n\r\n")
+            continue
+        try:
+            threading.Thread(target=_serve_one, args=(client, allowed, slots), daemon=True).start()
+        except RuntimeError:
+            slots.release()
+            client.close()
 
 
 def run_behind_proxy(ports: list[int], command: list[str]) -> int:

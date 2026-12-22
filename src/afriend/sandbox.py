@@ -71,10 +71,12 @@ now closed:
   refusing every non-TCP network socket, with DNS sent over TCP
   (`RES_OPTIONS=use-vc`). A CLI whose resolver can only use UDP (codex, a
   static musl binary) runs in its own network namespace instead, behind
-  the launcher's CONNECT proxy, with the full filter on; where that cannot
-  be set up it keeps UDP sockets, and can then send a datagram to any host
-  on any port. Where the kernel or CPU cannot take the filter, every friend
-  can. `non_tcp_egress` in run.json says which applied. Seatbelt's
+  the launcher's CONNECT proxy, with the full filter on; that proxy refuses
+  host loopback, link-local and unspecified addresses, but not LAN ones.
+  Where the namespace cannot be set up, such a CLI runs under the full
+  filter only if its own proxy is named without DNS, and is refused
+  otherwise: UDP is never kept for it. Where the kernel or CPU cannot take
+  the filter, every friend can send UDP anywhere. `non_tcp_egress` in run.json says which applied. Seatbelt's
   `remote ip` covers UDP too: a datagram to a loopback port nobody allowed
   is not delivered.
 
@@ -334,12 +336,13 @@ class SandboxPolicy:
     # adapter's own server (cliserver). macOS needs a bind and an inbound
     # allow for it; Landlock filters connect only, so Linux needs nothing.
     net_listen_ports: tuple[int, ...] = ()
-    # Linux only: keep UDP sockets through the launcher's seccomp filter, for
-    # a CLI whose resolver cannot use TCP (adapters.Adapter.sandbox_udp_resolver).
+    # Linux only: keep UDP sockets through the launcher's seccomp filter.
+    # Dispatch never sets it (netpolicy.udp_resolver_problem); the launcher
+    # mode stays for its own tests and for reading older runs.
     allow_udp: bool = False
     # Linux only: run in its own network namespace behind the launcher's
     # CONNECT proxy instead (netconfine), for such a CLI that honors
-    # HTTPS_PROXY. Falls back to `allow_udp` where it cannot be done.
+    # HTTPS_PROXY. Falls back to the full filter where it cannot be done.
     netns_proxy: bool = False
     # Directories covered so the friend cannot read what is in them, even
     # though a broader grant (the system allowlist, the workdir) contains

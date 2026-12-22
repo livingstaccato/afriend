@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A leaked OpenCode server is reported as a suspected orphan.** Stopping
+the server joined its output threads but never checked them, so a `setsid()`
+descendant still holding its pipes went unreported, and the stream close that
+followed could hang the run until that descendant exited. Its output is now
+drained like a friend's, and a pump still blocked after the sweep sets
+`orphans_suspected`. A server that fails to start now carries its teardown's
+verdict into the friend's result, and a leaked one is not retried on a fresh
+port or blamed on another process taking the port.
+
 **Reports name the model each friend's CLI said it ran.** The friends table
 showed `Codex CLI default (no --model passed; exact model not verified)` even
 when the CLI's own output named its model. Each friend row in `run.json` now
@@ -86,12 +95,18 @@ on: a helper inside opens a listening socket on the namespace's loopback and
 hands it out, and the launcher serves HTTP CONNECT on it to codex's allowed
 ports only, resolving names on the host. Nothing else codex sends -- UDP,
 direct TCP, host abstract sockets -- leaves the namespace; measured with a
-codex review, which answered through the proxy. Without a system `python3`
-for the helper, or with a proxy in codex's own environment, codex keeps UDP
-instead (`seccomp-allows-udp`), and the report says so. Adapter keys:
+codex review, which answered through the proxy. The proxy refuses targets
+that resolve to loopback, link-local (cloud metadata), unspecified or
+multicast addresses, connecting only to the address it checked; LAN and
+private addresses on allowed ports stay reachable. It serves at most 64
+connections at once and gives a client 10 seconds to send its request.
+UDP is never kept for codex: without a system `python3` for the helper, or
+with a proxy in codex's own environment, codex runs under the full filter
+if that proxy is named by IP address or `localhost` (it then looks up no
+name itself) and is refused before it starts otherwise. Adapter keys:
 `[sandbox] udp_resolver` and `honors_https_proxy`. Each bwrap friend's
-`non_tcp_egress` in run.json (`seccomp`, `netns-proxy`,
-`seccomp-allows-udp` or `unfiltered`) records what applied,
+`non_tcp_egress` in run.json (`seccomp`, `netns-proxy` or `unfiltered`)
+records what applied,
 report.md's egress line states it in words in place of the old "UDP and other
 non-TCP traffic is not filtered", and `afriend doctor` prints `non_tcp=...`.
 A kernel without seccomp filters, another CPU, or a run recorded before this
@@ -100,10 +115,13 @@ change keeps the old line.
 omp and agy get afriend's `--timeout` on their own deadline flag
 (`--max-time`, `--print-timeout`). When omp's fired it aborted its last turn
 with "Deadline exceeded" and exited 1 with an empty stderr, and the report
-said only `failed: exit 1`. A failure at or past that deadline now reads
-`timeout: the CLI stopped itself at its own --max-time 900s deadline (exit 1)`,
-says that rerunning unchanged will likely time out again, and omp's row also
-carries `provider: Deadline exceeded` (#21).
+said only `failed: exit 1`. A failure at or past that deadline that carries
+the CLI's own deadline message (adapter key `internal_timeout_error`; omp's
+"Deadline exceeded") now reads `timeout: the CLI stopped itself at its own
+--max-time 900s deadline (exit 1)`, says that rerunning unchanged will likely
+time out again, and omp's row also carries `provider: Deadline exceeded`. A
+late failure without that message, such as a crash, keeps its own reason with
+the elapsed time added; agy declares no message yet (#21).
 
 **A confined agy signs in again on Linux.** The sandbox has no D-Bus session
 bus, so agy cannot reach the desktop keyring and falls back to its token file,
