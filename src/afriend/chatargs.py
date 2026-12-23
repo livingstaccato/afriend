@@ -2,7 +2,7 @@
 
 import argparse
 
-from .chat.common import EFFECTS
+from .chat.common import EFFECTS, NOTICE_HOSTS
 
 _EXAMPLES = """Start in separate terminals in the same repository
   afriend chat join --name runner --harness codex
@@ -87,6 +87,22 @@ def _watch_options(watch: argparse.ArgumentParser) -> None:
     watch.add_argument("--no-motion", action="store_true", help="keep color, disable animation")
 
 
+def _setup_options(setup: argparse.ArgumentParser) -> None:
+    actions = setup.add_mutually_exclusive_group()
+    actions.add_argument("--install", action="store_true", help="install or refresh managed files")
+    actions.add_argument(
+        "--repair",
+        action="store_true",
+        help="refresh files and point a moved Codex registration at this CLI",
+    )
+    actions.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="remove generated receivers, keeping plugins, edited files and messages",
+    )
+    setup.add_argument("--host", action="append", choices=NOTICE_HOSTS)
+
+
 def configure_chat(parser: argparse.ArgumentParser) -> None:
     parser.description = (
         "Exchange messages with open sessions on this machine. Delivery starts manual.\n"
@@ -116,9 +132,9 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         )
         return cmd
 
-    setup = operation("setup", "inspect receiver tools or install them for new host sessions")
-    setup.add_argument("--install", action="store_true", help="install or refresh managed files")
-    setup.add_argument("--host", action="append", choices=("codex", "pi", "opencode", "agy"))
+    _setup_options(
+        operation("setup", "inspect receiver tools or install them for new host sessions")
+    )
     operation("mcp", "serve the local Codex chat tool on stdio")
     _join_options(operation("join", "join this repository or a named room", key=True))
     _listen_options(

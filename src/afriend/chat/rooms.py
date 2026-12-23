@@ -1,5 +1,6 @@
 """One session belongs to exactly one room, even when its working directory changes."""
 
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -61,9 +62,8 @@ def _view(row: sqlite3.Row, key: str, now: int) -> Fields:
         requested_delivery=row["delivery"],
         effective_delivery="live" if connected(row, now) else "manual",
         connected=connected(row, now),
-        delivery_reason="listener offline"
-        if row["delivery"] == "live" and not connected(row, now)
-        else None,
+        delivery_reason=dict(row).get("delivery_error")
+        or ("listener offline" if row["delivery"] == "live" and not connected(row, now) else None),
         seen=row["seen"],
         availability="left" if row["closed"] is not None else availability(row, now),
         capabilities=["message", "task", "review"],
@@ -109,7 +109,32 @@ def _unused(taken: set[str]) -> str:
     return f"{base}-{index}"
 
 
-def join(ctx: Context, key: str) -> Fields:
+def host_key(host: str, conversation: str) -> str:
+    return hashlib.sha256(f"{host}:{conversation}".encode()).hexdigest()
+
+
+def bound_session(db: sqlite3.Connection, binding: str, now: int) -> str | None:
+    db.execute(
+        "UPDATE members SET binding=NULL WHERE binding=? AND (closed IS NOT NULL OR seen<=?)",
+        (binding, now - RETENTION),
+    )
+    row = db.execute("SELECT id FROM members WHERE binding=?", (binding,)).fetchone()
+    return str(row[0]) if row else None
+
+
+def join(ctx: Context, key: str, binding: str | None = None) -> Fields:
+    if binding:
+        existing = bound_session(ctx.db, binding, ctx.now)
+        if existing:
+            room = check_session(ctx.db, existing, ctx.now)
+            current = member(ctx, existing, key)
+            if ctx.db.execute("SELECT scope FROM rooms WHERE id=?", (room,)).fetchone()[
+                0
+            ] != key or any(current.get(k) != v for k, v in ctx.fields.items() if k != "room"):
+                raise ChatError(
+                    "already_joined", "Use checkin, or leave before changing rooms or names."
+                )
+            return current
     ctx.db.execute("INSERT OR IGNORE INTO rooms VALUES(?,?)", (new_id("room"), key))
     room = ctx.db.execute("SELECT id FROM rooms WHERE scope=?", (key,)).fetchone()[0]
     sid = new_id("s")
@@ -118,8 +143,8 @@ def join(ctx: Context, key: str) -> Fields:
     name = ctx.fields.get("name") or _unused(taken)
     nickname = _unused(taken) if name in taken else None
     ctx.db.execute(
-        """INSERT INTO members(id,room,name,harness,delivery,joined,seen,role,model,nickname)
-                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO members(id,room,name,harness,delivery,joined,seen,role,model,nickname,binding)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
         (
             sid,
             room,
@@ -131,6 +156,7 @@ def join(ctx: Context, key: str) -> Fields:
             ctx.fields.get("role"),
             ctx.fields.get("model"),
             nickname,
+            binding,
         ),
     )
     return member(ctx, sid, key)
@@ -168,10 +194,13 @@ def handle(ctx: Context) -> Fields:
         }
     if ctx.op in {"unlisten", "leave"}:
         ctx.db.execute(
-            "UPDATE members SET listener=NULL,lease=0,delivery='manual' WHERE id=?", (ctx.session,)
+            "UPDATE members SET listener=NULL,lease=0,delivery='manual',delivery_error=NULL WHERE id=?",
+            (ctx.session,),
         )
     if ctx.op == "leave":
-        ctx.db.execute("UPDATE members SET closed=? WHERE id=?", (ctx.now, ctx.session))
+        ctx.db.execute(
+            "UPDATE members SET closed=?,binding=NULL WHERE id=?", (ctx.now, ctx.session)
+        )
     return member(ctx, ctx.session, key)
 
 

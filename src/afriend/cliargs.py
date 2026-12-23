@@ -102,19 +102,14 @@ class _AfArgumentParser(argparse.ArgumentParser):
             error = _resolve_form_error(parsed)
             if error is not None:
                 self.error(error)
-        if (
-            getattr(parsed, "command", None) == "context"
-            and getattr(parsed, "context_command", None) == "set"
-            and all(
-                getattr(parsed, name, None) is None
-                for name in ("enabled", "sources", "automatic_combine", "ambiguity")
-            )
+        if parsed.command != "context":
+            return parsed
+        settings = ("enabled", "sources", "automatic_combine", "ambiguity")
+        if parsed.context_command == "set" and all(
+            getattr(parsed, k, None) is None for k in settings
         ):
             self.error("context set requires at least one setting")
-        if (
-            getattr(parsed, "command", None) == "context"
-            and getattr(parsed, "context_command", None) == "compose"
-        ):
+        if parsed.context_command == "compose":
             if not parsed.plan and not parsed.review:
                 self.error("context compose requires at least one --plan or --review")
             if not parsed.worktree_diff and not parsed.ranges:
@@ -490,6 +485,11 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
 
 
 def _configure_doctor_parser(doctor_p: argparse.ArgumentParser) -> None:
+    doctor_p.add_argument(
+        "--chat",
+        action="store_true",
+        help="inspect receiver setup, listener counts and last live checks",
+    )
     doctor_p.add_argument("--json", action="store_true", help="machine-readable output")
     doctor_p.add_argument(
         "--gc",

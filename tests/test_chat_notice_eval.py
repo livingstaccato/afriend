@@ -97,7 +97,7 @@ def test_acp_permission_must_match_test_session_exact_command_and_single_use(cas
 
     def request(cmd, session="session"):
         if host == "agy":
-            args = {"CommandLine": cmd}
+            args = {"CommandLine": cmd, "NotificationTimeoutSeconds": 10}
             tool.update(name="run_command", args=args, rawInput=args)
         else:
             tool.update(title="Bash")
@@ -114,6 +114,12 @@ def test_acp_permission_must_match_test_session_exact_command_and_single_use(cas
     assert sent[-1]["result"]["outcome"] == {"outcome": "selected", "optionId": "one"}
     with pytest.raises(notice.Failure):
         request(command)
+    if host == "agy":
+        for unsafe in (True, "10", -1, 121):
+            args = {"CommandLine": current.commands()[1], "NotificationTimeoutSeconds": unsafe}
+            tool.update(args=args, rawInput=args)
+            with pytest.raises(notice.Failure):
+                notice.approve_once(channel, current, "session", event, {}, allowed)
     request(current.commands()[1])
     assert len(allowed) == 2
 

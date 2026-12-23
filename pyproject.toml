@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "afriend"
 dynamic = ["version"]
-description = "Cross-examine specs, plans, and reviews using other agent CLIs as adversarial reviewers"
+description = "Chat with open agent sessions and cross-examine changes with independent reviewers"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

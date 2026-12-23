@@ -52,7 +52,7 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
         if args.chat_command == "setup":
             from ..chat.setup import setup
 
-            return setup(args.host, args.install)
+            return setup(args.host, args.install, repair=args.repair, uninstall=args.uninstall)
 
         if args.chat_command == "mcp":
             from ..chat.codex_mcp import serve
@@ -115,9 +115,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
     failed = (
         args.chat_command == "setup"
-        and args.install
+        and (args.install or args.repair or args.uninstall)
         and any(
-            row["status"] in ("conflict", "unavailable", "unsupported")
+            row["status"] in ("conflict", "unavailable", "unsupported", "moved", "update plugin")
             or (args.host and row["status"] == "off PATH")
             for row in data["receivers"]
         )

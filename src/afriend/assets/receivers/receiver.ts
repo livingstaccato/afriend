@@ -11,7 +11,8 @@ const options = [
   ["interval_ms", 100, 5000, 500],
 ] as const
 
-function listen(host: string, input: any, post: (line: string) => Promise<void>, active: Set<any>) {
+function listen(host: string, session: string, input: any, post: (line: string) => Promise<void>, active: Set<any>) {
+  if (!session) throw Error("No receiving session.")
   const args = ["chat", "listen", "--json", "--via", host]
   if (!/^s_[a-f0-9]{32}$/.test(input.session)) throw Error("Join afriend chat first.")
   args.push("--session", input.session)
@@ -25,7 +26,7 @@ function listen(host: string, input: any, post: (line: string) => Promise<void>,
     args.push("--from=" + input.from)
   }
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(executable, args, { stdio: ["pipe", "pipe", "ignore"] })
+    const child = spawn(executable, args, { env: { ...process.env, AFRIEND_HOST_SESSION: session }, stdio: ["pipe", "pipe", "ignore"] })
     active.add(child)
     const timeout = setTimeout(() => {
       child.kill()

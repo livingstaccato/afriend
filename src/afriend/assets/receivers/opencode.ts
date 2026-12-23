@@ -20,7 +20,7 @@ export default {
       execute: async (input: any, context: any) => {
         const sessionID = context.sessionID
         if (!sessionID || context.automation) throw Error("Requires an open OpenCode session.")
-        const content = await listen("opencode", input, async (text) => {
+        const content = await listen("opencode", sessionID, input, async (text) => {
           await ctx.session.prompt({ sessionID, text })
         }, active)
         return { content }

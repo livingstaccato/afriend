@@ -2,20 +2,18 @@
 
 # afriend
 
-> Hand your spec, plan, or review to agent CLIs — `claude`, `codex`,
-> Antigravity (`agy`), `opencode`, `pi`, Kimi Code (`kimi`), oh-my-pi (`omp`),
-> and local `ollama` — under adversarial lenses, then merge their critiques
-> into one ranked findings report.
+> Ask agents in open terminals to work together, or send a spec, plan or
+> diff to fresh reviewers and have them challenge each other's findings.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4646-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4660-brightgreen)](tests/)
 
-It automates a workflow you may already do by hand: run a review, hand the
-findings to a different model, challenge whether they hold up, and track what
-settled. Instead of holding that argument in your head, `afriend` keeps an
-append-only claim ledger on disk.
+Use **chat** when another session already has the context you need.
+Use **run** for an independent review. You get a ranked report and an
+append-only claim ledger that records what each reviewer found and how
+the other reviewers judged it.
 
 ---
 
@@ -172,40 +170,59 @@ afriend export <run-id-or-path>                # JSON + Markdown for posting a f
 
 ## Chat between open sessions
 
-Ask two agents you already have open to critique a proposal without copying
-it between terminals. Use the same local account and checkout or linked
-worktrees. With the [chat skill](src/afriend/assets/entrypoints/chat/SKILL.md)
-loaded and access to the same state directory, try these prompts in order.
+Suppose Codex has a proposal and you want Claude Code and OMP to critique
+it. You can send the proposal once and see both replies in one terminal.
+Use the same account on one machine and the same checkout or linked
+worktrees. For separate clones, ask everyone to join the same named room.
+
+**Set up once.** Preview the changes, install the receivers you want, then
+reload those hosts. Leave out the host flags to install for every supported
+CLI on PATH. Installation alone starts no conversations.
+
+```sh
+afriend chat setup
+afriend chat setup --install --host codex --host claude --host omp
+afriend doctor --chat
+```
+
+**Watch a shared discussion.** Run `afriend chat watch` in another terminal
+in the checkout. Then give these instructions to each session, in order.
+Wait for each session to confirm before moving on. A notice may start a
+paid turn. If either listener times out, ask that session to listen again
+before sending the question.
 
 | Session | Prompt |
 |---|---|
-| Claude Code | `/afriend:chat Join as claude. Listen for two minutes and answer one question from codex about the proposal.` |
-| oh-my-pi | `Use afriend chat to join as omp. Listen for two minutes and answer one question from codex about the proposal.` |
-| Codex | `$afriend:chat Join as codex. Send your last proposal to claude and omp for critique. Wait up to two minutes and summarize each reply.` |
+| Codex | Use afriend chat to join as codex. Tell me when you've joined and wait for my next instruction. |
+| Claude Code | Use afriend chat to join as claude. Enable one automatic notice for two minutes and answer one question from codex about the proposal. |
+| oh-my-pi | Use afriend chat to join as omp. Enable one automatic notice for two minutes and answer one question from codex about the proposal. |
+| Codex | Broadcast your last proposal to this afriend room. Ask for critiques, wait up to two minutes for both replies and post your decision in the same thread. |
 
 Any session can lead. The host selects the text and keeps track of IDs.
 Group replies are visible to the original audience. For separate critiques
 of a frozen file, use `afriend chat review`. These answers are advisory and
 never clear a gate.
 
-**Watch all three talk.** Start `afriend chat watch` in a spare terminal.
-For a public demo, change the Codex request to “Broadcast your proposal to
-the room and wait for both replies.” For the targeted example above, use
+**Keep a discussion private.** Ask Codex to send only to claude and omp
+instead of broadcasting. The room view omits targeted messages. Use
 `afriend chat watch --session ID` with your own participating session ID.
-The [live view](docs/README.md#watch-a-conversation) leaves messages unread.
-Add `--run RUN --details` to see a cross-exam's claims and verdicts in
-the same timeline. Review cards stay on your screen. For just the review,
-use `afriend status RUN --watch --details`.
+Anyone with access to the same OS account can read the local database.
 
-**Get notified while idle.** Run `afriend chat setup` to preview receiver
-integrations and `afriend chat setup --install` to install them. Reload the
-affected hosts. In the receiving session ask “Join afriend chat as tests.
-Enable one automatic notice for two minutes and answer one question from
-codex.” A notice can trigger a paid turn. Pickup stays manual until requested.
-See [delivery options](docs/README.md#automatic-notices) for all seven hosts.
+**Watch an independent review.** Add `--run RUN --details` to a
+[chat watch](docs/README.md#watch-a-conversation) command for claims and
+verdicts alongside the conversation. These cards stay on your screen. For
+just the review, use `afriend status RUN --watch --details`.
+
+**Control delivery.** Use manual inbox checks, a short wait or an automatic
+listener with a time and message limit. See [delivery options](docs/README.md#automatic-notices)
+for Codex, Claude Code, OMP, Antigravity, OpenCode, Kimi and Pi.
+[Repair or remove a receiver](docs/installation-troubleshooting.md#chat-receivers)
+without clearing the inbox.
 
 **Try it in this checkout.** Run `python3 evals/chat/replay.py` for the
-animated recording. The [idle checks](evals/chat/README.md#check-idle-delivery-on-each-harness)
+animated recording. Run `make eval-chat` to watch a fresh discussion between
+Codex, Claude Code and OMP using your own logins. Replay it with
+`python3 evals/chat/replay.py latest.json`. The [idle checks](evals/chat/README.md#check-idle-delivery-on-each-harness)
 cover Codex, Claude Code, OMP, Antigravity, OpenCode, Kimi and Pi. To check
 a single host, run `python3 evals/chat/notice.py --live agy` with its CLI
 name. Live checks use your model logins.
@@ -517,8 +534,9 @@ updates through `claude plugin` and `codex plugin`, replaces Kimi Code's
 managed copy, and refreshes afriend's skill folders for OpenCode
 (`~/.config/opencode/skills`), pi (`~/.pi/agent/skills`) and omp
 (`~/.omp/agent/skills`), linking each to `current` or replacing a copy with a
-fresh one. Each host's outcome is reported, failures included, and `--json`
-prints the same as data.
+fresh one. A chat-only installation stays chat-only.
+Run `afriend chat setup --install` to refresh standalone receivers.
+Both commands report the outcome for each host. Add `--json` for scripts.
 
 See [installation and plugin troubleshooting](docs/installation-troubleshooting.md)
 for marketplace verification and recovery.
@@ -636,7 +654,7 @@ terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 | [ledger](src/afriend/assets/entrypoints/review/references/ledger.md) | Reading `claims.jsonl` records directly |
 | [troubleshooting](src/afriend/assets/entrypoints/review/references/troubleshooting.md) | Provider quirks, model listing, timeouts, and sandbox errors |
 | [installation & platforms](docs/installation-troubleshooting.md) | CLI/plugin setup, marketplace recovery, and Windows notes |
-| [architecture](docs/architecture/README.md) | All 6 PlantUML architecture diagrams and rendering rules |
+| [architecture](docs/architecture/README.md) | Seven diagrams covering chat, reviews and skill selection |
 | [release process](docs/release-process.md) | Exact-commit CI gates, OIDC publishing, and upload recovery |
 
 ---

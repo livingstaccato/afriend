@@ -1,13 +1,21 @@
 # Release checks and recovery
 
-Production tags must match `VERSION` and point to a commit on main. Before
-building, the release workflow requires the latest push-to-main CI run for that
-exact commit to have succeeded. All nine release-gated jobs (three Linux
-`quality` matrix jobs, `windows`, and five `Windows startup` jobs; CI also runs
-`macos`) and their required test/startup steps must pass, including the full
-mutation probe on Python 3.13 and the named Linux containment gate. Missing, pending, failed or skipped evidence blocks the
-release. A tag created before CI finishes requires a workflow retry after green
-CI. Annotated tags are resolved to their commit for this check.
+Run `make quality` before pushing the release candidate. This includes
+installing an isolated wheel. To test real wake-ups with your model logins,
+prepare the receivers and run [the idle checks](../evals/chat/README.md#check-idle-delivery-on-each-harness).
+These optional live checks can incur charges.
+
+Merge the reviewed change, then wait for the **push to main** workflow for the
+exact merge commit. A successful pull request run covers a different commit.
+Check that `VERSION`, the changelog heading, the plugin manifests and both
+compatibility packages agree before tagging that commit as `vVERSION`.
+
+The release gate checks all three Linux Python jobs, Windows and five Windows
+startup jobs, including the named containment and mutation steps. At least
+one macOS pool must run and pass the Seatbelt tests. The other may pass or
+remain unassigned. A started job that fails still blocks the release.
+See [the checks](../ci/verify_release_ci.py) for exact evidence requirements.
+If you tagged before CI finished, retry the workflow once that commit passes.
 
 Each PyPI publication job rechecks CI after its environment approval. Canonical
 `afriend`, `adversarial-friends`, and `afriends` publish in that order as separate

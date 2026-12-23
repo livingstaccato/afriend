@@ -8,9 +8,11 @@ import sys
 import threading
 import time
 
+from . import rooms
 from .common import ChatError, Fields
 from .delivery import Listener, _pump, _target, check_window
 from .service import LocalChat
+from .store import transaction
 
 _ACTIONS = {
     "join": "room name role model",
@@ -65,7 +67,6 @@ _TOOL = {
 class Receiver:
     def __init__(self, home: Path) -> None:
         self.chat = LocalChat(home)
-        self.members: dict[str, str] = {}
         self.listeners: dict[str, Listener] = {}
         self.errors: dict[str, str] = {}
 
@@ -118,25 +119,22 @@ class Receiver:
             or fields.keys() - set(_ACTIONS[action].split())
         ):
             raise ChatError("invalid_fields", "Check the arguments for this chat action.")
-        sid = self.members.get(thread)
+        binding = rooms.host_key("codex", thread)
         if action == "join":
-            if sid:
-                raise ChatError(
-                    "already_joined", "Already joined. Use checkin, or leave before joining again."
-                )
             fields["harness"] = "codex"
-        elif not sid:
+            return self.chat.call(
+                action, session=None, fields=fields, cwd=Path.cwd(), now=None, binding=binding
+            )
+        with transaction(self.chat.state_home) as db:
+            sid = rooms.bound_session(db, binding, int(time.time()))
+        if not sid:
             raise ChatError("unavailable", "Join this conversation first.")
-        elif action == "listen":
+        if action == "listen":
             return self._listen(thread, sid, fields)
         result = self.chat.call(action, session=sid, fields=fields, cwd=Path.cwd(), now=None)
-        if action == "join":
-            self.members[thread] = result["session"]
-        elif action in ("unlisten", "leave"):
+        if action in ("unlisten", "leave"):
             self.listeners.pop(thread, None)
             self.errors.pop(thread, None)
-            if action == "leave":
-                del self.members[thread]
         elif action == "checkin" and thread in self.errors:
             result["delivery_reason"] = self.errors[thread]
         return result
@@ -176,6 +174,21 @@ def response(receiver: Receiver, request: Fields) -> Fields:
 
 def serve(home: Path) -> None:
     receiver = Receiver(home)
+    waits = threading.BoundedSemaphore(8)
+    output = threading.Lock()
+    finished = threading.Event()
+
+    def emit(reply: Fields) -> None:
+        with output:
+            if not finished.is_set():
+                print(json.dumps(reply), flush=True)
+
+    def wait(request: Fields) -> None:
+        try:
+            emit(response(receiver, request))
+        finally:
+            waits.release()
+
     try:
         for line in sys.stdin.buffer:
             try:
@@ -183,6 +196,27 @@ def serve(home: Path) -> None:
             except ValueError:
                 continue
             if isinstance(request, dict) and "id" in request:
-                print(json.dumps(response(receiver, request)), flush=True)
+                params = request.get("params")
+                args = params.get("arguments") if isinstance(params, dict) else None
+                if (
+                    request.get("method") == "tools/call"
+                    and isinstance(args, dict)
+                    and args.get("action") == "wait"
+                ):
+                    # Long polls must not block ping, unlisten or a different thread.
+                    if waits.acquire(blocking=False):
+                        threading.Thread(target=wait, args=(request,), daemon=True).start()
+                    else:
+                        emit(
+                            dict(
+                                jsonrpc="2.0",
+                                id=request["id"],
+                                error={"code": -32000, "message": "Too many pending waits."},
+                            )
+                        )
+                else:
+                    emit(response(receiver, request))
     finally:
+        with output:
+            finished.set()
         receiver.close()

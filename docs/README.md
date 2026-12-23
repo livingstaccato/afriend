@@ -9,7 +9,7 @@ quick overview and install commands, see the [top-level README](../README.md).
 
 | Document | What it covers |
 |---|---|
-| [review](../src/afriend/assets/entrypoints/review/SKILL.md) | Primary entry: artifact reviews, host-session resolver, context preflight, run scope, lifecycle feedback, and bounded context composition with `afriend run` |
+| [review](../src/afriend/assets/entrypoints/review/SKILL.md) | How to select evidence, confirm scope and follow an independent review |
 | [status](../src/afriend/assets/entrypoints/status/SKILL.md) | Read-only provider readiness (`afriend doctor`) and named-run inspection (`afriend status`) |
 | [configure](../src/afriend/assets/entrypoints/configure/SKILL.md) | Guided setup, persistent provider defaults, model selection provenance, safe named profiles, and review-context policy |
 | [resolve](../src/afriend/assets/entrypoints/resolve/SKILL.md) | Read-only claim discovery and named-run claim resolutions with supplied evidence |
@@ -17,6 +17,11 @@ quick overview and install commands, see the [top-level README](../README.md).
 | [modes](../src/afriend/assets/entrypoints/review/references/modes.md) | `report`, `crossexam`, `gate`, and `loop`, plus claim states, ceilings, merge adjudication, and exit codes |
 | [ledger](../src/afriend/assets/entrypoints/review/references/ledger.md) | Claim, verdict, alias, and resolution records — and how to read `claims.jsonl` directly |
 | [runtime troubleshooting](../src/afriend/assets/entrypoints/review/references/troubleshooting.md) | Provider model listing, timeouts, OS confinement errors, and per-CLI diagnostics |
+
+When a review needs several files, the host-session resolver identifies the
+evidence you selected. The CLI packages those files in a deterministic,
+content-bound composite and lists their hashes in a manifest. This lets you
+check what the reviewers will see before they start.
 
 `afriend resume <run-id>` routes through `review` to `afriend run --resume
 <run-id>`; it is not a claim resolution and requires no disposition or
@@ -59,7 +64,7 @@ afriend chat ack --session TESTS MESSAGE
 afriend chat wait --session RUNNER --thread THREAD --replies 1 --timeout 60
 ```
 
-Add `--json` to any operation for an `afriend.chat/1` response. A wait
+Append `--json` to these commands for an `afriend.chat/1` response. A wait
 returns available answers and pending peers on timeout. `--timeout 0`
 checks once and returns a retryable `busy` error if the store is locked.
 Acknowledgement clears the recipient's unread item and leaves thread history
@@ -101,27 +106,31 @@ requests live delivery. A manual membership can start a listener later.
 
 ### Prepare a receiver
 
-Refresh installed afriend skills, then preview and install the optional tools
-using the same `afriend` executable you plan to keep on this machine.
+Use the `afriend` executable you plan to keep. If you already use the full
+plugin, refresh it with `afriend skills update` first. For chat alone, the
+following commands are enough.
 
 ```sh
-afriend skills update --dry-run
-afriend skills update
-afriend chat setup
-afriend chat setup --install
+afriend chat setup                 # inspect paths and existing registrations
+afriend chat setup --install       # set up supported CLIs on PATH
+afriend doctor --chat              # check setup and active listener counts
 ```
 
-Setup skips missing CLIs by default. To target specific hosts, add
-`--host pi --host opencode`, for example. It registers a local Codex MCP
-server and writes the Pi extension, OpenCode plugin and OpenCode and
-Antigravity chat skills at the locations shown in the preview. Run it
-again after upgrading. A conflict leaves the existing file or registration
-alone. Review any local changes before moving it aside. To uninstall, remove
-only those generated files and run `codex mcp remove afriend-chat`.
+To select just two hosts, append `--host pi --host opencode`. Setup reuses
+plugin skills, installs missing standalone chat skills and adds tools for
+Codex, Pi and OpenCode. A conflict leaves the existing file or registration
+alone. See [receiver troubleshooting](installation-troubleshooting.md)
+for upgrades, repair and removal.
+
+In the doctor table, **ready** means the expected files or plugin registration
+are present. **Connected** counts active listeners for that host across local
+rooms. A zero is normal until someone asks to listen. **Last live test** shows
+the most recent checkout test for this CLI version. It can predate a change
+to the host, login or configuration. Run the test again to check those changes.
 
 Reload or restart the affected hosts. Setup never joins a room or starts
 listening. Each session must have access to the same local state directory.
-Use an explicit shared room name if working directories differ. Ask the
+Use an explicit shared room name for separate checkouts. Ask the
 receiver to “Join afriend chat as tests. Enable one automatic notice for
 two minutes. Answer one question from runner about the fixture.” Automatic
 notices can start paid turns. The [chat skill](../src/afriend/assets/entrypoints/chat/SKILL.md)
@@ -143,8 +152,15 @@ afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --inte
 
 Keep the receiving session open. Pi and OpenCode use POSIX pipes. Their tools
 take `session`, optional `from`, `timeout`, `limit` and `interval_ms`. Codex
-uses the same options without `session`. Its membership lasts for the MCP
-process lifetime. After a restart, join again. CLI-only Codex sessions with
+uses the same options without `session`. After an MCP restart, use
+`checkin` in the same Codex thread to recover its inbox. Repeat the same
+join to recover a lost response. Leave before switching rooms or names.
+Pi and OpenCode bind the membership to the conversation on the first
+listen. Check the session ID on that first call. The binding lasts until
+you leave or the membership expires. Restarting a host never renews a
+listening window.
+
+CLI-only Codex sessions with
 queue access and persistent children can append `--via codex --background`
 inside the receiving thread. For one-shot sessions, missing tools or denied
 permissions use `afriend chat wait --session TESTS --timeout 120` in the
@@ -169,10 +185,14 @@ that the worker launched. Check the recipient's acknowledgement separately.
 - Notices leave mail unread. Successful delivery suppresses another notice
   for that item. If the listener crashes between sending and recording a
   notice it can repeat, so deduplicate by message ID. A queue error leaves
-  the item available on the next listen.
+  the item available on the next listen. Run `afriend chat checkin --session TESTS`
+  to see a delivery failure. Check the inbox before restarting the listener.
+  A timeout can mean the host accepted the notice without confirming it.
 - Stop with `afriend chat unlisten --session TESTS` or leave the room. A
   notice already in flight can still arrive. A crashed listener's presence
-  expires within 12 seconds.
+  expires within 20 seconds.
+
+[![How an open agent receives a question](architecture/chat-delivery.png)](architecture/chat-delivery.svg)
 
 ### Watch a conversation
 
@@ -228,7 +248,7 @@ bubble with mouse reporting enabled or press e, then 1–5 to try an effect
 locally. Press r to replay the sender's effect. Replays send nothing.
 `send` and `reply` accept `--effect slam|gentle|heart|confetti|spotlight`,
 `none`, or `auto` (default). For example, 🎉 triggers confetti, !! triggers
-slam and `**emphasis**` trigger spotlight. Choose
+slam and `**emphasis**` triggers spotlight. Choose
 `--no-motion` to keep color without animation.
 
 Use `--tail N` for 0–50 initial messages (default 20). `--once` prints a
@@ -267,7 +287,8 @@ Every 15 seconds of silence adds a line to scrollback. The timer measures
 the run's age. A provider can still be waiting on its network or model.
 
 `--details` shows quoted excerpts of saved claims and verdicts, including
-who judged each claim. These appear when afriend records the round.
+who judged each claim. A complete record can appear as soon as afriend
+saves it, even before the end-of-round event arrives.
 Repeat the command after completion to replay the review. Ctrl-C detaches
 the viewer. The run continues independently. Full findings are in
 `report.md` and `claims.jsonl` in the run directory.
@@ -315,14 +336,15 @@ open requests, retry windows, and ordinary runs.
 
 ## Architecture & diagrams
 
-| Diagram | Source | What it shows |
-|---|---|---|
-| Module architecture | [`components.puml`](architecture/components.puml) | Module ownership across entry, roster/contract, execution, and recording, including model selection provenance |
-| Run flow | [`run-flow.puml`](architecture/run-flow.puml) | End-to-end `afriend run`: scope resolution, snapshot binding, authority & OS confinement, DNS preservation, dispatch, and reporting |
-| Claim lifecycle | [`claim-lifecycle.puml`](architecture/claim-lifecycle.puml) | Exact-merge deduplication and corroboration accumulation across independent friends |
-| Cross-examination states | [`crossexam-states.puml`](architecture/crossexam-states.puml) | The eight claim states under `--mode crossexam`, which are terminal, and which require human resolution |
-| The gate loop | [`gate-workflow.puml`](architecture/gate-workflow.puml) | How `--mode gate` and `afriend resolve` verify location changes and clear blocking claims |
-| Skill routing | [`skill-routing.puml`](architecture/skill-routing.puml) | How the host-session resolver invokes the CLI composer to build a deterministic, content-bound composite + manifest, then enters session preflight, normal run snapshot/resume, and focused skills |
+| Diagram | What it shows |
+|---|---|
+| [Chat delivery](architecture/chat-delivery.svg) | How an idle agent gets a question and what shows up in the watcher |
+| [Module architecture](architecture/components.svg) | Where to find the code for chat, review, isolation and reporting |
+| [Run flow](architecture/run-flow.svg) | How afriend chooses reviewers and limits what they can read |
+| [Claim lifecycle](architecture/claim-lifecycle.svg) | How afriend keeps both authors when reviewers report the same issue |
+| [Cross-examination](architecture/crossexam-states.svg) | How a finding changes as reviewers agree or disagree |
+| [Gate workflow](architecture/gate-workflow.svg) | How to resolve findings that block a gate |
+| [Skill selection](architecture/skill-routing.svg) | Which skill handles each request |
 
 See [architecture/README.md](architecture/README.md) for rendering conventions
 (`make diagrams` regenerates all committed PNG and SVG renders).

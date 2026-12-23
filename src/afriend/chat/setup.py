@@ -6,17 +6,19 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 from uuid import uuid4
 
+from .. import skillsync
 from ..execresolve import safe_which
 from ..secureio import (
     secure_create_bytes,
-    secure_mkdir,
+    secure_init_root,
     secure_read_bytes,
     secure_replace,
     secure_unlink,
 )
-from .common import ChatError, Fields
+from .common import NOTICE_HOSTS, ChatError, Fields
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 _SERVER = "afriend-chat"
@@ -34,23 +36,29 @@ def _managed(content: bytes, markdown: bool) -> bytes:
     return content + (b"\n<!-- " + tag + b" -->\n" if markdown else b"\n// " + tag + b"\n")
 
 
-def _file(path: Path, content: bytes, install: bool) -> str:
+def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False) -> str:
     root = Path(path.anchor)
     markdown = path.suffix == ".md"
     payload = _managed(content, markdown)
     try:
         prior = secure_read_bytes(path, root=root, max_bytes=128 * 1024)
     except FileNotFoundError:
+        if uninstall:
+            return "absent"
         if not install:
             return "missing"
-        if not path.parent.exists():
-            secure_mkdir(path.parent, root=root, parents=True)
+        secure_init_root(path.parent)
         secure_create_bytes(path, payload, root=root)
         return "installed"
-    if prior == payload or (markdown and prior == content):
+    if markdown and prior == content:
+        return "external"
+    if prior == payload and not uninstall:
         return "ready"
     if prior != _managed(prior.rsplit(b"\n", 2)[0], markdown):
         return "conflict"
+    if uninstall:
+        secure_unlink(path, root=root)
+        return "removed"
     if not install:
         return "outdated"
     tmp = path.with_name(".afriend-" + uuid4().hex)
@@ -62,7 +70,21 @@ def _file(path: Path, content: bytes, install: bool) -> str:
     return "updated"
 
 
-def _codex(binary: str, executable: Path, install: bool) -> str:
+def _plain_server(command: str) -> bool:
+    # The CLI listing can omit per-tool approval rules. Never remove or
+    # recreate a registration with user options, even on an explicit repair.
+    home = _directory("CODEX_HOME", Path.home() / ".codex")
+    try:
+        raw = secure_read_bytes(home / "config.toml", root=Path(home.anchor), max_bytes=2**20)
+        table = tomllib.loads(raw.decode())["mcp_servers"][_SERVER]
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    return isinstance(table, dict) and table == {"command": command, "args": ["chat", "mcp"]}
+
+
+def _codex(
+    binary: str, executable: Path, install: bool, *, repair: bool = False, uninstall: bool = False
+) -> str:
     def run(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [binary, "mcp", *args],
@@ -77,65 +99,131 @@ def _codex(binary: str, executable: Path, install: bool) -> str:
     if result.returncode:
         if f"No MCP server named '{_SERVER}' found" not in result.stderr:
             return "unavailable"
+        if uninstall:
+            return "absent"
         if not install:
             return "missing"
-        added = run("add", _SERVER, "--", str(executable), "chat", "mcp")
-        if added.returncode:
+    else:
+        config = json.loads(result.stdout)
+        transport = config.get("transport", {}) if isinstance(config, dict) else None
+        if not isinstance(transport, dict):
             return "unavailable"
-        return "installed" if _codex(binary, executable, False) == "ready" else "unavailable"
-    config = json.loads(result.stdout)
-    transport = config.get("transport", {})
-    if (
-        config.get("enabled")
-        and transport.get("command") == str(executable)
-        and transport.get("args") == ["chat", "mcp"]
-        and not config.get("disabled_tools")
-        and (config.get("enabled_tools") is None or "afriend_chat" in config["enabled_tools"])
-    ):
-        return "ready"
-    return "conflict"
+        command = transport.get("command")
+        if not (
+            config.get("enabled")
+            and isinstance(command, str)
+            and Path(command).is_absolute()
+            and Path(command).name in ("afriend", "afriend.exe")
+            and transport.get("args") == ["chat", "mcp"]
+            and not config.get("disabled_tools")
+            and (config.get("enabled_tools") is None or "afriend_chat" in config["enabled_tools"])
+        ):
+            return "conflict"
+        if command == str(executable) and not uninstall:
+            return "ready"
+        if not _plain_server(command):
+            return "conflict"
+        if uninstall:
+            return "removed" if run("remove", _SERVER).returncode == 0 else "unavailable"
+        if not repair:
+            return "moved"
+    added = run("add", _SERVER, "--", str(executable), "chat", "mcp")
+    if added.returncode:
+        return "unavailable"
+    return "installed" if _codex(binary, executable, False) == "ready" else "unavailable"
 
 
 def _directory(variable: str, default: Path) -> Path:
-    value = Path(os.environ.get(variable, ""))
+    value = Path(os.environ.get(variable, "")).expanduser()
     return value if value.is_absolute() else default
 
 
-def setup(hosts: list[str] | None, install: bool) -> Fields:
-    executable = Path(sys.argv[0]).absolute()
-    if executable.name not in ("afriend", "afriend.exe") or not executable.is_file():
-        raise ChatError("unavailable", "Run setup using the installed afriend executable.")
+def _plugins(hosts: list[str]) -> dict[str, str]:
+    selected = [
+        h for h in skillsync.HOSTS if h.name in hosts and h.name in ("codex", "kimi", "claude")
+    ]
+    if not selected:
+        return {}
+    _, statuses = skillsync.survey(os.environ, selected)
+    return {
+        h.host: (
+            "unavailable" if h.problem else "update plugin" if skillsync.behind([h]) else "plugin"
+        )
+        for h in statuses
+        if h.problem or h.installed
+    }
+
+
+def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
     home = Path.home()
     pi = _directory("PI_CODING_AGENT_DIR", home / ".pi/agent")
     oc = _directory("XDG_CONFIG_HOME", home / ".config") / "opencode"
     skill = (_ASSETS / "entrypoints/chat/SKILL.md").read_bytes()
-    files = {
-        "pi": [(pi / "extensions/afriend.ts", render("pi", executable))],
-        "opencode": [
-            (oc / "plugins/afriend/index.ts", render("opencode", executable)),
-            (oc / "skills/chat/SKILL.md", skill),
-        ],
-        "agy": [(home / ".gemini/config/skills/chat/SKILL.md", skill)],
+    roots = {
+        "pi": pi,
+        "omp": home / ".omp/agent",
+        "opencode": oc,
+        "agy": home / ".gemini/config",
+        "codex": _directory("CODEX_HOME", home / ".codex"),
+        "claude": _directory("CLAUDE_CONFIG_DIR", home / ".claude"),
+        "kimi": _directory("KIMI_CODE_HOME", home / ".kimi-code"),
     }
+    files = {host: [(path / "skills/chat/SKILL.md", skill)] for host, path in roots.items()}
+    files["pi"].insert(0, (pi / "extensions/afriend.ts", render("pi", executable)))
+    files["opencode"].insert(0, (oc / "plugins/afriend/index.ts", render("opencode", executable)))
+    return files
+
+
+def _skill_link(path: Path, content: bytes) -> str | None:
+    if path.name != "SKILL.md" or not path.parent.is_symlink():
+        return None
+    # Never follow links to write. A matching skill linked by skills update
+    # already supplies everything this host needs.
+    target = path.resolve(strict=True)
+    data = secure_read_bytes(target, root=Path(target.anchor), max_bytes=128 * 1024)
+    return "external" if data == content else "conflict"
+
+
+def setup(
+    hosts: list[str] | None, install: bool, *, repair: bool = False, uninstall: bool = False
+) -> Fields:
+    executable = Path(sys.argv[0]).absolute()
+    if os.name == "nt" and executable.name == "afriend" and not executable.is_file():
+        executable = executable.with_suffix(".exe")
+    if executable.name not in ("afriend", "afriend.exe") or not executable.is_file():
+        raise ChatError("unavailable", "Run setup using the installed afriend executable.")
+    install = install or repair
+    files = _targets(executable)
+    selected = list(dict.fromkeys(hosts if hosts is not None else NOTICE_HOSTS))
+    binaries = {host: safe_which(host) for host in selected}
+    plugins = {} if uninstall else _plugins([h for h in selected if binaries[h]])
     rows: list[Fields] = []
-    for host in dict.fromkeys(hosts or ["codex", *files]):
-        binary = safe_which(host)
-        if not binary or (host in ("pi", "opencode") and os.name != "posix"):
-            rows.append(
-                dict(host=host, target=host, status="unsupported" if binary else "off PATH")
-            )
+    for host, binary in binaries.items():
+        if not binary and not uninstall:
+            rows.append(dict(host=host, target=host, status="off PATH"))
             continue
         if host == "codex":
             try:
-                status = _codex(binary, executable, install)
+                status = (
+                    _codex(binary, executable, install, repair=repair, uninstall=uninstall)
+                    if binary
+                    else "unavailable"
+                )
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 status = "unavailable"
             rows.append(dict(host=host, target="MCP · " + _SERVER, status=status))
-            continue
         for path, content in files[host]:
+            if path.name == "SKILL.md" and host in plugins and not path.parent.exists():
+                rows.append(dict(host=host, target="afriend plugin", status=plugins[host]))
+                continue
+            if path.suffix == ".ts" and os.name != "posix" and not uninstall:
+                rows.append(dict(host=host, target=str(path), status="unsupported"))
+                continue
             try:
-                status = _file(path, content, install)
-            except OSError:
+                status = _skill_link(path, content) or _file(
+                    path, content, install, uninstall=uninstall
+                )
+            except (OSError, RuntimeError):
                 status = "unavailable"
             rows.append(dict(host=host, target=str(path), status=status))
-    return dict(receivers=rows, install=install)
+    return dict(receivers=rows, install=install, uninstall=uninstall, repair=repair)

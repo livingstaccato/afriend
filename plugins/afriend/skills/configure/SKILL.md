@@ -125,6 +125,15 @@ host loads the new skills after a restart or new session. `afriend doctor` and
 bare `afriend` print one line when an installed host is behind the CLI
 (`AFRIEND_SKILLS_CHECK=0` turns that check off).
 
+## Receivers for open sessions
+
+Use `afriend chat setup` for a preview. Limit changes to the requested hosts
+with repeated `--host NAME` options. On explicit request use `--install` for
+first use or updates, `--repair` after moving the executable, or
+`--uninstall` to remove generated files and the plain Codex registration.
+Preserve custom files and report conflicts. Reload changed hosts. Check
+`afriend doctor --chat` and leave listening off unless requested.
+
 ## Review-context policy
 
 Inspect the host-only review-context policy before changing it:

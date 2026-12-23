@@ -18,7 +18,8 @@ from .common import ChatError, Context, Fields, new_id
 from .store import transaction
 from .validation import validate
 
-_LEASE = 12
+# Cover host acceptance (8s), a store write and retry (2 x 3s), and polling (5s).
+_LEASE = 20
 _KINDS = frozenset(
     {
         "message",
@@ -47,6 +48,7 @@ class Listener:
     sender: str | None = None
     token: str = field(default_factory=lambda: new_id("listener"))
     stopped: bool = False
+    conversation: str | None = None
 
     def start(self, now: int) -> None:
         validate("checkin", self.sid, {})
@@ -57,15 +59,27 @@ class Listener:
             if self.sender is not None:
                 ctx = Context(db, self.sid, room, "listen", {}, now, Path.cwd(), "")
                 self.sender = rooms.resolve(ctx, self.sender)
-            row = db.execute("SELECT harness,lease FROM members WHERE id=?", (self.sid,)).fetchone()
+            row = db.execute(
+                "SELECT harness,lease,binding FROM members WHERE id=?", (self.sid,)
+            ).fetchone()
             if self.via != "stdout" and row["harness"] != self.via:
                 raise ChatError("unsupported_delivery", "Use a membership for the receiving host.")
+            if self.conversation:
+                key = rooms.host_key(self.via, self.conversation)
+                if row["binding"] not in (None, key) or rooms.bound_session(db, key, now) not in (
+                    None,
+                    self.sid,
+                ):
+                    raise ChatError(
+                        "wrong_session", "Use this conversation's membership or leave it first."
+                    )
+                db.execute("UPDATE members SET binding=? WHERE id=?", (key, self.sid))
             if row["lease"] > now:
                 raise ChatError(
                     "listener_active", "A listener is already connected. Stop it with unlisten."
                 )
             db.execute(
-                "UPDATE members SET listener=?,lease=?,delivery='live' WHERE id=?",
+                "UPDATE members SET listener=?,lease=?,delivery='live',delivery_error=NULL WHERE id=?",
                 (self.token, now + _LEASE, self.sid),
             )
 
@@ -75,12 +89,12 @@ class Listener:
                 "SELECT room,lease FROM members WHERE id=? AND listener=? AND closed IS NULL",
                 (self.sid, self.token),
             ).fetchone()
-            if row is None or row["lease"] <= now:
+            if row is None:
                 self.stopped = True
                 return None
-            if row["lease"] <= now + _LEASE // 2:
-                db.execute(
-                    "UPDATE members SET seen=?,lease=? WHERE id=?", (now, now + _LEASE, self.sid)
+            if row["lease"] <= now:
+                raise ChatError(
+                    "lease_expired", "Listener expired. Check your inbox and restart listening."
                 )
             event = db.execute(
                 """SELECT e.id,e.kind FROM inbox i JOIN events e ON i.event=e.seq
@@ -89,6 +103,10 @@ class Listener:
                    ORDER BY i.event LIMIT 1""",
                 (self.sid, row["room"], now, self.sender, self.sender),
             ).fetchone()
+            if event or row["lease"] <= now + _LEASE // 2:
+                db.execute(
+                    "UPDATE members SET seen=?,lease=? WHERE id=?", (now, now + _LEASE, self.sid)
+                )
             if not event:
                 return None
             if not re.fullmatch(r"m_[0-9a-f]{32}", event["id"]) or event["kind"] not in _KINDS:
@@ -105,13 +123,13 @@ class Listener:
                 (int(time.time()), self.sid, mid),
             )
 
-    def close(self) -> None:
+    def close(self, error: str | None = None) -> None:
         # A concurrent MCP checkin can hold the store between delivery and
         # cleanup. Take the normal write lock so it cannot strand a live lease.
         with transaction(self.home) as db:
             db.execute(
-                "UPDATE members SET lease=0,listener=NULL,delivery='manual' WHERE id=? AND listener=?",
-                (self.sid, self.token),
+                "UPDATE members SET lease=0,listener=NULL,delivery='manual',delivery_error=? WHERE id=? AND listener=?",
+                (error, self.sid, self.token),
             )
 
 
@@ -201,6 +219,10 @@ def listen(args: argparse.Namespace, home: Path, schema: str) -> None:
     if args.background and not target:
         raise ChatError("unsupported_delivery", "Use --background with --via codex or --via agy.")
     listener = Listener(home, args.session, args.via, args.sender_filter)
+    if args.via in ("pi", "opencode"):
+        listener.conversation = os.environ.get("AFRIEND_HOST_SESSION")
+    elif target:
+        listener.conversation = target[3] if args.via == "codex" else target[2]
     listener.start(int(time.time()))
     deadline = time.monotonic() + args.timeout
     if args.background:
@@ -219,6 +241,7 @@ def _pump(
     schema: str,
 ) -> None:
     sent = 0
+    error = None
     try:
         extension = listener.via in ("pi", "opencode")
         if extension:
@@ -236,16 +259,26 @@ def _pump(
                 return
             if notice and time.monotonic() < deadline:
                 _send(notice, target, machine, schema, listener.via)
-                listener.delivered(notice["message"])
+                # A timed-out queue may have accepted the notice. Never
+                # start a second paid turn to retry a local bookkeeping write.
+                try:
+                    listener.delivered(notice["message"])
+                except ChatError as exc:
+                    if not exc.retryable:
+                        raise
+                    listener.delivered(notice["message"])
                 sent += 1
                 if sent == limit:
                     break
             time.sleep(max(0, min(deadline - time.monotonic(), interval_ms / 1000)))
+    except ChatError as exc:
+        error = exc.code
+        raise
     except KeyboardInterrupt:
         return
     finally:
         with suppress(ChatError):
-            listener.close()
+            listener.close(error)
 
 
 def _detach(listener: Listener, args: argparse.Namespace, deadline: float, schema: str) -> None:

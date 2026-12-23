@@ -90,7 +90,11 @@ The runner grants single-use approvals only for the test's exact commands
 or Codex chat calls. If Kimi omits arguments on a follow-up, it checks
 the matching approval record in this new test session's local wire log.
 Truncated approval titles are insufficient. Host permission settings stay
-unchanged. The temporary chat database is removed at exit. Harnesses may
+unchanged. The temporary chat database is removed at exit. Each completed
+check saves its time, result and CLI version under
+`$XDG_STATE_HOME/afriend/chat-checks/` (default `~/.local/state/afriend/chat-checks/`).
+Use `afriend doctor --chat` to see the last result for the current version.
+The receipt contains no messages, session IDs or credentials. Harnesses may
 retain their own history.
 
 For ordinary conversations and real cross-exams see the

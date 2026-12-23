@@ -244,10 +244,16 @@ def allowed_command(case: Case, tool: Event, latest: Event) -> str | None:
             - {
                 "CommandLine",
                 "WaitMsBeforeAsync",
+                "NotificationTimeoutSeconds",
                 "toolSummary",
                 "Cwd",
             }
         ):
+            return None
+        # Some agy versions include the notification timer even for a
+        # foreground command. It never substitutes for the exact command.
+        timer = args.get("NotificationTimeoutSeconds", 0)
+        if type(timer) is not int or not 0 <= timer <= 120:
             return None
         command = args.get("CommandLine")
         cwd = args.get("Cwd", str(case.root))
@@ -599,7 +605,25 @@ def run(host: str) -> None:
     with tempfile.TemporaryDirectory(prefix="afriend-idle-") as work:
         case = Case(Path(work), host)
         handler = {"claude": native, "omp": native, "codex": codex, "pi": pi}.get(host, acp)
-        handler(case)
+        try:
+            handler(case)
+        except Exception:
+            save_result(host, False)
+            raise
+        save_result(host, True)
+
+
+def save_result(host: str, passed: bool) -> None:
+    sys.path.insert(0, str(CLI.parents[2] / "src"))
+    try:
+        from afriend.chat.diagnostics import record
+        from afriend.commands.chat import _state_home
+
+        record(_state_home(), host, passed)
+    except OSError:
+        print("  Could not save the local test result for doctor.")
+    finally:
+        sys.path.pop(0)
 
 
 def main(argv: list[str]) -> int:

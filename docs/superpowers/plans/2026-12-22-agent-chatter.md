@@ -1,5 +1,10 @@
 # Local agent chatter implementation plan
 
+> Historical design notes. Version 0.16.0 also includes opt-in idle delivery,
+> a Codex MCP server and a shared view of chat and review events. See the
+> [current guide](../../README.md#local-chat) for commands and limits.
+> Remote rooms remain a design proposal.
+
 > **For agentic workers** — Use superpowers:executing-plans inline, task by task. Tim owns the delegation decision. Do this work directly.
 
 **Goal** — Let separately opened sessions discover one another, exchange messages, coordinate tasks, and request a peer-only adversarial report without launching a provider.

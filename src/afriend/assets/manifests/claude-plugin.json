@@ -1,5 +1,5 @@
 {
   "name": "afriend",
-  "version": "0.15.0",
-  "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory"
+  "version": "0.16.0",
+  "description": "Chat with open sessions and cross-examine artifacts with agent CLIs. Peer feedback and host self-review are advisory"
 }

@@ -125,18 +125,33 @@ def display_error(code: str, message: str) -> None:
 def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
     screen = _Screen(sys.stdout)
     if op == "setup":
-        screen.title("Chat receivers", "installation" if data["install"] else "preview")
+        action = (
+            "uninstall"
+            if data["uninstall"]
+            else "repair"
+            if data["repair"]
+            else "installation"
+            if data["install"]
+            else "preview"
+        )
+        screen.title("Chat receivers", action)
         for row in data["receivers"]:
             screen.field(row["host"], row["status"] + "  ·  " + row["target"])
-        screen.note("Claude, OMP and Kimi use built-in tools with the chat skill.")
+        screen.note("Plugin and external skills are managed separately.")
         states = {row["status"] for row in data["receivers"]}
         if states & {"unavailable", "conflict"}:
             screen.note("Check the listed paths or MCP registration. Conflicts are left alone.")
-        if states & {"installed", "updated"}:
+        if "update plugin" in states:
+            screen.note("Run afriend skills update to refresh older plugins.")
+        if "moved" in states:
+            screen.note("Use afriend chat setup --repair to point Codex at this executable.")
+        if data["uninstall"]:
+            screen.note("Reload affected hosts. Messages and plugin installations are unchanged.")
+        elif states & {"installed", "updated"}:
             screen.note("Reload changed hosts. Listening starts only on request.")
         elif states & {"missing", "outdated"}:
             screen.note("Use afriend chat setup --install to apply changes.")
-        elif states == {"ready"}:
+        elif states <= {"ready", "external", "plugin"}:
             screen.note("Receivers are up to date. Listening starts only on request.")
     elif op in ("join", "checkin", "leave", "peers", "unlisten"):
         _presence(screen, op, data)
@@ -217,7 +232,7 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
         screen.field("Delivery", data["effective_delivery"])
         if data.get("delivery_reason"):
             screen.note(
-                "Live requested · listener offline. Start afriend chat listen in this host."
+                f"Delivery · {data['delivery_reason']}. Check your inbox before listening again."
             )
         screen.line()
         screen.note(f"afriend chat peers --session {data['session']}")

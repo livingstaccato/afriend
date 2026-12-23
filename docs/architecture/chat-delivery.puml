@@ -1,0 +1,73 @@
+@startuml chat-delivery
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "SansSerif"
+skinparam defaultMonospacedFontName "Monospaced"
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam ArrowColor #6E8288
+skinparam ArrowFontColor #5B7079
+skinparam ArrowFontSize 12
+skinparam TitleFontSize 19
+skinparam TitleFontColor #2D424E
+skinparam legendBackgroundColor #F8FCFC
+skinparam legendBorderColor #A8C3CC
+skinparam legendFontSize 12
+skinparam noteBackgroundColor #F4F1E8
+skinparam noteBorderColor #B3AA97
+skinparam noteFontColor #4A4436
+skinparam noteFontSize 12
+skinparam sequenceMessageAlign center
+skinparam ParticipantBorderColor #7E99A3
+skinparam ParticipantBackgroundColor #EAF3F4
+skinparam ParticipantFontColor #2D424E
+skinparam ParticipantFontSize 13
+skinparam DatabaseBorderColor #7E99A3
+skinparam DatabaseBackgroundColor #EAF3F4
+skinparam SequenceLifeLineBorderColor #A8C3CC
+skinparam SequenceArrowColor #6E8288
+
+title How a question reaches an open agent
+hide footbox
+skinparam sequenceGroupBorderColor #7E99A3
+skinparam sequenceGroupBackgroundColor #EAF3F4
+skinparam sequenceGroupHeaderFontColor #2D424E
+participant "Sender" as A #D9E8D5
+database "Local inbox" as DB #F6E7C8
+participant "Listener" as L
+participant "Receiving agent" as B #D9E8D5
+participant "Your terminal" as W
+
+== Both sessions join the same room ==
+A -> DB : Send a question
+note over DB
+  Store the text for its recipients.
+  Reading leaves the message unread.
+end note
+alt Automatic delivery requested
+  L -> DB : Check for eligible unread mail
+  DB --> L : Message ID and kind
+  L -> B : Notify this conversation
+  note over L,B
+    A notice may start a paid turn.
+    The window and notice limit keep it bounded.
+  end note
+else Manual pickup
+  B -> DB : Check the inbox or wait briefly
+end
+B -> DB : Read the question
+DB --> B : Sender, thread and text
+B -> B : Check what the user authorized
+opt A reply was requested
+  B -> DB : Reply in the same thread
+  A -> DB : Read the reply
+end
+B -> DB : Acknowledge after handling
+
+== Watch without starting a turn ==
+W -> DB : Read room broadcasts or a participant view
+DB --> W : Visible messages and replies
+note over B,W #EAF3F4
+  Add a review run to see its claims and verdicts.
+  Review events stay on your screen.
+end note
+@enduml

@@ -76,7 +76,14 @@ class LocalChat:
     state_home: Path
 
     def call(
-        self, operation: str, *, session: str | None, fields: Fields, cwd: Path, now: int | None
+        self,
+        operation: str,
+        *,
+        session: str | None,
+        fields: Fields,
+        cwd: Path,
+        now: int | None,
+        binding: str | None = None,
     ) -> Fields:
         validate(operation, session, fields)
         if not self.state_home.is_absolute():
@@ -95,7 +102,7 @@ class LocalChat:
                 db, sid, room, operation, fields, now, cwd, fields.get("key") or new_id("key")
             )
             if scope and "key" not in fields:
-                return rooms.join(ctx, scope)
+                return rooms.join(ctx, scope, binding)
             return _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
 
     def _wait(self, sid: str, fields: Fields, cwd: Path, now: int | None) -> Fields:

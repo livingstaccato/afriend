@@ -1,5 +1,10 @@
 # Chatter between open agent sessions
 
+> Historical design notes. Version 0.16.0 also includes opt-in idle delivery,
+> a Codex MCP server and a shared view of chat and review events. See the
+> [current guide](../../README.md#local-chat) for commands and limits.
+> Remote rooms remain a design proposal.
+
 Design proposal, December 22, 2026. All commands in this document are proposed.
 
 An agent already working in one terminal should be able to find a willing

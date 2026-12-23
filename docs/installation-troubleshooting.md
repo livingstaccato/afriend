@@ -1,16 +1,39 @@
 # Installation and plugin troubleshooting
 
-`afriend` has two separate installation surfaces:
+Choose what you need in each terminal.
 
 - `uv tool install afriend` installs the `afriend` command-line tool.
-- A host harness's plugin or skill folder installs the `review`, `status`,
+- A host plugin or skill folder installs the `review`, `status`,
   `configure`, `resolve`, and `chat` skills.
+- `afriend chat setup --install` adds chat receivers for supported CLIs on
+  PATH. You can use chat without installing the full plugin.
 
 The Python wheel carries the whole skill payload, host manifests included.
 `afriend skills update` writes it to `$XDG_DATA_HOME/afriend/plugins/current`
 (default `~/.local/share/afriend/plugins/current`), a complete marketplace
 directory for Claude Code and Codex, so a host no longer needs a Git checkout.
 A checkout's `plugins/` directory still works as a marketplace too.
+
+## Chat receivers
+
+Run `afriend chat setup` to see which files or registrations each host needs.
+Use `--host NAME` to select one or repeat the flag to select several. Without
+host flags, installation and repair skip missing CLIs. Uninstall also looks
+for generated files left behind by removed hosts.
+
+| Symptom | What to do |
+|---|---|
+| You upgraded afriend | Refresh any full plugins with `afriend skills update`, run `afriend chat setup --install`, then reload the hosts. Standalone chat skills appear in chat setup and can be absent from `afriend skills`. |
+| You moved the CLI | Run `afriend chat setup --repair` from the permanent installation. This updates generated paths and a plain Codex registration. |
+| Setup says conflict | Inspect the listed file or `codex mcp get afriend-chat`. Move a custom file aside only if you intend to replace it. Custom MCP settings need manual review. |
+| A tool is missing | Start a new session. Check `afriend doctor --chat`. The Pi and OpenCode extensions require POSIX pipes. Use manual pickup or `chat wait` when tools are unavailable. |
+| Nothing scrolls in the watcher | A room shows broadcasts. For direct messages, open `afriend chat watch --session ID` with your participating ID. Ask the sender to broadcast only if everyone in the room should see the text. |
+| A notice never arrived | Check the intended room, listener window, sender filter and the host's tool permissions. Read the inbox before retrying. A previous notice may already have been delivered. |
+| You want to remove a receiver | Stop the listener, run `afriend chat setup --uninstall --host pi` for example, then reload the host. This preserves plugins, edited files and chat history. Codex needs its CLI to remove the MCP registration. |
+
+The default listener sends at most one notice over two minutes. Each notice
+may start a paid turn. An open session with no listener still receives mail
+in its inbox. See [the delivery guide](README.md#automatic-notices).
 
 ## Keeping host skills on the CLI's version
 
@@ -44,7 +67,7 @@ CLI. `afriend skills update`:
   as its source in `plugins/installed.json`;
 - for OpenCode, pi and omp, points afriend's skill folder links at `current`
   or replaces a copied folder with a fresh copy, and adds any afriend skill
-  the folder lacks. A folder of the same name that is not afriend's is left
+  the folder lacks. A chat-only folder stays chat-only. A folder of the same name that is not afriend's is left
   alone. Each copy it writes is recorded in the data root's `copies.json`, so
   a later check can tell its version.
 

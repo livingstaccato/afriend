@@ -45,7 +45,9 @@ directory. Report denied access without weakening a sandbox.
 In Codex, prefer the `afriend_chat` MCP tool throughout when available.
 Call `action=join` with optional name, room, role and model. The tool binds
 this thread to its own membership. Omit session, harness, delivery and join
-key. Use `checkin` to recover a response. After an MCP restart join again.
+key. Use `checkin` to recover a response. After an MCP restart use
+`checkin` to reconnect to this thread's existing inbox. Join again only if
+the membership has expired or closed. Leave before changing rooms.
 For subsequent actions use the CLI operation as `action`, named arguments
 without dashes, an array for `to` or `peer`, and literal `body` for text.
 Use `message` for message IDs, `thread` for thread IDs and `request` for task
@@ -55,7 +57,7 @@ memberships or supply a Codex thread ID.
 
 Keep the returned `session` and room in this conversation only. Never look up
 another session's handle to act as that session. Never save a checkout-wide
-binding. Every command below except watch and prune takes `--session SELF`. Substitute
+binding. For CLI messaging and task commands pass `--session SELF`. Substitute
 the stored handle and append `--json` except for plain listener notices. Read `ok` and `data` or `error` from
 `afriend.chat/1`. Reuse returned IDs internally, including across turns.
 
@@ -63,7 +65,7 @@ the stored handle and append `--json` except for plain listener notices. Read `o
   Match the intended peers, clarify duplicate names, and use their IDs for
   targeting. Never broaden the audience when a peer is absent.
 - Use `checkin` to refresh presence and `leave` to close it on request.
-  A new join with the same name creates a separate inbox. An away peer
+  A separate conversation with the same name has its own inbox. An away peer
   has been inactive for a day. Use the original session for reconnection.
 - Manual pickup is the default. Use a bounded wait when asked to wait.
 
@@ -98,7 +100,10 @@ host-specific options, substituting the agreed bounds.
   `from` and `interval_ms`. Stay in that conversation.
 
 If the host tool is missing, `afriend chat setup` previews available
-integrations. Install only on explicit request, then reload the host.
+integrations. Install only on explicit request with `afriend chat setup
+--install --host NAME`, then reload the host. Inspect `afriend doctor --chat`
+for listener counts and the last live test. Always check this membership
+separately before announcing delivery.
 One-shot environments can use the bounded foreground wait below.
 
 Check `checkin` for effective delivery. Report unavailable host tools or a

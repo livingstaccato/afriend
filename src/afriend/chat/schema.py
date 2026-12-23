@@ -52,13 +52,27 @@ DELIVERY = (
     "ALTER TABLE inbox ADD COLUMN notified INTEGER",
     "CREATE INDEX pending_notice ON inbox(recipient,acked,notified,event)",
 )
-VERSION = 7
+BINDINGS = (
+    "ALTER TABLE members ADD COLUMN binding TEXT",
+    "ALTER TABLE members ADD COLUMN delivery_error TEXT",
+    "CREATE UNIQUE INDEX host_binding ON members(binding) WHERE binding IS NOT NULL",
+)
+VERSION = 8
 
 
 def migrate(db: sqlite3.Connection) -> None:
     from . import reviews, tasks
 
-    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA, WATCH, IDENTITY, DELIVERY)
+    migrations = (
+        ROOMS,
+        MESSAGES,
+        tasks.SCHEMA,
+        reviews.SCHEMA,
+        WATCH,
+        IDENTITY,
+        DELIVERY,
+        BINDINGS,
+    )
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if not 0 <= version <= len(migrations):
         raise ChatError(
