@@ -56,6 +56,16 @@ def _deadline(parser: argparse.ArgumentParser) -> None:
 
 
 def _watch_options(watch: argparse.ArgumentParser) -> None:
+    watch.add_argument(
+        "--run",
+        action="append",
+        metavar="ID_OR_PATH",
+        help="mix in a local review run (repeatable)",
+    )
+    watch.add_argument("--out", help="run root for --run")
+    watch.add_argument(
+        "--details", action="store_true", help="include claim and verdict excerpts for --run"
+    )
     source = watch.add_mutually_exclusive_group()
     source.add_argument("--room", help="named room (defaults to this repository)")
     source.add_argument(
@@ -79,8 +89,8 @@ def _watch_options(watch: argparse.ArgumentParser) -> None:
 
 def configure_chat(parser: argparse.ArgumentParser) -> None:
     parser.description = (
-        "Exchange messages with open sessions on this machine. Delivery is manual.\n"
-        "Peers check their inbox or wait for a bounded time."
+        "Exchange messages with open sessions on this machine. Delivery starts manual.\n"
+        "Peers can also start a bounded listener to receive host notices."
     )
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
     parser.epilog = _EXAMPLES
@@ -106,15 +116,11 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         )
         return cmd
 
-    join = operation("join", "join this repository or a named room", key=True)
-    join.add_argument("--name", help="routing name (default: a random unused name)")
-    join.add_argument("--role", help="public role, e.g. testability or author")
-    join.add_argument("--model", help="optional public model label")
-    join.add_argument("--room", help="named room (required outside Git)")
-    join.add_argument("--harness", help="host name, e.g. codex, claude or omp")
-    join.add_argument(
-        "--delivery", choices=("manual", "turn", "live"), help="only manual is available"
+    _join_options(operation("join", "join this repository or a named room", key=True))
+    _listen_options(
+        operation("listen", "notify this receiver of new mail without acknowledging it")
     )
+    operation("unlisten", "stop this session's listener and return to manual delivery")
     operation("peers", "show other sessions and their last check-in")
     operation("checkin", "refresh your presence")
     operation("leave", "close this membership")
@@ -231,3 +237,38 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         help="minimum age of expired conversations",
     )
     prune.add_argument("--confirm", action="store_true", help="delete eligible conversations")
+
+
+def _listen_options(listen: argparse.ArgumentParser) -> None:
+    listen.add_argument(
+        "--via",
+        choices=("stdout", "codex"),
+        default="stdout",
+        help="one line per notice, or queue on the current Codex thread",
+    )
+    listen.add_argument(
+        "--background",
+        action="store_true",
+        help="run the bounded Codex queue listener after this command returns",
+    )
+    listen.add_argument(
+        "--from", dest="sender_filter", metavar="NAME_OR_ID", help="restrict notices to one peer"
+    )
+    listen.add_argument(
+        "--timeout", type=int, default=120, help="listen for 1-3600 seconds (default 120)"
+    )
+    listen.add_argument("--limit", type=int, default=1, help="stop after 1-100 notices (default 1)")
+    listen.add_argument(
+        "--interval-ms", type=int, default=500, help="poll every 100-5000 ms (default 500)"
+    )
+
+
+def _join_options(join: argparse.ArgumentParser) -> None:
+    join.add_argument("--name", help="routing name (default: a random unused name)")
+    join.add_argument("--role", help="public role, e.g. testability or author")
+    join.add_argument("--model", help="optional public model label")
+    join.add_argument("--room", help="named room (required outside Git)")
+    join.add_argument("--harness", help="host name, e.g. codex, claude or omp")
+    join.add_argument(
+        "--delivery", choices=("manual", "live"), help="default manual. Live requires chat listen"
+    )

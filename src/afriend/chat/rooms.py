@@ -32,8 +32,13 @@ def label(key: str) -> str:
     return "repo:" + (path.parent.name if path.name == ".git" else path.name)
 
 
+def connected(row: sqlite3.Row, now: int) -> bool:
+    columns = row.keys()
+    return "lease" in columns and row["lease"] > now and row["closed"] is None
+
+
 def availability(row: sqlite3.Row, now: int) -> str:
-    if row["listening"] > now:
+    if connected(row, now) or row["listening"] > now:
         return "listening"
     return "away" if row["seen"] <= now - 86400 else "manual"
 
@@ -54,7 +59,11 @@ def _view(row: sqlite3.Row, key: str, now: int) -> Fields:
         scope=label(key),
         **identity(row),
         requested_delivery=row["delivery"],
-        effective_delivery="manual",
+        effective_delivery="live" if connected(row, now) else "manual",
+        connected=connected(row, now),
+        delivery_reason="listener offline"
+        if row["delivery"] == "live" and not connected(row, now)
+        else None,
         seen=row["seen"],
         availability="left" if row["closed"] is not None else availability(row, now),
         capabilities=["message", "task", "review"],
@@ -110,12 +119,13 @@ def join(ctx: Context, key: str) -> Fields:
     nickname = _unused(taken) if name in taken else None
     ctx.db.execute(
         """INSERT INTO members(id,room,name,harness,delivery,joined,seen,role,model,nickname)
-                       VALUES(?,?,?,?, 'manual',?,?,?,?,?)""",
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
         (
             sid,
             room,
             name,
             ctx.fields.get("harness", "unknown"),
+            ctx.fields.get("delivery", "manual"),
             ctx.now,
             ctx.now,
             ctx.fields.get("role"),
@@ -156,6 +166,10 @@ def handle(ctx: Context) -> Fields:
             "scope": label(key),
             "peers": [_view(row, key, ctx.now) for row in rows],
         }
+    if ctx.op in {"unlisten", "leave"}:
+        ctx.db.execute(
+            "UPDATE members SET listener=NULL,lease=0,delivery='manual' WHERE id=?", (ctx.session,)
+        )
     if ctx.op == "leave":
         ctx.db.execute("UPDATE members SET closed=? WHERE id=?", (ctx.now, ctx.session))
     return member(ctx, ctx.session, key)

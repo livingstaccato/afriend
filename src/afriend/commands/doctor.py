@@ -6,6 +6,7 @@ Split out of cli.py.
 
 import argparse
 import contextlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -447,6 +448,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # Asks each host harness which afriend skills it loads (`afriend skills`);
     # None when AFRIEND_SKILLS_CHECK=0 or the check itself failed.
     skills_behind = skillsync.check_behind(os.environ)
+    # Discovery only. A review must work even when Python lacks SQLite.
+    chat_sqlite = all(importlib.util.find_spec(m) is not None for m in ("sqlite3", "_sqlite3"))
+    chat_hosts = [name for name in ("codex", "claude", "omp") if execresolve.safe_which(name)]
 
     if getattr(args, "json", False):
         print(
@@ -461,6 +465,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "network": network,
                     "run_check": run_check,
                     "skills_behind": skills_behind,
+                    "chat": {"sqlite_detected": chat_sqlite, "hosts_on_path": chat_hosts},
                 },
                 indent=2,
                 sort_keys=True,
@@ -484,6 +489,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
         non_tcp = f" non_tcp={network['non_tcp']}" if network["non_tcp"] else ""
         print(f"network: egress={network['egress']}{non_tcp} ports={ports}{extra}")
+        if chat_sqlite:
+            print(
+                f"chat: SQLite detected, hosts on PATH: {', '.join(chat_hosts) or 'none'}"
+                " | check delivery with afriend chat checkin --session ID"
+            )
+        else:
+            print("chat: unavailable (Python SQLite support missing)")
         if host_only_blocked is not None:
             print(f"host-only: no fallback: {host_only_blocked}")
         if host_only is not None:

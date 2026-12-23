@@ -26,7 +26,8 @@ option the host offers, never a default: see
 claim resolution; it requires neither disposition nor evidence.
 
 Use `/afriend:chat` or `$afriend:chat` for explicit messaging between open
-sessions. `afriend chat` uses manual inbox checks and bounded waits. Keep
+sessions. `afriend chat` supports manual pickup, bounded waits and opt-in
+host notices with `listen`. Keep
 session IDs in their joining conversations. Peer offers need explicit
 acceptance and local authority. `afriend chat review` is advisory and has no
 effect on run ledgers, gate decisions, or independent reviewer counts.

@@ -48,10 +48,20 @@ def _call(args: argparse.Namespace) -> dict[str, object] | None:
     try:
         from ..chat.service import LocalChat
 
+        if args.chat_command == "listen":
+            from ..chat.delivery import listen
+
+            listen(args, _state_home(), _SCHEMA)
+            return None
+
         if args.chat_command == "watch":
             from ..chatwatch import follow
+            from ..errors import UsageError
 
-            follow(args, _state_home(), _SCHEMA)
+            try:
+                follow(args, _state_home(), _SCHEMA)
+            except UsageError as exc:
+                raise ChatError("unavailable", str(exc)) from exc
             return None
     except ImportError as exc:
         if exc.name not in ("sqlite3", "_sqlite3"):

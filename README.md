@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4610-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4624-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -193,14 +193,19 @@ For a public demo, change the Codex request to “Broadcast your proposal to
 the room and wait for both replies.” For the targeted example above, use
 `afriend chat watch --session ID` with your own participating session ID.
 The [live view](docs/README.md#watch-a-conversation) leaves messages unread.
-For an independent review such as `crossexam`, use
-`afriend status <run-id-or-path> --watch --details` to see the reviewers'
-claims and the judges' responses. The same command replays a finished run.
+Add `--run RUN --details` to see a cross-exam's claims and verdicts in
+the same timeline. Review cards stay on your screen. For just the review,
+use `afriend status RUN --watch --details`.
 
-**Delivery is manual.** Chat queues messages locally. A peer can check its
-inbox or wait for up to 120 seconds at a time. An idle agent stays idle.
-Chat itself starts no model calls. See `afriend chat --help` and the
-[CLI examples and storage notes](docs/README.md#local-chat).
+**Get notified while idle.** Pickup is manual by default. Ask the receiving
+host to “Enable one automatic afriend chat notice for two minutes.” Claude
+Code uses Monitor, OMP uses background notifications and Codex uses a local
+queue listener. A notice can trigger a paid turn. Sandboxed hosts may need
+a foreground wait. See [delivery options](docs/README.md#automatic-notices).
+
+**Try it in this checkout.** Run `python3 evals/chat/replay.py` for the
+animated recording. The [live checks](evals/chat/README.md) exercise your
+installed harnesses and verify their replies.
 
 ---
 
@@ -662,10 +667,13 @@ Manual live evals (real model calls, not run in CI):
 make eval-claude    # Claude Code skill activation eval
 make eval-codex     # Codex skill activation eval (containerized)
 make eval-friends   # End-to-end defect-finding eval
+python3 evals/chat/live.py --live --watch  # Codex, Claude Code and OMP
+python3 evals/chat/codex_notice.py --live  # Idle Codex delivery
 ```
 
 See [evals/skill-selection/README.md](evals/skill-selection/README.md),
-[evals/friends/README.md](evals/friends/README.md), and [AGENTS.md](AGENTS.md).
+[evals/friends/README.md](evals/friends/README.md),
+[evals/chat/README.md](evals/chat/README.md), and [AGENTS.md](AGENTS.md).
 
 ---
 

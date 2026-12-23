@@ -22,7 +22,7 @@ class ChatService(Protocol):
 def _dispatch(ctx: Context) -> Fields:
     if ctx.op == "join":
         return rooms.join(ctx, ctx.room)
-    if ctx.op in {"peers", "leave", "checkin"}:
+    if ctx.op in {"peers", "leave", "checkin", "unlisten"}:
         return rooms.handle(ctx)
     if ctx.op in {"send", "reply", "ack", "thread", "inbox"}:
         return messages.handle(ctx)

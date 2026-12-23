@@ -10,6 +10,7 @@ _RULES = {
     "peers": ("", ""),
     "leave": ("", ""),
     "checkin": ("", ""),
+    "unlisten": ("", ""),
     "send": ("body", "to broadcast key effect"),
     "reply": ("message body", "key effect"),
     "inbox": ("", "cursor"),
@@ -97,10 +98,12 @@ def validate(op: str, session: str | None, fields: Fields, *, observer: bool = F
                 raise ChatError("invalid_field", f"Invalid or empty {name}.")
         except UnicodeError as exc:
             raise ChatError("invalid_utf8", "Chat input must be UTF-8.") from exc
-    if fields.get("delivery", "manual") != "manual":
+    if fields.get("delivery", "manual") != "manual" and not (
+        fields["delivery"] == "live" and fields.get("harness") in ("codex", "claude", "omp")
+    ):
         raise ChatError(
             "unsupported_delivery",
-            "This host supports manual inbox checks and bounded waits. Use --delivery manual.",
+            "Live delivery requires a listener in Codex, Claude or OMP. Otherwise use manual.",
         )
     if op == "send" and bool(fields.get("to")) == bool(fields.get("broadcast")):
         raise ChatError("invalid_target", "Choose recipients or a room broadcast.")

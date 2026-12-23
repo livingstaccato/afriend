@@ -124,7 +124,7 @@ def display_error(code: str, message: str) -> None:
 
 def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
     screen = _Screen(sys.stdout)
-    if op in ("join", "checkin", "leave", "peers"):
+    if op in ("join", "checkin", "leave", "peers", "unlisten"):
         _presence(screen, op, data)
     elif op in ("send", "reply"):
         title = "Message queued" if op == "send" else "Reply queued"
@@ -189,13 +189,22 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
                 screen.note(f"{name}  ·  {status}  ·  seen {age}")
                 screen.note(peer["session"])
         return
-    action = {"join": "Joined", "checkin": "Checked in", "leave": "Left"}[op]
+    action = {
+        "join": "Joined",
+        "checkin": "Checked in",
+        "leave": "Left",
+        "unlisten": "Listener stopped",
+    }[op]
     screen.title(action, scope)
     screen.field("Name", _name(data))
     screen.field("Room", data["room"])
     screen.field("Session", data["session"])
     if op != "leave":
         screen.field("Delivery", data["effective_delivery"])
+        if data.get("delivery_reason"):
+            screen.note(
+                "Live requested · listener offline. Start afriend chat listen in this host."
+            )
         screen.line()
         screen.note(f"afriend chat peers --session {data['session']}")
 

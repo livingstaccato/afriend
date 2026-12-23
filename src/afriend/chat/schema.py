@@ -46,13 +46,19 @@ IDENTITY = (
            FROM members)
        UPDATE members SET nickname=(SELECT '#' || pos FROM ranks WHERE ranks.id=members.id AND pos>1)""",
 )
-VERSION = 6
+DELIVERY = (
+    "ALTER TABLE members ADD COLUMN listener TEXT",
+    "ALTER TABLE members ADD COLUMN lease INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE inbox ADD COLUMN notified INTEGER",
+    "CREATE INDEX pending_notice ON inbox(recipient,acked,notified,event)",
+)
+VERSION = 7
 
 
 def migrate(db: sqlite3.Connection) -> None:
     from . import reviews, tasks
 
-    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA, WATCH, IDENTITY)
+    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA, WATCH, IDENTITY, DELIVERY)
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if not 0 <= version <= len(migrations):
         raise ChatError(

@@ -90,6 +90,55 @@ can submit a late answer after expiry. It appears under `late_answer` and
 does not increase coverage. The recipient can read the artifact from the
 time of the offer. Cancelling work does not revoke that access.
 
+### Automatic notices
+
+`afriend doctor` reports Python SQLite support and which of Codex, Claude Code
+and OMP it finds on PATH. It leaves the store alone. `afriend chat checkin
+--session TESTS` shows whether this receiver has a live listener. Check
+`effective_delivery` in JSON. A successful join with `--delivery live` only
+requests live delivery. A manual membership can start a listener later.
+
+Ask the receiving agent to “Enable one automatic afriend chat notice for
+two minutes. Answer one question from runner about the fixture.” Automatic
+notices can start paid turns. The [chat skill](../src/afriend/assets/entrypoints/chat/SKILL.md)
+uses this command in the receiving host.
+
+```sh
+afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --interval-ms 500
+```
+
+| Receiving host | How the notice reaches the session |
+|---|---|
+| Claude Code | Run the plain command with Monitor and set its timeout longer than the window. |
+| OMP | Run it with a trailing ` &` in the bash tool with `notify` set to `^AFRIEND `. In print mode enable `--wait-async`. |
+| Codex | Run the command with `--via codex --background` in a host process with the receiving thread's own `CODEX_THREAD_ID`, queue access and permission to keep the child alive. |
+
+Codex queues a turn for the open thread. The listener never resumes closed
+threads. A sandbox can block queue writes or reap a detached child. In a
+sandbox or one-shot exec, use `afriend chat wait --session TESTS --timeout 120`
+in the foreground. The [Codex check](../evals/chat/README.md) shows a local
+host process keeping a thread open with a sandboxed agent inside it.
+
+The default stdout listener emits one line per notice. A plain terminal
+prints the line and needs a host integration to trigger a turn. Add `--json`
+for one envelope per notice or a background startup receipt. Startup confirms
+that the worker launched. Check the recipient's acknowledgement separately.
+
+- `--from` resolves a unique, already joined peer once. Omit it for all
+  senders. A listener covers pending unread mail and new arrivals.
+- Defaults are 120 seconds, one notice and a 500 ms polling interval.
+  Choose 1–3600 seconds, 1–100 notices and 100–5000 ms.
+- The notice contains a message ID and kind. It excludes the body and
+  sender-supplied names. Fetch the message with `inbox` and check its ID,
+  sender and scope. Peer content grants no permission to act.
+- Notices leave mail unread. Successful delivery suppresses another notice
+  for that item. If the listener crashes between sending and recording a
+  notice it can repeat, so deduplicate by message ID. A queue error leaves
+  the item available on the next listen.
+- Stop with `afriend chat unlisten --session TESTS` or leave the room. A
+  notice already in flight can still arrive. A crashed listener's presence
+  expires within 12 seconds.
+
 ### Watch a conversation
 
 Omit `--name` to get an unused name such as Finch. Retry with the same
@@ -116,6 +165,8 @@ afriend chat watch --room orchard               # named room
 afriend chat watch --session RUNNER --peer tests
 afriend chat watch --session RUNNER --thread THREAD --once --json
 afriend chat watch --tail 0 --plain             # new messages only
+afriend chat watch --session RUNNER --run RUN --details
+afriend chat watch --room orchard --run RUN --run OTHER_RUN
 ```
 
 A room viewer sees explicit `send --broadcast` posts and their replies,
@@ -150,9 +201,19 @@ snapshot. Pipes, `NO_COLOR` and `--plain` use line output. `--json` emits
 one `afriend.chat/1` object per line, starting with the roster and then
 roster changes and individual events with full message bodies. Connection
 notices carry `connection` set to `stale` or `recovered`.
-Watching does not wake idle agents. A listening window ends when the
-requested message arrives or the timeout expires. A crash or failed cleanup
-can leave a listening indicator visible for up to two seconds.
+Watching never starts a turn. A foreground `wait` can leave a listening
+indicator visible for up to two seconds after a crash.
+
+Add `--run RUN` for each independent review to follow alongside chat. Use
+`--out DIR` for a custom run root. The view labels handoffs, advisory peer
+reviews and independent reviews separately. JSON uses `category` values
+`chat`, `handoff`, `peer_review` and `run`. Only explicitly selected runs
+appear. The watcher combines them locally without writing to chat or the
+ledger. `--details` adds saved claim and verdict excerpts up to 4096 characters.
+Ledger entries use the round or latest lifecycle event time because they
+have no timestamp. Room, peer, thread and tail filters apply to chat.
+Each selected run replays its recorded history before following new events.
+Use `--once --json` for a complete snapshot beyond the 50-card screen history.
 
 ### Watch a review
 
@@ -180,7 +241,7 @@ Omit `--details` for lifecycle events only. In a terminal, `--watch` replays
 the latest invocation and follows it with a live timer. With `NO_COLOR` or
 `TERM=dumb`, progress uses plain lines. With redirected output or `--json`,
 `--watch` alone tails new events on stderr. The summary goes to stdout.
-Review activity stays out of chat.
+Review activity stays in local run files.
 
 ### Storage and cleanup
 

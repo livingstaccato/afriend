@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 import time
+from typing import Protocol
 
 from . import rooms
 from .common import PAGE, RETENTION, ChatError, Fields
@@ -19,6 +20,12 @@ class Batch:
     peers: list[Fields]
     items: list[Fields]
     more: bool = False
+
+
+class Feed(Protocol):
+    session: str | None
+
+    def poll(self) -> Batch: ...
 
 
 def _visible(row: sqlite3.Row, directory: dict[str, Fields]) -> Fields:
@@ -36,6 +43,11 @@ def _visible(row: sqlite3.Row, directory: dict[str, Fields]) -> Fields:
             "body",
         )
     } | {
+        "category": "peer_review"
+        if row["reviewer"]
+        else "handoff"
+        if row["request_kind"]
+        else "chat",
         "effect": event.get("effect", "auto"),
         "visibility": event.get("visibility", "participants"),
     }
@@ -85,7 +97,7 @@ class Watch:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 return self._empty(missing_store=True)
-            if version not in (4, 5, VERSION):
+            if version not in (4, 5, 6, VERSION):
                 raise ChatError(
                     "unsupported_schema", "This chat store requires a different version of afriend."
                 )
@@ -149,7 +161,7 @@ class Watch:
         order = "DESC" if initial else "ASC"
         limit = self.tail if initial else PAGE
         rows = db.execute(
-            """SELECT e.seq,e.envelope,r.lens,r.reviewer FROM events e
+            """SELECT e.seq,e.envelope,r.lens,r.reviewer,q.kind AS request_kind FROM events e
             LEFT JOIN requests q ON q.thread=e.thread AND q.room=e.room
             LEFT JOIN reviews r ON r.request_id=q.id WHERE """
             + " AND ".join(clauses)

@@ -19,6 +19,11 @@ _BLUE = 0x6CB9FF
 _MINT = 0x5BE6BD
 _PINK = 0xFF81AB
 _PALETTE = (_BLUE, 0xFFB084, _MINT, 0xC0AAFF, _PINK, 0xFFDC76)
+_LANES = {
+    "handoff": ("↗ Handoff", 0xFFB084),
+    "peer_review": ("◇ Peer review", _MINT),
+    "run": ("◆ Review", 0xC0AAFF),
+}
 _DURATION = 1.35
 _SGR = re.compile(r"\033\[[0-9;]*m")
 _MOUSE = re.compile(r"\033\[<0;(\d+);(\d+)([Mm])")
@@ -104,6 +109,7 @@ class View:
     press: tuple[str, float] | None = None
     playing: str = "none"
     start: float = 0
+    activity: dict[str, str] = field(default_factory=dict)
     colors: dict[str, int] = field(
         default_factory=lambda: {"codex": _BLUE, "claude": _PALETTE[1], "omp": _MINT}
     )
@@ -119,6 +125,13 @@ class View:
         self.peers = batch.peers
         if not batch.items:
             return changed
+        for item in batch.items:
+            if item.get("category") == "run":
+                run = item["run_id"]
+                if item["kind"] in {"run_finished", "interrupted"}:
+                    self.activity.pop(run, None)
+                elif item["kind"] not in {"claim", "verdict"}:
+                    self.activity[run] = _safe(item["body"])
         follow = self.selected == len(self.items) - 1 and not self.menu and not self.press
         self.items.extend(batch.items)
         dropped = max(0, len(self.items) - PAGE)
@@ -216,7 +229,8 @@ class View:
         color = self._color(voice)
         action = self.playing if selected else "none"
         # Anchor the initiator on the right, with other voices on the left.
-        right = voice == _speakers(self.items[0])[0]
+        lead = next((msg for msg in self.items if msg.get("category") != "run"), self.items[0])
+        right = voice == _speakers(lead)[0]
         wave = math.sin(math.pi * t)
         fade = (1 - t) ** 2 if action == "gentle" else 0
         power = wave if action == "spotlight" else 0
@@ -236,6 +250,21 @@ class View:
                 role = _clip(_safe(info["role"]), max(4, maximum - 19 - _width(voice)))
                 sender = f"{role} · {voice}"
         label = _clip(_safe(sender + route), maximum - 16)
+        lane = item.get("category", "chat")
+        if lane in _LANES:
+            badge_text, color = _LANES[lane]
+            if lane == "run":
+                right = False
+                badge_text = {"claim": "◆ Claim", "verdict": "✓ Verdict"}.get(
+                    item["kind"], badge_text
+                )
+                color = {"claim": 0xFFB084, "verdict": _MINT}.get(item["kind"], color)
+                suffix = _safe(item["run_id"][-8:])
+                label = _clip(f"{badge_text} · {suffix} · {sender}", maximum - 16)
+            else:
+                label = _clip(
+                    f"{badge_text} · {_safe(item['kind'])} · {sender} → {audience}", maximum - 16
+                )
         width = max(_width(label) + 16, max(map(_width, lines)) + 6)
         left = w - inset - width if right else inset
         if action == "heart":
@@ -325,14 +354,17 @@ class View:
         if not self.items:
             hint = "Waiting for " + self.mode.lower() + "…"
             body[height // 2] = _ink(_MUTED) + hint.center(w)
-        threads = len({item["thread"] for item in self.items})
+        threads = len({item["thread"] for item in self.items if item.get("category") != "run"})
+        reviews = {item["run_id"] for item in self.items if item.get("category") == "run"}
         counts = "  " + "   ·   ".join(
             (
                 _count(len(self.peers), "peer"),
-                _count(len(self.items), "message"),
+                _count(len(self.items), "event" if reviews else "message"),
                 _count(threads, "thread"),
             )
         )
+        if reviews:
+            counts += "   ·   " + _count(len(reviews), "run")
         pending = len(self.items) - 1 - self.selected
         if pending:
             counts += f"    ↓ {pending} newer   G latest"
@@ -346,7 +378,11 @@ class View:
                 _ink(_BLUE) + "  " + "   ".join(choices[:3]),
                 _ink(_MINT) + "  " + "   ".join(choices[3:]) + "   e back",
             ]
-        lines = [*self._header(w), "", *body, *footer]
+        activity = ""
+        if self.activity:
+            run = next(reversed(self.activity))
+            activity = _ink(0xC0AAFF) + _clip(f"  ◆ {run[-8:]}   {self.activity[run]}", w)
+        lines = [*self._header(w), activity, *body, *footer]
         out = []
         for n, line in enumerate(lines, 1):
             bg = _BAR if n <= 2 or n > rows - 2 else _BG

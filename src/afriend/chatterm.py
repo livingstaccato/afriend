@@ -10,7 +10,7 @@ import time
 from types import FrameType
 
 from .chat.common import ChatError
-from .chat.watch import Watch
+from .chat.watch import Feed
 from .chatview import View
 
 _ENTER = "\033[?1049h\033[?25l\033[?1000h\033[?1006h"
@@ -22,7 +22,7 @@ def _stop(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def _loop(source: Watch, view: View, fd: int) -> None:
+def _loop(source: Feed, view: View, fd: int) -> None:
     poll_at = 0.0
     dirty = True
     size = None
@@ -70,11 +70,12 @@ def _loop(source: Watch, view: View, fd: int) -> None:
             dirty = True
 
 
-def interactive(source: Watch, *, motion: bool) -> None:
+def interactive(source: Feed, *, motion: bool) -> None:
     import termios
     import tty
 
-    view = View("Session" if source.session else "Broadcasts", motion)
+    mode = "Session" if source.session else "Broadcasts"
+    view = View(mode + (" + reviews" if getattr(source, "runs", None) else ""), motion)
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     previous = signal.signal(signal.SIGTERM, _stop)
