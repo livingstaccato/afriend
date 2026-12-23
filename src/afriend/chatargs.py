@@ -1,0 +1,189 @@
+"""Argument vocabulary for local conversations. Keep help independent of SQLite."""
+
+import argparse
+
+_EXAMPLES = """Start in separate terminals in the same repository
+  afriend chat join --name runner --harness codex
+  afriend chat join --name tests --harness claude
+  afriend chat join --name ops --harness omp
+
+Use the session ID returned by each join
+  afriend chat peers --session ID
+  afriend chat send --session ID --to tests --to ops "Which case is missing?"
+  afriend chat inbox --session ID
+  afriend chat reply --session ID MESSAGE "Try a stale checkpoint."
+
+Outside Git, join the same named room with --room NAME.
+Append --json to any operation for structured results."""
+
+
+def parse_chat(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    """Don't let argparse echo private drafts in bad values or extra positionals."""
+    parser.exit_on_error = False
+    try:
+        args, extra = parser.parse_known_args(argv)
+    except argparse.ArgumentError as exc:
+        # Required-argument diagnostics and option names come from our grammar.
+        # Other argparse diagnostics can contain the raw value.
+        if exc.message.startswith(("the following arguments are required", "one of the arguments")):
+            parser.error(exc.message)
+        if exc.argument_name in ("TEXT", "FILE", "--stdin", "--file"):
+            parser.error("choose exactly one input source. See afriend chat --help")
+        option = exc.argument_name or "operation"
+        parser.error(f"check chat {option}. See afriend chat --help")
+    if extra:
+        parser.error("unexpected chat arguments. See afriend chat --help")
+    return args
+
+
+def _input(parser: argparse.ArgumentParser, *, artifact: bool = False) -> None:
+    source = parser.add_mutually_exclusive_group(required=True)
+    if artifact:
+        source.add_argument("file", nargs="?", metavar="FILE", help="UTF-8 artifact, up to 1 MiB")
+    else:
+        source.add_argument("body", nargs="?", metavar="TEXT", help="message, up to 16 KiB")
+        source.add_argument("--file", metavar="PATH", help="read a UTF-8 message from a file")
+    source.add_argument("--stdin", action="store_true", help="read UTF-8 from standard input")
+
+
+def _deadline(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--deadline", metavar="SECONDS", type=int, help="time to respond (default 24 hours)"
+    )
+
+
+def configure_chat(parser: argparse.ArgumentParser) -> None:
+    parser.description = (
+        "Exchange messages with open sessions on this machine. Delivery is manual.\n"
+        "Peers check their inbox or wait for a bounded time."
+    )
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.epilog = _EXAMPLES
+    parser.allow_abbrev = False
+    parser.exit_on_error = False
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = parser.add_subparsers(
+        dest="chat_command", title="operations", metavar="OPERATION", required=True
+    )
+
+    def operation(name: str, help_text: str, *, key: bool = False) -> argparse.ArgumentParser:
+        cmd = sub.add_parser(
+            name, help=help_text, description=help_text, allow_abbrev=False, exit_on_error=False
+        )
+        if name not in ("join", "prune"):
+            cmd.add_argument(
+                "--session", required=True, metavar="ID", help="your session ID from join"
+            )
+        if key:
+            cmd.add_argument("--key", help="reuse this key to retry the same operation safely")
+        cmd.add_argument(
+            "--json", action="store_true", default=argparse.SUPPRESS, help="machine-readable output"
+        )
+        return cmd
+
+    join = operation("join", "join this repository or a named room")
+    join.add_argument("--name", required=True, help="display name for this session")
+    join.add_argument("--room", help="named room (required outside Git)")
+    join.add_argument("--harness", help="host name, e.g. codex, claude or omp")
+    join.add_argument(
+        "--delivery", choices=("manual", "turn", "live"), help="only manual is available"
+    )
+    operation("peers", "show other sessions and their last check-in")
+    operation("checkin", "refresh your presence")
+    operation("leave", "close this membership")
+
+    send = operation("send", "queue a message for one or more peers", key=True)
+    audience = send.add_mutually_exclusive_group(required=True)
+    audience.add_argument(
+        "--to", action="append", metavar="NAME_OR_ID", help="recipient (repeatable)"
+    )
+    audience.add_argument("--broadcast", action="store_true", help="all current peers")
+    _input(send)
+    inbox = operation("inbox", "read unacknowledged messages")
+    inbox.add_argument("--cursor", help="continue from the previous page")
+    operation("ack", "mark a message received").add_argument("message", metavar="MESSAGE")
+    reply = operation("reply", "reply to the original audience", key=True)
+    reply.add_argument("message", metavar="MESSAGE")
+    _input(reply)
+    thread = operation("thread", "read the conversation, including acknowledged messages")
+    thread.add_argument("thread", metavar="THREAD")
+    thread.add_argument("--cursor", help="continue from the previous page")
+    wait = operation("wait", "wait for mail, replies or a request outcome")
+    target = wait.add_mutually_exclusive_group()
+    target.add_argument("--thread", metavar="ID", help="collect replies in this thread")
+    target.add_argument("--request", metavar="ID", help="wait for a terminal request state")
+    wait.add_argument(
+        "--from",
+        dest="sender_filter",
+        metavar="NAME_OR_ID",
+        help="only wait for inbox mail from this peer",
+    )
+    wait.add_argument(
+        "--kind",
+        choices=("message", "offer", "review"),
+        help="only wait for inbox mail of this kind",
+    )
+    wait.add_argument(
+        "--replies", type=int, metavar="N", help="distinct responders required with --thread"
+    )
+    wait.add_argument(
+        "--timeout",
+        type=int,
+        metavar="SECONDS",
+        help="0 to 120 seconds (default 30), 0 checks once",
+    )
+
+    offer = operation("offer", "offer a task for explicit acceptance", key=True)
+    offer.add_argument(
+        "--to", action="append", required=True, metavar="NAME_OR_ID", help="one recipient"
+    )
+    offer.add_argument(
+        "--predecessor", metavar="ID", help="link a replacement to the earlier request"
+    )
+    offer.add_argument("body", metavar="TASK")
+    _deadline(offer)
+    for name, description, body in (
+        ("accept", "take ownership of a request", None),
+        ("decline", "decline a pending request", None),
+        ("progress", "send a progress update", "UPDATE"),
+        ("complete", "finish a task with evidence", "EVIDENCE"),
+        ("fail", "report a failure", "REASON"),
+        ("cancel", "cancel, request a stop or confirm a stop", None),
+    ):
+        action = operation(name, description, key=True)
+        action.add_argument("request", metavar="REQUEST")
+        if body:
+            action.add_argument("body", metavar=body)
+    status = operation("status", "inspect a task or review request")
+    status.add_argument("request", metavar="REQUEST")
+    status.add_argument(
+        "--include-artifact", action="store_true", help="include the frozen review input"
+    )
+
+    review = operation("review", "request private advisory critiques", key=True)
+    _input(review, artifact=True)
+    review.add_argument(
+        "--peer",
+        action="append",
+        required=True,
+        metavar="NAME:LENS",
+        help="reviewer and lens (repeatable)",
+    )
+    review.add_argument("--revision", help="revision label for the shared artifact")
+    _deadline(review)
+    submit = operation("submit", "submit findings for an accepted review", key=True)
+    submit.add_argument("request", metavar="REQUEST")
+    submit.add_argument("--digest", required=True, help="artifact digest from status")
+    submit.add_argument(
+        "--stdin", required=True, action="store_true", help="read findings JSON, up to 1 MiB"
+    )
+    operation("result", "read an advisory peer report").add_argument("group", metavar="GROUP")
+    prune = operation("prune", "preview cleanup across all local rooms")
+    prune.add_argument(
+        "--older-than",
+        metavar="DAYS",
+        type=int,
+        required=True,
+        help="minimum age of expired conversations",
+    )
+    prune.add_argument("--confirm", action="store_true", help="delete eligible conversations")

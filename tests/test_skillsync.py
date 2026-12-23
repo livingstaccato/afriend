@@ -371,7 +371,7 @@ def test_pi_skill_links_into_a_checkout_move_only_with_migrate(hosts):
 
     pi = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["pi"]
     assert pi["outcome"] == "updated"
-    assert pi["after"] == [__version__] * 4
+    assert pi["after"] == [__version__] * len(pluginpayload.SKILL_NAMES)
     for name in pluginpayload.SKILL_NAMES:
         assert (pi_dir / name).readlink() == _payload().skill_dir(name)
     again = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["pi"]
@@ -410,7 +410,7 @@ def test_skill_copies_are_replaced_with_fresh_copies(hosts):
         (skill / "stale.md").write_text("gone after the update")
     _, statuses = skillsync.survey(_env())
     before = {s.host: s for s in statuses}["omp"]
-    assert [i.kind for i in before.installs] == ["copy"] * 4
+    assert [i.kind for i in before.installs] == ["copy"] * len(pluginpayload.SKILL_NAMES)
     assert before.installs[0].version is None
 
     omp = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["omp"]
@@ -442,6 +442,7 @@ def test_a_skill_the_host_lacks_is_added_beside_its_afriend_skills(hosts):
 
     pi = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["pi"]
     assert (pi_dir / "configure").readlink() == _payload().skill_dir("configure")
+    assert (pi_dir / "chat").readlink() == _payload().skill_dir("chat")
     assert not (pi_dir / "resolve").is_symlink()
     assert pi["notes"] == [f"{pi_dir / 'resolve'} is not afriend's resolve skill; left alone"]
 

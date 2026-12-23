@@ -6,9 +6,7 @@ import sys
 REPO = Path(__file__).resolve().parents[1]
 ASSETS = REPO / "src" / "afriend" / "assets"
 ENTRYPOINTS = ASSETS / "entrypoints"
-# Four, not five: a router skill named `afriend` inside the `afriend`
-# plugin produced the doubled selector `/afriend:afriend`.
-SKILL_NAMES = {"review", "status", "configure", "resolve"}
+SKILL_NAMES = {"review", "status", "configure", "resolve", "chat"}
 PLUGIN_SKILLS = REPO / "plugins" / "afriend" / "skills"
 
 
@@ -24,8 +22,11 @@ def frontmatter(text: str) -> dict[str, str]:
 
 
 def test_entrypoints_are_the_complete_selectable_skill_set():
+    from afriend.pluginpayload import SKILL_NAMES as managed_names
+
     found = {path.name for path in ENTRYPOINTS.iterdir() if (path / "SKILL.md").is_file()}
     assert found == SKILL_NAMES
+    assert set(managed_names) == found
 
 
 def test_all_entrypoints_have_distinct_portable_metadata():
@@ -44,6 +45,7 @@ def test_selectable_skills_present_the_afriend_family_in_codex_ui():
         "status": "afriend status",
         "configure": "afriend configure",
         "resolve": "afriend resolve",
+        "chat": "afriend chat",
     }
     for name, label in expected_labels.items():
         ui = (ENTRYPOINTS / name / "agents" / "openai.yaml").read_text()
@@ -63,7 +65,7 @@ def test_review_is_the_primary_entry_with_the_narrow_afriend_triggers():
         "directly selects",
     ):
         assert trigger in description, trigger
-    for operation in ("review", "status", "configure", "resolve"):
+    for operation in SKILL_NAMES:
         assert operation in body
     assert "afriend run" in body
     assert "afriend resume" in body

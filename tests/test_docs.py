@@ -378,8 +378,7 @@ def test_positive_eval_inputs_resolve_and_direct_selector_matches_plugin_namespa
         (REPO / "plugins" / "afriend" / ".codex-plugin" / "plugin.json").read_text()
     )
     skill_names = {path.parent.name for path in ENTRYPOINTS.glob("*/SKILL.md")}
-    # Four, not five: the router skill that doubled the plugin's name is gone.
-    assert skill_names == {"review", "status", "configure", "resolve"}
+    assert skill_names == {"review", "status", "configure", "resolve", "chat"}
     expected_selectors = {(manifest["name"], name) for name in skill_names}
     selectors = []
 

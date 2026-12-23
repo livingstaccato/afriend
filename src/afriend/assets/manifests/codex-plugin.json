@@ -30,7 +30,8 @@
       "$afriend:review README.md",
       "$afriend:status",
       "$afriend:configure",
-      "$afriend:resolve"
+      "$afriend:resolve",
+      "$afriend:chat"
     ]
   }
 }

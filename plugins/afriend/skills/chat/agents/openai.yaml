@@ -1,0 +1,4 @@
+interface:
+  display_name: "afriend chat"
+  short_description: "Exchange messages with open agent sessions"
+  default_prompt: "Use afriend chat to show joined peers and pending messages."

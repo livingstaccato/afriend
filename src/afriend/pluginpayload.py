@@ -1,6 +1,6 @@
 """The skill payload the installed CLI carries, and its managed copy on disk.
 
-The wheel ships the four entrypoint skills, the shared review material and
+The wheel ships the entrypoint skills, the shared review material and
 the host manifests as package data. `payload_files()` rebuilds from them,
 byte for byte, the tree host loaders read in a checkout's `plugins/`
 directory (`scripts/check_plugin_sync.py` holds the checkout to the same
@@ -31,7 +31,7 @@ from .paths import assets_root
 
 PLUGIN_NAME = "afriend"
 MARKETPLACE_NAME = "afriend"
-SKILL_NAMES = ("review", "status", "configure", "resolve")
+SKILL_NAMES = ("review", "status", "configure", "resolve", "chat")
 
 # Packaged manifest -> where host loaders expect it, relative to the plugins root.
 MANIFESTS: dict[str, str] = {

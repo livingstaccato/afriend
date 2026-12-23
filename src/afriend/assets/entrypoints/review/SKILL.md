@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill (/afriend:review in Claude Code, $afriend:review in Codex), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
+description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill (/afriend:review in Claude Code, $afriend:review in Codex), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Requests for afriend chat, including peer reviews by open sessions, belong to afriend:chat. Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
 ---
 
 # afriend review
@@ -27,7 +27,8 @@ crossexam`.
 Sibling skills own the rest of the surface, and each is selected on its own:
 `status` for provider readiness and named-run inspection, `configure` for
 setup, defaults, profiles and review-context policy, `resolve` for claim
-discovery and resolutions.
+discovery and resolutions, and `chat` for exchanges with open sessions.
+Keep `afriend chat review` within chat. Its peer critiques are advisory.
 
 Phrases such as "afriend status" and "afriend review" are routing language,
 not new executable aliases. The CLI command names remain `status`, `doctor`,

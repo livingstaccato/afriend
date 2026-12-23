@@ -15,7 +15,8 @@ from .ceilings import (
     DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_WALL_CLOCK_S,
 )
-from .commandhelp import COMMAND_HELP
+from .chatargs import configure_chat
+from .commandhelp import _command
 from .errors import UsageError
 from .ids import validate_friend_name
 from .presets import PRESETS
@@ -694,11 +695,6 @@ def _configure_skills_parser(skills_p: argparse.ArgumentParser) -> None:
     update_p.add_argument("--json", action="store_true", help="machine-readable output")
 
 
-def _command(sub: Any, name: str) -> argparse.ArgumentParser:
-    parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
-    return parser
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = _AfArgumentParser(prog="afriend")
     parser.add_argument("--version", action="version", version=f"afriend {__version__}")
@@ -708,6 +704,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     _configure_run_parser(_command(sub, "run"))
+    configure_chat(_command(sub, "chat"))
     _configure_resolve_parser(_command(sub, "resolve"))
     _configure_init_parser(_command(sub, "init"))
     _configure_doctor_parser(_command(sub, "doctor"))

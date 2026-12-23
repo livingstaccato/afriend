@@ -1,0 +1,90 @@
+"""Translate explicit local input and operation responses at the CLI boundary."""
+
+import argparse
+import errno
+import json
+import os
+from pathlib import Path
+import sys
+
+from ..secureio import secure_read_bytes
+
+_SCHEMA = "afriend.chat/1"
+_CLI_FIELDS = {"command", "home_json", "chat_command", "json", "session", "file", "stdin"}
+
+
+def _state_home() -> Path:
+    configured = Path(os.environ.get("XDG_STATE_HOME", ""))
+    return configured if configured.is_absolute() else Path.home() / ".local" / "state"
+
+
+def _read_body(filename: str | None, limit: int) -> str:
+    from ..chat.common import ChatError
+
+    try:
+        if filename is None:
+            payload = sys.stdin.buffer.read(limit + 1)
+            if len(payload) > limit:
+                raise OSError(errno.EFBIG, "input exceeds byte limit")
+        else:
+            path = Path(filename).absolute()
+            # Anchor above every user-selected directory, so the secure walk
+            # checks the parent and ancestors as well as the final component.
+            payload = secure_read_bytes(path, root=Path(path.anchor), max_bytes=limit)
+        return payload.decode("utf-8")
+    except UnicodeError as exc:
+        raise ChatError("invalid_utf8", "Chat input must be UTF-8.") from exc
+    except OSError as exc:
+        if exc.errno == errno.EFBIG:
+            raise ChatError("too_large", f"Input exceeds {limit // 1024} KiB.") from exc
+        if filename is None:
+            raise ChatError("unreadable_input", "Cannot read standard input.") from exc
+        raise ChatError("unreadable_file", "Choose a readable regular file without links.") from exc
+
+
+def _call(args: argparse.Namespace) -> dict[str, object]:
+    from ..chat.common import MAX_ARTIFACT, MAX_BODY, ChatError
+
+    try:
+        from ..chat.service import LocalChat
+    except ImportError as exc:
+        if exc.name not in ("sqlite3", "_sqlite3"):
+            raise
+        raise ChatError(
+            "sqlite_unavailable", "Local chat requires Python with SQLite support."
+        ) from exc
+
+    op = args.chat_command
+    fields = {k: v for k, v in vars(args).items() if k not in _CLI_FIELDS and v is not None}
+    filename = getattr(args, "file", None)
+    if getattr(args, "stdin", False) or filename is not None:
+        limit = MAX_ARTIFACT if op in ("review", "submit") else MAX_BODY
+        fields["body"] = _read_body(filename, limit)
+    return LocalChat(_state_home()).call(
+        op,
+        session=getattr(args, "session", None),
+        fields=fields,
+        cwd=Path.cwd(),
+        now=None,
+    )
+
+
+def cmd_chat(args: argparse.Namespace) -> int:
+    from ..chat.common import ChatError
+    from ..chatdisplay import display, display_error
+
+    try:
+        data = _call(args)
+    except ChatError as exc:
+        if args.json:
+            error = {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
+            print(json.dumps({"schema": _SCHEMA, "ok": False, "error": error}))
+        else:
+            display_error(exc.code, str(exc))
+        return exc.exit_code
+
+    if args.json:
+        print(json.dumps({"schema": _SCHEMA, "ok": True, "data": data}))
+    else:
+        display(args.chat_command, data, confirmed=getattr(args, "confirm", False))
+    return 0

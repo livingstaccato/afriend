@@ -1,0 +1,40 @@
+"""Shared operation context. One transaction per operation, never per conversation."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from ..errors import AfError
+
+if TYPE_CHECKING:
+    import sqlite3
+
+Fields = dict[str, Any]
+MAX_BODY = 16 * 1024
+MAX_ARTIFACT = 1024 * 1024
+RETENTION = 30 * 86400
+PAGE = 50
+
+
+class ChatError(AfError):
+    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex}"
+
+
+@dataclass(frozen=True)
+class Context:
+    db: "sqlite3.Connection"
+    session: str
+    room: str
+    op: str
+    fields: Fields
+    now: int
+    cwd: Path
+    key: str

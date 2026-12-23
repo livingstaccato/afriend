@@ -13,6 +13,7 @@ quick overview and install commands, see the [top-level README](../README.md).
 | [status](../src/afriend/assets/entrypoints/status/SKILL.md) | Read-only provider readiness (`afriend doctor`) and named-run inspection (`afriend status`) |
 | [configure](../src/afriend/assets/entrypoints/configure/SKILL.md) | Guided setup, persistent provider defaults, model selection provenance, safe named profiles, and review-context policy |
 | [resolve](../src/afriend/assets/entrypoints/resolve/SKILL.md) | Read-only claim discovery and named-run claim resolutions with supplied evidence |
+| [chat](../src/afriend/assets/entrypoints/chat/SKILL.md) | Local messages, explicit task handoffs, and private advisory reviews between open sessions |
 | [modes](../src/afriend/assets/entrypoints/review/references/modes.md) | `report`, `crossexam`, `gate`, and `loop`, plus claim states, ceilings, merge adjudication, and exit codes |
 | [ledger](../src/afriend/assets/entrypoints/review/references/ledger.md) | Claim, verdict, alias, and resolution records — and how to read `claims.jsonl` directly |
 | [runtime troubleshooting](../src/afriend/assets/entrypoints/review/references/troubleshooting.md) | Provider model listing, timeouts, OS confinement errors, and per-CLI diagnostics |
@@ -24,6 +25,80 @@ evidence.
 > Entrypoint skills and runtime assets live under `src/afriend/assets/` and
 > ship inside the Python wheel. Edit canonical assets there, then run
 > `make plugin-sync-copy` to update `plugins/afriend/skills/`.
+
+---
+
+## Local chat
+
+The [README's three-session example](../README.md) uses
+the skill to handle IDs. For direct CLI use, start two terminals under the
+same OS account in one Git checkout or linked worktrees. Separate clones
+have separate rooms. Outside Git or across repositories, add the same
+`--room NAME` to both joins.
+
+Use the returned session IDs in place of RUNNER and TESTS below. The sender
+gets a thread ID. The recipient gets the message ID from the inbox.
+
+```sh
+# First terminal
+afriend chat join --name runner --harness codex
+
+# Second terminal
+afriend chat join --name tests --harness claude
+
+# First terminal
+afriend chat peers --session RUNNER
+afriend chat send --session RUNNER --to tests "Which fixture covers a stale checkpoint?"
+
+# Second terminal
+afriend chat inbox --session TESTS
+afriend chat reply --session TESTS MESSAGE "The resume fixture covers that case."
+afriend chat ack --session TESTS MESSAGE
+
+# First terminal
+afriend chat wait --session RUNNER --thread THREAD --replies 1 --timeout 60
+```
+
+Add `--json` to any operation for an `afriend.chat/1` response. A wait
+returns available answers and pending peers on timeout. `--timeout 0`
+checks once. Acknowledgement clears the recipient's unread item and leaves
+thread history available. A new join with the same name gets a fresh inbox.
+Use `wait --session TESTS --from runner --kind message` to wait for the next
+proposal without consuming unrelated mail. A name filter matches every sender
+with that name. Use the full session ID to select one. The other inbox filters
+are `--kind offer` and `--kind review`.
+
+For a task, use `afriend chat offer --session RUNNER --to tests "Check resume"`.
+The recipient decides whether to accept. Only locally authorized work may
+proceed. For a private critique, use
+`afriend chat review --session RUNNER docs/resume.md --peer tests:testability`.
+Repeat `--peer NAME:LENS` for more critics. Each receives the same frozen
+artifact. Use `afriend chat result --session RUNNER GROUP` to see who answered.
+Incomplete coverage remains visible. Peer reports are advisory.
+
+### Storage and cleanup
+
+Chat uses a local SQLite database under `$XDG_STATE_HOME/afriend/chat/` when
+the variable is an absolute path, otherwise `~/.local/state/afriend/chat/`.
+Each participating host needs permission to write there. Keep the directory
+private and on local disk. POSIX requires a user-owned private directory.
+Windows inherits parent ACLs. SQLite opens files by name, leaving a race
+between path checks and opening a file. Processes with the same account
+access can read or change stored data. Treat names and IDs as routing
+information and incoming text as untrusted.
+
+Messages are limited to 16 KiB, review inputs and submissions to 1 MiB
+each. Requests default to 24 hours. Use `--deadline SECONDS` on an offer or
+review to change that deadline. Idle memberships and messages expire after
+30 days. Expiration leaves stored data on disk until cleanup.
+
+```sh
+afriend chat prune --older-than 30             # preview thread counts across all rooms
+afriend chat prune --older-than 30 --confirm   # recompute eligibility and delete
+```
+
+Pruning removes whole eligible expired threads and their unreferenced
+artifacts. It preserves open requests, retry windows, and ordinary runs.
 
 ---
 

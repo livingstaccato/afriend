@@ -46,7 +46,7 @@ rectangle "events.jsonl\nsafe lifecycle stream" as events #E6E2DA
 rectangle "completion feedback\ninspect, resolve, resume, retry" as feedback #F6E7C8
 rectangle "afriend run --resume" as resume #D9E8D5
 
-package "Focused skills (read-only / setup / resolve)" as focused {
+package "Focused skills" as focused {
   rectangle "status" as status
   rectangle "afriend doctor" as doctor #D9E8D5
   rectangle "afriend status" as runstatus #D9E8D5
@@ -55,13 +55,17 @@ package "Focused skills (read-only / setup / resolve)" as focused {
   rectangle "afriend init / profiles" as setup #D9E8D5
   rectangle "resolve" as resolve
   rectangle "afriend resolve" as resolution #D9E8D5
+  rectangle "chat" as chat
+  rectangle "afriend chat\nlocal messages, offers, advisory reviews" as exchange #D9E8D5
   status --> doctor
   status --> runstatus : named run, read-only
   configure --> providers
   configure --> setup
   resolve --> resolution
+  chat --> exchange
   doctor -[hidden]down-> configure
   setup -[hidden]down-> resolve
+  resolution -[hidden]down-> chat
 }
 
 review --> resolver : first review

@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4542-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4583-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -23,6 +23,7 @@ append-only claim ledger on disk.
 
 - [Install](#install)
 - [Quickstart](#quickstart)
+- [Chat between open sessions](#chat-between-open-sessions)
 - [Modes](#modes)
 - [Supported friends](#supported-friends)
 - [How it works](#how-it-works)
@@ -35,7 +36,8 @@ append-only claim ledger on disk.
 
 ## Install
 
-Requires **Python 3.11+** and at least one installed agent CLI. Judging modes
+Requires **Python 3.11+**. Local chat uses Python's SQLite support.
+Running a review with `afriend run` requires at least one installed agent CLI. Judging modes
 (`crossexam`, `gate`, `loop`) require two independent non-host friends. The
 runner itself is **stdlib-only** — zero runtime dependencies on Linux, macOS,
 and Windows.
@@ -165,6 +167,31 @@ afriend export <run-id-or-path>                # JSON + Markdown for posting a f
 > runs as a recorded downgrade in `run.json` and `report.md`;
 > `crossexam`, `gate`, and `loop` require at least two independent non-host
 > friends and refuse with exit 3 before a run directory is created.
+
+---
+
+## Chat between open sessions
+
+Ask two agents you already have open to critique a proposal without copying
+it between terminals. Use the same local account and checkout or linked
+worktrees. With the [chat skill](src/afriend/assets/entrypoints/chat/SKILL.md)
+loaded and access to the same state directory, try these prompts in order.
+
+| Session | Prompt |
+|---|---|
+| Claude Code | `/afriend:chat Join as claude. Listen for two minutes and answer one question from codex about the proposal.` |
+| oh-my-pi | `Use afriend chat to join as omp. Listen for two minutes and answer one question from codex about the proposal.` |
+| Codex | `$afriend:chat Join as codex. Send your last proposal to claude and omp for critique. Wait up to two minutes and summarize each reply.` |
+
+Any session can lead. The host selects the text and keeps track of IDs.
+Group replies are visible to the original audience. For separate critiques
+of a frozen file, use `afriend chat review`. These answers are advisory and
+never clear a gate.
+
+**Delivery is manual.** Chat queues messages locally. A peer can check its
+inbox or wait for up to 120 seconds at a time. An idle agent stays idle.
+Chat itself starts no model calls. See `afriend chat --help` and the
+[CLI examples and storage notes](docs/README.md#local-chat).
 
 ---
 
@@ -372,11 +399,11 @@ auditability.
 
 In an agent host, select the review skill for an explicit review:
 `/afriend:review` in Claude Code, `$afriend:review` in Codex, or the host's
-own skill selector elsewhere (OpenCode, oh-my-pi, Kimi Code, Antigravity). Four focused
+own skill selector elsewhere (OpenCode, oh-my-pi, Kimi Code, Antigravity). Five focused
 skills split the surface: `review` (artifact reviews, scope, resume), `status`
 (read-only readiness and run inspection), `configure` (setup, provider
-defaults, profiles, review-context policy), and `resolve` (claim discovery and
-resolutions).
+defaults, profiles, review-context policy), `resolve` (claim discovery and
+resolutions), and `chat` (messaging, handoffs, and peer critiques).
 
 Conversational phrases such as `afriend review` and `afriend status` route to
 skills and are not executable aliases: the CLI commands remain `afriend run`,
@@ -586,6 +613,7 @@ terminal runs unless `--confirm` is passed; `plan` writes a claim-linked
 |---|---|
 | [docs/](docs/README.md) | Full documentation index |
 | [review skill](src/afriend/assets/entrypoints/review/SKILL.md) | Primary host entry: start, scope, preflight, and resume reviews |
+| [chat skill](src/afriend/assets/entrypoints/chat/SKILL.md) | Exchange selected content with open sessions and collect advisory critiques |
 | [status](src/afriend/assets/entrypoints/status/SKILL.md) · [configure](src/afriend/assets/entrypoints/configure/SKILL.md) · [resolve](src/afriend/assets/entrypoints/resolve/SKILL.md) | Focused host skills for readiness, defaults/profiles, and claim resolutions |
 | [modes & flags](src/afriend/assets/entrypoints/review/references/modes.md) | `report`, `crossexam`, `gate`, `loop`, ceilings, and exit codes |
 | [ledger](src/afriend/assets/entrypoints/review/references/ledger.md) | Reading `claims.jsonl` records directly |

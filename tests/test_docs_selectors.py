@@ -38,11 +38,11 @@ def test_no_shipped_file_still_advertises_the_removed_slash_selector():
     are not selectors and do not trip it.
     """
 
-    # `/afriend:review` (and `:status`, `:configure`, `:resolve`) is the Claude
+    # `/afriend:review` (and each other qualified selector) is the Claude
     # Code spelling of a skill that exists, the counterpart of Codex's
     # `$afriend:review`; only the router's bare `/afriend` is dead.
     selector = re.compile(
-        r"(?<![\w.-])/afriend(?![\w/-])(?!:(?:review|status|configure|resolve)(?![\w-]))"
+        r"(?<![\w.-])/afriend(?![\w/-])(?!:(?:review|status|configure|resolve|chat)(?![\w-]))"
     )
     # CHANGELOG.md is deliberately absent: it records what was true at each
     # release, including the selector this one removes, and rewriting
@@ -64,7 +64,7 @@ def test_no_shipped_file_still_advertises_the_removed_slash_selector():
     assert offenders == [], offenders
 
 
-def test_current_docs_describe_only_the_four_skill_surface_and_stable_cli():
+def test_current_docs_describe_the_five_skills_and_stable_cli():
     current = "\n".join(
         path.read_text()
         for path in (REPO / "README.md", REPO / "AGENTS.md", REPO / "docs" / "README.md")
@@ -74,6 +74,8 @@ def test_current_docs_describe_only_the_four_skill_surface_and_stable_cli():
     # (Codex).
     assert "/afriend:review" in current
     assert "$afriend:review" in current
+    assert "/afriend:chat" in current
+    assert "$afriend:chat" in current
     assert "$afriend:afriend" not in current
     assert "$adversarial-friends:" not in current
     assert "afriend status" in current and "afriend review" in current
@@ -102,10 +104,16 @@ def test_current_docs_explain_profiles_guided_setup_events_and_run_status():
 def test_skill_routing_diagram_labels_all_skills_and_commands():
     source = (REPO / "docs" / "architecture" / "skill-routing.puml").read_text()
     visible = _svg_visible_text(REPO / "docs" / "architecture" / "skill-routing.svg")
-    for label in ("review", "status", "configure", "resolve"):
+    for label in ("review", "status", "configure", "resolve", "chat"):
         assert label in source
         assert label in visible
-    for label in ("afriend run", "afriend doctor", "afriend providers", "afriend resolve"):
+    for label in (
+        "afriend run",
+        "afriend doctor",
+        "afriend providers",
+        "afriend resolve",
+        "afriend chat",
+    ):
         assert label in source
         assert label in visible
     assert "afriend run --resume" in source
@@ -180,6 +188,13 @@ def test_status_describes_resume_authority_as_the_recorded_grants_still_held():
     assert "must be supplied again on that command line" in status
 
 
+def test_chat_review_routes_to_open_peers_in_activation_text():
+    chat = _activation_description("chat")
+    assert "explicit afriend chat" in chat
+    assert "ordinary conversation" in chat
+    assert "afriend chat" in _activation_description("review")
+
+
 def test_plugin_install_metadata_matches_narrow_activation_and_advisory_host_contract():
     plugin_root = REPO / "plugins" / "afriend"
     codex = json.loads((plugin_root / ".codex-plugin" / "plugin.json").read_text())
@@ -221,6 +236,7 @@ def test_plugin_install_metadata_matches_narrow_activation_and_advisory_host_con
         "$afriend:status",
         "$afriend:configure",
         "$afriend:resolve",
+        "$afriend:chat",
     ]
 
 

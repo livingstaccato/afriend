@@ -31,9 +31,11 @@ from typing import Protocol
 
 Fields = dict[str, object]
 
+
 class ChatService(Protocol):
-    def call(self, operation: str, *, session: str | None,
-             fields: Fields, cwd: Path, now: int) -> Fields: ...
+    def call(
+        self, operation: str, *, session: str | None, fields: Fields, cwd: Path, now: int
+    ) -> Fields: ...
 ```
 
 `LocalChat(state_home: Path)` implements this protocol. Internally each operation receives a connection, validated session or `None`, validated fields, cwd and integer UTC seconds. Return data only. Map safe failures to `ChatError(AfError)` carrying `code: str` and `retryable: bool`. Use `afriend.chat/1` as the JSON response schema with `ok` and either `data` or `error`. Use exit 0 for successful reads including partial status, 2 for invalid usage, 1 for unavailable operations or conflicts. Never interpret a status read as a passing gate.
@@ -51,13 +53,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+
 def chat(root, *args, cwd=None, error=None):
-    env = dict(os.environ, XDG_STATE_HOME=str(root / "state"),
-               XDG_CONFIG_HOME=str(root / "config"),
-               PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
+    env = dict(
+        os.environ,
+        XDG_STATE_HOME=str(root / "state"),
+        XDG_CONFIG_HOME=str(root / "config"),
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+    )
     result = subprocess.run(
         [sys.executable, "-m", "afriend", "chat", *args, "--json"],
-        cwd=cwd or root, env=env, text=True, capture_output=True, timeout=10,
+        cwd=cwd or root,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=10,
     )
     assert result.returncode == (0 if error is None else 1), result
     body = json.loads(result.stdout)
@@ -74,9 +84,12 @@ def chat(root, *args, cwd=None, error=None):
 ```python
 from chat_support import chat
 
+
 def test_two_sessions(tmp_path):
-    a, b, c = [chat(tmp_path, "join", "--room", room, "--name", name)
-               for room, name in [("repo", "a"), ("repo", "b"), ("other", "c")]]
+    a, b, c = [
+        chat(tmp_path, "join", "--room", room, "--name", name)
+        for room, name in [("repo", "a"), ("repo", "b"), ("other", "c")]
+    ]
     assert len({x["session"] for x in (a, b, c)}) == 3
     assert a["effective_delivery"] == "manual"
     result = chat(tmp_path, "peers", "--session", a["session"])
@@ -87,6 +100,7 @@ def test_two_sessions(tmp_path):
 
 ```python
 from uuid import uuid4
+
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex}"
@@ -118,9 +132,9 @@ Create `src/afriend/chat/messages.py` and `tests/test_chat_messages.py`. Extend 
 ```python
 from chat_support import chat
 
+
 def test_replay_and_ack(tmp_path):
-    a, b = [chat(tmp_path, "join", "--room", "x", "--name", n)["session"]
-            for n in ("a", "b")]
+    a, b = [chat(tmp_path, "join", "--room", "x", "--name", n)["session"] for n in ("a", "b")]
     send = ("send", "--session", a, "--to", "b", "--key", "retry", "question")
     first = chat(tmp_path, *send)
     assert chat(tmp_path, *send)["message"] == first["message"]
@@ -171,22 +185,46 @@ Create `tests/test_chat_roundtrip.py` and `src/afriend/chat/wait.py`. Extend `me
 import pytest
 from chat_support import chat
 
-@pytest.mark.parametrize("lead,b,c", [
-    ("codex", "claude", "omp"), ("claude", "omp", "codex"), ("omp", "codex", "claude"),
-])
+
+@pytest.mark.parametrize(
+    "lead,b,c",
+    [
+        ("codex", "claude", "omp"),
+        ("claude", "omp", "codex"),
+        ("omp", "codex", "claude"),
+    ],
+)
 def test_three_way_exchange(tmp_path, lead, b, c):
-    ids = {n: chat(tmp_path, "join", "--room", "x", "--name", n,
-                   "--harness", n)["session"] for n in (lead, b, c, "observer")}
+    ids = {
+        n: chat(tmp_path, "join", "--room", "x", "--name", n, "--harness", n)["session"]
+        for n in (lead, b, c, "observer")
+    }
     text = "Current draft\n\n```py\nprint('λ')\n```\n"
-    q = chat(tmp_path, "send", "--session", ids[lead], "--to", b, "--to", c,
-             "--stdin", stdin=text)
+    q = chat(tmp_path, "send", "--session", ids[lead], "--to", b, "--to", c, "--stdin", stdin=text)
     for name in (b, c):
-        msg, = chat(tmp_path, "wait", "--session", ids[name], "--timeout", "0")["items"]
+        (msg,) = chat(tmp_path, "wait", "--session", ids[name], "--timeout", "0")["items"]
         assert msg["body"] == text
-        chat(tmp_path, "reply", "--session", ids[name], msg["message"], "--stdin",
-             stdin=f"{name} feedback")
-    result = chat(tmp_path, "wait", "--session", ids[lead], "--thread", q["thread"],
-                  "--replies", "2", "--timeout", "0")
+        chat(
+            tmp_path,
+            "reply",
+            "--session",
+            ids[name],
+            msg["message"],
+            "--stdin",
+            stdin=f"{name} feedback",
+        )
+    result = chat(
+        tmp_path,
+        "wait",
+        "--session",
+        ids[lead],
+        "--thread",
+        q["thread"],
+        "--replies",
+        "2",
+        "--timeout",
+        "0",
+    )
     assert result["state"] == "ready"
     assert {m["body"] for m in result["items"]} == {f"{b} feedback", f"{c} feedback"}
     assert not chat(tmp_path, "inbox", "--session", ids["observer"])["items"]
@@ -201,6 +239,7 @@ from collections.abc import Callable
 from typing import TypeAlias
 
 Fields: TypeAlias = dict[str, object]
+
 
 def wait_for(read: Callable[[], Fields], seconds: int) -> Fields:
     end = time.monotonic() + seconds
@@ -242,9 +281,9 @@ Create `src/afriend/chat/tasks.py` and `tests/test_chat_tasks.py`. Extend `schem
 ```python
 from chat_support import chat
 
+
 def test_owner_only(tmp_path):
-    a, b, c = [chat(tmp_path, "join", "--room", "x", "--name", name)["session"]
-               for name in "abc"]
+    a, b, c = [chat(tmp_path, "join", "--room", "x", "--name", name)["session"] for name in "abc"]
     task = chat(tmp_path, "offer", "--session", a, "--to", "b", "Check resume")
     rid = task["request"]
     chat(tmp_path, "accept", "--session", c, rid, error="unavailable")
@@ -272,14 +311,14 @@ Create `src/afriend/chat/reviews.py` and `tests/test_chat_reviews.py`. Extend `s
 ```python
 from chat_support import chat
 
+
 def test_freeze_and_submit(tmp_path):
-    a, b = [chat(tmp_path, "join", "--room", "x", "--name", name)["session"]
-            for name in "ab"]
+    a, b = [chat(tmp_path, "join", "--room", "x", "--name", name)["session"] for name in "ab"]
     source = tmp_path / "draft.md"
     source.write_bytes(b"first")
     group = chat(tmp_path, "review", "--session", a, str(source), "--peer", "b:ops")
     source.write_bytes(b"second")
-    rid, = group["requests"]
+    (rid,) = group["requests"]
     chat(tmp_path, "accept", "--session", b, rid)
     view = chat(tmp_path, "status", "--session", b, rid, "--include-artifact")
     assert view["artifact"] == "first"
@@ -296,9 +335,9 @@ def test_freeze_and_submit(tmp_path):
 ```python
 from afriend.claimschema import is_successful_payload, validate_payload
 
+
 def accepts_answer(value: object) -> bool:
-    return (isinstance(value, dict) and not validate_payload(value)
-            and is_successful_payload(value))
+    return isinstance(value, dict) and not validate_payload(value) and is_successful_payload(value)
 ```
 
 - [ ] Report answered and requested counts, provenance, digest, failure reasons and advisory findings. Distinguish pending, partial and complete. Never equate zero answers with a clean result. Test stale digest, duplicate completion, one missing reviewer, no configured providers, unknown lens, cross-peer access and late response. Regenerate the plugin. Run `.venv/bin/pytest -q tests/test_chat*.py tests/test_claimschema.py` and commit as `feat: collect private peer critiques against frozen artifacts`.
@@ -312,9 +351,9 @@ Create `src/afriend/chat/retention.py` and `tests/test_chat_retention.py`. Exten
 ```python
 from chat_support import chat
 
+
 def test_preview_preserves_inbox(tmp_path):
-    a, b = [chat(tmp_path, "join", "--room", "x", "--name", n)["session"]
-            for n in "ab"]
+    a, b = [chat(tmp_path, "join", "--room", "x", "--name", n)["session"] for n in "ab"]
     chat(tmp_path, "send", "--session", a, "--to", "b", "keep")
     preview = chat(tmp_path, "prune", "--older-than", "30")
     assert preview["deleted"] == 0

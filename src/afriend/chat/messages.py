@@ -1,0 +1,164 @@
+"""Ordered event delivery. Membership changes never widen an existing audience."""
+
+import json
+from sqlite3 import Row
+
+from .common import PAGE, RETENTION, ChatError, Context, Fields, new_id
+from .rooms import resolve
+
+
+def _unavailable() -> ChatError:
+    return ChatError("unavailable", "Message or thread unavailable for this session.")
+
+
+def _event(ctx: Context, mid: str) -> Row:
+    row: Row | None = ctx.db.execute(
+        """SELECT e.* FROM events e WHERE e.id=? AND e.room=? AND e.expires>?
+           AND (e.sender=? OR EXISTS(SELECT 1 FROM inbox WHERE recipient=? AND event=e.seq))""",
+        (mid, ctx.room, ctx.now, ctx.session, ctx.session),
+    ).fetchone()
+    if row is None:
+        raise _unavailable()
+    return row
+
+
+def emit(
+    ctx: Context,
+    recipients: list[str],
+    kind: str,
+    body: str,
+    *,
+    request: str | None = None,
+    thread: str | None = None,
+    parent: str | None = None,
+) -> Fields:
+    if not recipients or len(recipients) > PAGE:
+        raise ChatError("invalid_target", f"Choose between 1 and {PAGE} recipients.")
+    ids = [ctx.session, *recipients]
+    marks = ",".join("?" for _ in ids)
+    names = dict(
+        ctx.db.execute(
+            f"SELECT id,name FROM members WHERE room=? AND id IN ({marks})", (ctx.room, *ids)
+        )
+    )
+    if len(names) != len(ids):
+        raise _unavailable()
+    message = new_id("m")
+    event: Fields = dict(
+        schema="afriend.chat.event/1",
+        key=ctx.key,
+        message=message,
+        room=ctx.room,
+        thread=thread or message,
+        parent=parent,
+        request=request,
+        kind=kind,
+        sender=ctx.session,
+        sender_name=names[ctx.session],
+        recipients=recipients,
+        recipient_names=[names[r] for r in recipients],
+        created=ctx.now,
+        expires=ctx.now + RETENTION,
+        body=body,
+    )
+    cur = ctx.db.execute(
+        """INSERT INTO events(id,room,sender,thread,parent,
+                         request_id,kind,envelope,created,expires) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (
+            message,
+            ctx.room,
+            ctx.session,
+            event["thread"],
+            parent,
+            request,
+            kind,
+            json.dumps(event, ensure_ascii=False),
+            ctx.now,
+            event["expires"],
+        ),
+    )
+    ctx.db.executemany(
+        "INSERT INTO inbox(recipient,event) VALUES(?,?)",
+        [(sid, cur.lastrowid) for sid in recipients],
+    )
+    return event
+
+
+def _send(ctx: Context) -> Fields:
+    if ctx.fields.get("broadcast"):
+        ids = [
+            r[0]
+            for r in ctx.db.execute(
+                """SELECT id FROM members WHERE room=? AND id<>?
+              AND closed IS NULL AND seen>? ORDER BY id LIMIT ?""",
+                (ctx.room, ctx.session, ctx.now - RETENTION, PAGE + 1),
+            )
+        ]
+    else:
+        ids = list(dict.fromkeys(resolve(ctx, n) for n in ctx.fields["to"]))
+    return emit(ctx, ids, "message", ctx.fields["body"])
+
+
+def _reply(ctx: Context) -> Fields:
+    row = _event(ctx, ctx.fields["message"])
+    msg = json.loads(row["envelope"])
+    audience = [msg["sender"], *msg["recipients"]]
+    live = {
+        r[0]
+        for r in ctx.db.execute(
+            "SELECT id FROM members WHERE room=? AND closed IS NULL AND seen>?",
+            (ctx.room, ctx.now - RETENTION),
+        )
+    }
+    recipients = [sid for sid in audience if sid != ctx.session and sid in live]
+    if not recipients:
+        raise ChatError("unavailable", "No original recipients are available for this reply.")
+    return emit(
+        ctx, recipients, "reply", ctx.fields["body"], parent=msg["message"], thread=msg["thread"]
+    )
+
+
+def _page(ctx: Context) -> Fields:
+    thread = ctx.fields.get("thread")
+    last = 0
+    if cursor := ctx.fields.get("cursor"):
+        anchor = _event(ctx, cursor)
+        if (thread and anchor["thread"] != thread) or (
+            not thread and anchor["sender"] == ctx.session
+        ):
+            raise _unavailable()
+        last = anchor["seq"]
+    if thread:
+        rows = ctx.db.execute(
+            """SELECT e.envelope FROM events e WHERE e.room=? AND e.thread=?
+            AND e.seq>? AND e.expires>? AND (e.sender=? OR EXISTS(
+            SELECT 1 FROM inbox WHERE recipient=? AND event=e.seq)) ORDER BY e.seq LIMIT ?""",
+            (ctx.room, thread, last, ctx.now, ctx.session, ctx.session, PAGE + 1),
+        ).fetchall()
+        if not rows and not last:
+            raise _unavailable()
+    else:
+        rows = ctx.db.execute(
+            """SELECT e.envelope FROM inbox i JOIN events e ON i.event=e.seq
+          WHERE i.recipient=? AND i.acked IS NULL AND i.event>? AND e.room=? AND e.expires>?
+          ORDER BY i.event LIMIT ?""",
+            (ctx.session, last, ctx.room, ctx.now, PAGE + 1),
+        ).fetchall()
+    items = [json.loads(r[0]) for r in rows[:PAGE]]
+    return {"items": items, "next_cursor": items[-1]["message"] if len(rows) > PAGE else None}
+
+
+def handle(ctx: Context) -> Fields:
+    if ctx.op == "send":
+        return _send(ctx)
+    if ctx.op == "reply":
+        return _reply(ctx)
+    if ctx.op == "ack":
+        row = _event(ctx, ctx.fields["message"])
+        if not ctx.db.execute(
+            "UPDATE inbox SET acked=COALESCE(acked,?) WHERE recipient=? AND event=?",
+            (ctx.now, ctx.session, row["seq"]),
+        ).rowcount:
+            raise _unavailable()
+        return {"message": row["id"], "acked": True}
+    return _page(ctx)

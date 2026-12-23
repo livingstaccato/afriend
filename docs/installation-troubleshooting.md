@@ -4,7 +4,7 @@
 
 - `uv tool install afriend` installs the `afriend` command-line tool.
 - A host harness's plugin or skill folder installs the `review`, `status`,
-  `configure`, and `resolve` skills.
+  `configure`, `resolve`, and `chat` skills.
 
 The Python wheel carries the whole skill payload, host manifests included.
 `afriend skills update` writes it to `$XDG_DATA_HOME/afriend/plugins/current`
