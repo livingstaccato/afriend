@@ -2,7 +2,16 @@
 
 import re
 
-from .common import EFFECTS, MAX_ARTIFACT, MAX_BODY, PAGE, RETENTION, ChatError, Fields
+from .common import (
+    EFFECTS,
+    MAX_ARTIFACT,
+    MAX_BODY,
+    NOTICE_HOSTS,
+    PAGE,
+    RETENTION,
+    ChatError,
+    Fields,
+)
 
 # Required fields, optional fields. A sender is always taken from the binding.
 _RULES = {
@@ -99,11 +108,11 @@ def validate(op: str, session: str | None, fields: Fields, *, observer: bool = F
         except UnicodeError as exc:
             raise ChatError("invalid_utf8", "Chat input must be UTF-8.") from exc
     if fields.get("delivery", "manual") != "manual" and not (
-        fields["delivery"] == "live" and fields.get("harness") in ("codex", "claude", "omp")
+        fields["delivery"] == "live" and fields.get("harness") in NOTICE_HOSTS
     ):
         raise ChatError(
             "unsupported_delivery",
-            "Live delivery requires a listener in Codex, Claude or OMP. Otherwise use manual.",
+            "Live delivery requires a supported chat host and a listener. Otherwise use manual.",
         )
     if op == "send" and bool(fields.get("to")) == bool(fields.get("broadcast")):
         raise ChatError("invalid_target", "Choose recipients or a room broadcast.")

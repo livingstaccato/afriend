@@ -1,7 +1,6 @@
 """The live evals are one `make` target away, and never part of `quality`.
 
-Three evals measure things the test suite cannot: which skill Claude Code
-selects, which skill Codex selects, and whether friends find real defects.
+These evals measure skill selection, defect detection and live chat delivery.
 Each makes real model calls on the operator's own logins, so none belongs in
 the gate CI runs -- and until they had targets, none was discoverable from the
 places a contributor looks: the README's development section, AGENTS.md, and
@@ -16,9 +15,15 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 MAKEFILE = REPO / "Makefile"
-EVAL_READMES = ("evals/skill-selection/README.md", "evals/friends/README.md")
+EVAL_READMES = (
+    "evals/chat/README.md",
+    "evals/skill-selection/README.md",
+    "evals/friends/README.md",
+)
 # What each target's recipe must run, as `make -n` prints it.
 EVAL_TARGETS = {
+    "eval-chat": ("evals/chat/live.py --live --watch",),
+    "eval-chat-idle": ("evals/chat/notice.py --live",),
     "eval-claude": (
         "scripts/run_claude_skill_eval.py --runs 2 --ablation none --keep-temp --no-publish",
         "scripts/check_eval_skill_selection.py evals/skill-selection/results/claude",
@@ -77,7 +82,13 @@ def test_contributor_docs_point_at_every_eval(doc):
 def test_contributor_docs_name_the_eval_targets(doc):
     text = (REPO / doc).read_text()
 
-    for target in ("make eval-claude", "make eval-codex", "make eval-friends"):
+    for target in (
+        "make eval-chat",
+        "make eval-chat-idle",
+        "make eval-claude",
+        "make eval-codex",
+        "make eval-friends",
+    ):
         assert target in text, f"{doc} does not name `{target}`"
 
 

@@ -115,7 +115,8 @@ Live evals are manual, because each makes real model calls on your own
 logins: `make eval-claude` and `make eval-codex` check which skill a host
 selects (`evals/skill-selection/README.md`), and `make eval-friends` checks
 whether friends find the defects a past review found (`evals/friends/README.md`).
-None is part of `make quality`; their scripts' tests run in `make test` with no
-model call.
+See [chat evals](evals/chat/README.md) for `make eval-chat` (three speakers)
+and `make eval-chat-idle` (all seven interactive hosts). The offline tests
+run in `make quality`. Live checks use your own logins and run only on request.
 
 `mypy --strict` runs against `src/` only; `tests/` is deliberately exempt.

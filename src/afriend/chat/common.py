@@ -15,6 +15,7 @@ MAX_BODY = 16 * 1024
 MAX_ARTIFACT = 1024 * 1024
 RETENTION = 30 * 86400
 PAGE = 50
+NOTICE_HOSTS = ("codex", "claude", "omp", "agy", "opencode", "kimi", "pi")
 EFFECTS = ("slam", "gentle", "heart", "confetti", "spotlight")
 
 

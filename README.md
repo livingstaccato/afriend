@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4624-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4636-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -204,8 +204,10 @@ queue listener. A notice can trigger a paid turn. Sandboxed hosts may need
 a foreground wait. See [delivery options](docs/README.md#automatic-notices).
 
 **Try it in this checkout.** Run `python3 evals/chat/replay.py` for the
-animated recording. The [live checks](evals/chat/README.md) exercise your
-installed harnesses and verify their replies.
+animated recording. The [idle checks](evals/chat/README.md#check-idle-delivery-on-each-harness)
+cover Codex, Claude Code, OMP, Antigravity, OpenCode, Kimi and Pi. To check
+a single host, run `python3 evals/chat/notice.py --live agy` with its CLI
+name. Live checks use your model logins.
 
 ---
 
@@ -667,8 +669,8 @@ Manual live evals (real model calls, not run in CI):
 make eval-claude    # Claude Code skill activation eval
 make eval-codex     # Codex skill activation eval (containerized)
 make eval-friends   # End-to-end defect-finding eval
-python3 evals/chat/live.py --live --watch  # Codex, Claude Code and OMP
-python3 evals/chat/codex_notice.py --live  # Idle Codex delivery
+make eval-chat      # Codex, Claude Code and OMP
+make eval-chat-idle # Individual delivery checks for all seven chat hosts
 ```
 
 See [evals/skill-selection/README.md](evals/skill-selection/README.md),

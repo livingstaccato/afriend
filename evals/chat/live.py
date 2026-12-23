@@ -19,6 +19,62 @@ plugin = repo / "plugins/afriend"
 topic = secrets.token_hex(4)
 
 
+def receiver_command(name: str) -> list[str]:
+    if name == "claude":
+        return [
+            "claude",
+            "-p",
+            "--plugin-dir",
+            str(plugin),
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--tools",
+            "Bash,Skill,Monitor",
+            "--allowedTools",
+            "Bash(afriend chat:*)",
+            "Skill(afriend:chat)",
+            "Monitor(afriend chat:*)",
+            "--effort",
+            "low",
+            "--max-budget-usd",
+            "2",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]
+    else:
+        return [
+            "omp",
+            "-p",
+            "--wait-async",
+            "--mode",
+            "json",
+            "--no-session",
+            "--no-tools",
+            "--tools",
+            "bash,read",
+            "--no-extensions",
+            "--no-skills",
+            "--skill",
+            str(plugin / "skills/chat"),
+            "--no-rules",
+            "--no-context-files",
+            "--no-lsp",
+            "--no-pty",
+            "--no-title",
+            "--thinking",
+            "low",
+            "--max-time",
+            "190s",
+            "--max-cost",
+            "2",
+        ]
+
+
 def launch(name: str, root: pathlib.Path) -> sp.Popen[bytes]:
     role = {"codex": "author", "claude": "ops", "omp": "testability"}[name]
     if name == "codex":
@@ -75,59 +131,7 @@ afriend chat reply --session YOUR_ID MESSAGE_ID 'your answer' --effect {"heart" 
 Include the received tag in the reply and keep the answer under 26 words.
 Acknowledge the received message after replying. Return only your actual reply,
 or the real error if unsuccessful. Do not invent a message. Stop after one reply."""
-        if name == "claude":
-            cmd = [
-                "claude",
-                "-p",
-                "--plugin-dir",
-                str(plugin),
-                "--no-session-persistence",
-                "--strict-mcp-config",
-                "--setting-sources",
-                "",
-                "--permission-mode",
-                "dontAsk",
-                "--tools",
-                "Bash,Skill,Monitor",
-                "--allowedTools",
-                "Bash(afriend chat:*)",
-                "Skill(afriend:chat)",
-                "Monitor(afriend chat:*)",
-                "--effort",
-                "low",
-                "--max-budget-usd",
-                "2",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-            ]
-        else:
-            cmd = [
-                "omp",
-                "-p",
-                "--wait-async",
-                "--mode",
-                "json",
-                "--no-session",
-                "--no-tools",
-                "--tools",
-                "bash,read",
-                "--no-extensions",
-                "--no-skills",
-                "--skill",
-                str(plugin / "skills/chat"),
-                "--no-rules",
-                "--no-context-files",
-                "--no-lsp",
-                "--no-pty",
-                "--no-title",
-                "--thinking",
-                "low",
-                "--max-time",
-                "190s",
-                "--max-cost",
-                "2",
-            ]
+        cmd = receiver_command(name)
     prompt += f"""
 This is explicitly authorized by the user. Only run afriend chat commands via shell or Monitor,
 apart from reading the indicated skill. Your XDG_STATE_HOME is {root}/state, already set by the

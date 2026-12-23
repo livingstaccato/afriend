@@ -31,6 +31,7 @@ from .. import (
 )
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
+from ..chat.common import NOTICE_HOSTS
 from ..claimschema import schema_path
 from ..cliargs import build_parser
 from ..errors import AfError
@@ -389,10 +390,20 @@ def survey(args: argparse.Namespace) -> dict[str, Any]:
     authority_policy = _table_policy(registry, policy, args)
     host = detect_host(os.environ)
     include_self = effective_host_inclusion(host)
+    # Record only executable lookups that readiness actually authorizes.
+    # A separate pass would probe disabled and policy-blocked providers.
+    discovered: set[str] = set()
+
+    def locate(binary: str) -> str | None:
+        path = execresolve.safe_which(binary)
+        if path:
+            discovered.add(binary)
+        return path
+
     readiness = assess_all(
         registry,
         policy,
-        which=execresolve.safe_which,
+        which=locate,
         include_self=include_self,
         authority_policy=authority_policy,
     )
@@ -422,6 +433,7 @@ def survey(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "host": host,
         "friends": rows,
+        "chat_hosts": [name for name in NOTICE_HOSTS if name in discovered],
         "usable": usable,
         "host_only_fallback": host_only,
         "host_only_fallback_blocked": host_only_blocked,
@@ -450,7 +462,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     skills_behind = skillsync.check_behind(os.environ)
     # Discovery only. A review must work even when Python lacks SQLite.
     chat_sqlite = all(importlib.util.find_spec(m) is not None for m in ("sqlite3", "_sqlite3"))
-    chat_hosts = [name for name in ("codex", "claude", "omp") if execresolve.safe_which(name)]
+    chat_hosts = found.get("chat_hosts", [])
 
     if getattr(args, "json", False):
         print(

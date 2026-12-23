@@ -1,5 +1,5 @@
 .PHONY: help install lint type-check test test-fast plugin-sync mutation-probe version-sync max-loc wheel-assets wheel-install release-distributions diagrams plugin-sync-copy diagrams-check quality check act-dry act-ci \
-	eval-claude eval-codex-build eval-codex-login eval-codex eval-friends eval-friends-score
+	eval-chat eval-chat-idle eval-claude eval-codex-build eval-codex-login eval-codex eval-friends eval-friends-score
 
 # Live evals (`make eval-*`) make real model calls on your own logins, so they
 # are manual only: none is a prerequisite of `quality`, and CI runs none.
@@ -88,6 +88,12 @@ act-ci: ## Run the CI quality job locally via act (slow; pulls an image first ru
 	# namespace creation; --init preserves the process-reaping parity in .actrc.
 	env -u DOCKER_HOST act -j quality --matrix python-version:3.13 --rm \
 		--container-options '--init --privileged'
+
+eval-chat: ## Watch a live exchange between Codex, Claude Code and OMP
+	python3 evals/chat/live.py --live --watch
+
+eval-chat-idle: ## Verify idle delivery on all seven chat hosts (real model calls)
+	python3 evals/chat/notice.py --live
 
 # See evals/skill-selection/README.md. The runner stages the plugin with the
 # cases beside it; the checker reads the newest run and fails unless every

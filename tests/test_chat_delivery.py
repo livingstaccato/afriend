@@ -297,11 +297,12 @@ def test_missing_review_reports_structured_error(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "unavailable"
 
 
-def test_requested_live_join_is_manual_until_connected(tmp_path, pair):
+@pytest.mark.parametrize("host", ["codex", "claude", "omp", "agy", "opencode", "kimi", "pi"])
+def test_requested_live_join_is_manual_until_connected(tmp_path, pair, host):
     from afriend.chat.delivery import Listener
 
     call, _, _, now = pair
-    member = call("join", room="x", harness="omp", delivery="live", now=now)
+    member = call("join", room="x", harness=host, delivery="live", now=now)
     assert member["requested_delivery"] == "live"
     assert member["effective_delivery"] == "manual" and not member["connected"]
     listener = Listener(tmp_path / "state", member["session"], "stdout")
@@ -312,10 +313,19 @@ def test_requested_live_join_is_manual_until_connected(tmp_path, pair):
 def test_doctor_checks_chat_without_loading_or_creating_the_store(monkeypatch, capsys, tmp_path):
     from test_host_neutral import _doctor
 
+    from afriend.authority import AuthorityPolicy
+
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    _, payload = _doctor(monkeypatch, capsys, "codex")
+    others = ("claude", "omp", "agy", "opencode", "kimi", "pi")
+    _, payload = _doctor(monkeypatch, capsys, "codex", also_ready=others)
     assert payload["chat"]["sqlite_detected"] is True
-    assert "codex" in payload["chat"]["hosts_on_path"]
+    # No external-tools grant in the mock survey, so agy must stay unprobed.
+    assert set(payload["chat"]["hosts_on_path"]) == {"codex", *others} - {"agy"}
+    monkeypatch.setattr(
+        "afriend.commands.doctor._table_policy", lambda *args: AuthorityPolicy(("agy",))
+    )
+    _, allowed = _doctor(monkeypatch, capsys, "codex", also_ready=others)
+    assert set(allowed["chat"]["hosts_on_path"]) == {"codex", *others}
     assert not (tmp_path / "state/afriend/chat").exists()
 
 

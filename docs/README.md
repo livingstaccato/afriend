@@ -92,9 +92,10 @@ time of the offer. Cancelling work does not revoke that access.
 
 ### Automatic notices
 
-`afriend doctor` reports Python SQLite support and which of Codex, Claude Code
-and OMP it finds on PATH. It leaves the store alone. `afriend chat checkin
---session TESTS` shows whether this receiver has a live listener. Check
+`afriend doctor` reports Python SQLite support and which of the seven
+interactive chat hosts it finds on PATH during provider discovery. It skips
+disabled providers and leaves the store alone. Use
+`afriend chat checkin --session TESTS` to see whether a listener is connected. Check
 `effective_delivery` in JSON. A successful join with `--delivery live` only
 requests live delivery. A manual membership can start a listener later.
 
@@ -116,8 +117,16 @@ afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --inte
 Codex queues a turn for the open thread. The listener never resumes closed
 threads. A sandbox can block queue writes or reap a detached child. In a
 sandbox or one-shot exec, use `afriend chat wait --session TESTS --timeout 120`
-in the foreground. The [Codex check](../evals/chat/README.md) shows a local
-host process keeping a thread open with a sandboxed agent inside it.
+in the foreground. The [idle delivery checks](../evals/chat/README.md) exercise
+each host in isolation, including an open Codex thread with a sandboxed agent.
+
+For Antigravity (`agy`), OpenCode and Kimi, an ACP client can forward each
+plain listener notice into its own open session. Pi can use an RPC client.
+The repository's test runner supplies these bridges for its own sessions.
+A standard terminal without a bridge still needs manual pickup or a bounded
+wait. To test just two hosts, run
+`python3 evals/chat/notice.py --live agy opencode` from the checkout.
+This makes real model calls.
 
 The default stdout listener emits one line per notice. A plain terminal
 prints the line and needs a host integration to trigger a turn. Add `--json`
