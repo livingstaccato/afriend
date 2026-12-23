@@ -2,12 +2,15 @@
 
 import argparse
 
+from .chat.common import EFFECTS
+
 _EXAMPLES = """Start in separate terminals in the same repository
   afriend chat join --name runner --harness codex
   afriend chat join --name tests --harness claude
   afriend chat join --name ops --harness omp
 
 Use the session ID returned by each join
+  afriend chat watch --session ID
   afriend chat peers --session ID
   afriend chat send --session ID --to tests --to ops "Which case is missing?"
   afriend chat inbox --session ID
@@ -52,6 +55,28 @@ def _deadline(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _watch_options(watch: argparse.ArgumentParser) -> None:
+    source = watch.add_mutually_exclusive_group()
+    source.add_argument("--room", help="named room (defaults to this repository)")
+    source.add_argument(
+        "--session", metavar="ID", help="show only messages sent or received by this session"
+    )
+    watch.add_argument("--thread", metavar="ID", help="only this thread")
+    watch.add_argument("--peer", metavar="NAME_OR_ID", help="messages to or from this peer")
+    watch.add_argument(
+        "--tail",
+        type=int,
+        default=20,
+        metavar="N",
+        help="start with 0-50 recent messages (default 20)",
+    )
+    watch.add_argument("--once", action="store_true", help="print a snapshot and exit")
+    watch.add_argument(
+        "--plain", action="store_true", help="append lines without a full-screen view"
+    )
+    watch.add_argument("--no-motion", action="store_true", help="keep color, disable animation")
+
+
 def configure_chat(parser: argparse.ArgumentParser) -> None:
     parser.description = (
         "Exchange messages with open sessions on this machine. Delivery is manual.\n"
@@ -70,7 +95,7 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         cmd = sub.add_parser(
             name, help=help_text, description=help_text, allow_abbrev=False, exit_on_error=False
         )
-        if name not in ("join", "prune"):
+        if name not in ("join", "prune", "watch"):
             cmd.add_argument(
                 "--session", required=True, metavar="ID", help="your session ID from join"
             )
@@ -92,12 +117,21 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     operation("checkin", "refresh your presence")
     operation("leave", "close this membership")
 
+    watch = operation(
+        "watch", "follow room broadcasts or a session's own conversations without joining"
+    )
+    _watch_options(watch)
+
     send = operation("send", "queue a message for one or more peers", key=True)
     audience = send.add_mutually_exclusive_group(required=True)
     audience.add_argument(
         "--to", action="append", metavar="NAME_OR_ID", help="recipient (repeatable)"
     )
-    audience.add_argument("--broadcast", action="store_true", help="all current peers")
+    audience.add_argument(
+        "--broadcast",
+        action="store_true",
+        help="all current peers and room watchers, including replies",
+    )
     _input(send)
     inbox = operation("inbox", "read unacknowledged messages")
     inbox.add_argument("--cursor", help="continue from the previous page")
@@ -105,6 +139,12 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     reply = operation("reply", "reply to the original audience", key=True)
     reply.add_argument("message", metavar="MESSAGE")
     _input(reply)
+    for cmd in (send, reply):
+        cmd.add_argument(
+            "--effect",
+            choices=("auto", "none", *EFFECTS),
+            help="watch animation (default auto from emoji or emphasis)",
+        )
     thread = operation("thread", "read the conversation, including acknowledged messages")
     thread.add_argument("thread", metavar="THREAD")
     thread.add_argument("--cursor", help="continue from the previous page")

@@ -7,7 +7,12 @@ from pathlib import Path
 import sqlite3
 import threading
 
-from ..secureio import secure_create_bytes, secure_init_root, secure_open_read
+from ..secureio import (
+    secure_create_bytes,
+    secure_init_root,
+    secure_open_read,
+    secure_validate_directory,
+)
 from .common import ChatError
 from .schema import migrate
 
@@ -21,11 +26,15 @@ def _private(info: os.stat_result) -> None:
         raise ChatError("unsafe_store", "Chat state must be private and owned by the current user.")
 
 
-def _prepare(home: Path) -> Path:
-    root = secure_init_root(home / "afriend" / "chat")
+def _prepare(home: Path, *, create: bool) -> Path:
+    root = home / "afriend" / "chat"
+    if create:
+        secure_init_root(root)
+    else:
+        secure_validate_directory(root, root=Path(root.anchor))
     _private(root.lstat())
     path = root / "chat.sqlite3"
-    if not path.exists():
+    if create and not path.exists():
         with suppress(FileExistsError):
             secure_create_bytes(path, b"", root=root)
     for suffix in ("", "-journal", "-wal", "-shm"):
@@ -47,18 +56,10 @@ def _prepare(home: Path) -> Path:
 
 
 @contextmanager
-def transaction(home: Path) -> Iterator[sqlite3.Connection]:
+def _access() -> Iterator[None]:
     try:
         with _LOCK:
-            path = _prepare(home)
-            with closing(sqlite3.connect(path, timeout=3.0, isolation_level=None)) as db:
-                db.row_factory = sqlite3.Row
-                db.execute("PRAGMA trusted_schema=OFF")
-                db.execute("PRAGMA foreign_keys=ON")
-                db.execute("BEGIN IMMEDIATE")
-                migrate(db)
-                yield db
-                db.commit()
+            yield
     except sqlite3.Error as exc:
         if getattr(exc, "sqlite_errorcode", 0) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise ChatError(
@@ -72,3 +73,34 @@ def transaction(home: Path) -> Iterator[sqlite3.Connection]:
             "storage",
             "Cannot access private chat state. Check permissions and the state directory.",
         ) from exc
+
+
+@contextmanager
+def transaction(home: Path) -> Iterator[sqlite3.Connection]:
+    with _access():
+        path = _prepare(home, create=True)
+        with closing(sqlite3.connect(path, timeout=3.0, isolation_level=None)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
+            migrate(db)
+            yield db
+            db.commit()
+
+
+@contextmanager
+def snapshot(home: Path) -> Iterator[sqlite3.Connection | None]:
+    """Watchers can start before the first join. Never initialize or migrate state."""
+    with _access():
+        try:
+            path = _prepare(home, create=False)
+        except FileNotFoundError:
+            yield None
+            return
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.3)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            yield db

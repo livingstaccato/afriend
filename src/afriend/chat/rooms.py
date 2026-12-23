@@ -24,7 +24,7 @@ def scope(cwd: Path, fields: Fields) -> str:
     )
 
 
-def _label(key: str) -> str:
+def label(key: str) -> str:
     if key.startswith("named:"):
         return key
     path = Path(key[4:])
@@ -38,7 +38,7 @@ def _view(row: sqlite3.Row, key: str, now: int) -> Fields:
     return dict(
         session=row["id"],
         room=row["room"],
-        scope=_label(key),
+        scope=label(key),
         name=row["name"],
         harness=row["harness"],
         requested_delivery=row["delivery"],
@@ -85,7 +85,7 @@ def handle(ctx: Context) -> Fields:
         )
         return {
             "room": ctx.room,
-            "scope": _label(key),
+            "scope": label(key),
             "peers": [_view(row, key, ctx.now) for row in rows],
         }
     if ctx.op == "leave":

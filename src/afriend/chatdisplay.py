@@ -112,6 +112,8 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
         _presence(screen, op, data)
     elif op in ("send", "reply"):
         screen.title("Message queued" if op == "send" else "Reply queued")
+        if data.get("visibility") == "room":
+            screen.note("Room watchers can see this message and its replies.")
         for name, recipient in zip(data["recipient_names"], data["recipients"], strict=True):
             screen.field("To", f"{name}  ·  {recipient}")
         _ids(screen, data)
@@ -200,6 +202,8 @@ def _messages(screen: _Screen, op: str, data: Fields) -> None:
         audience = ", ".join(item["recipient_names"])
         screen.line("  " + screen.paint("1", _safe(item["sender_name"])) + " → " + _safe(audience))
         screen.note(f"{item['kind']}  ·  {_time(item['created'])}")
+        if item.get("visibility") == "room":
+            screen.note("Room watchers can see this message and its replies.")
         screen.quote(item["body"])
         _ids(screen, item)
     if data.get("pending"):

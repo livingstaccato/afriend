@@ -31,10 +31,18 @@ MESSAGES = (
 )
 
 
+# Old events have no explicit public intent, including multi-target sends.
+WATCH = (
+    "ALTER TABLE events ADD COLUMN room_post INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX room_feed ON events(room,room_post,seq)",
+)
+VERSION = 5
+
+
 def migrate(db: sqlite3.Connection) -> None:
     from . import reviews, tasks
 
-    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA)
+    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA, WATCH)
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if not 0 <= version <= len(migrations):
         raise ChatError(

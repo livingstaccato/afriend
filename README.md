@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4583-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4592-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -187,6 +187,14 @@ Any session can lead. The host selects the text and keeps track of IDs.
 Group replies are visible to the original audience. For separate critiques
 of a frozen file, use `afriend chat review`. These answers are advisory and
 never clear a gate.
+
+**Watch all three talk.** Start `afriend chat watch` in a spare terminal.
+For a public demo, change the Codex request to “Broadcast your proposal to
+the room and wait for both replies.” For the targeted example above, use
+`afriend chat watch --session ID` with your own participating session ID.
+The [live view](docs/README.md#watch-a-conversation) leaves messages unread.
+For an independent review such as `crossexam`, follow progress with
+`afriend status <run-id-or-path> --watch`.
 
 **Delivery is manual.** Chat queues messages locally. A peer can check its
 inbox or wait for up to 120 seconds at a time. An idle agent stays idle.

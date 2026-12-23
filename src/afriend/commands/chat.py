@@ -42,11 +42,17 @@ def _read_body(filename: str | None, limit: int) -> str:
         raise ChatError("unreadable_file", "Choose a readable regular file without links.") from exc
 
 
-def _call(args: argparse.Namespace) -> dict[str, object]:
+def _call(args: argparse.Namespace) -> dict[str, object] | None:
     from ..chat.common import MAX_ARTIFACT, MAX_BODY, ChatError
 
     try:
         from ..chat.service import LocalChat
+
+        if args.chat_command == "watch":
+            from ..chatwatch import follow
+
+            follow(args, _state_home(), _SCHEMA)
+            return None
     except ImportError as exc:
         if exc.name not in ("sqlite3", "_sqlite3"):
             raise
@@ -75,6 +81,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
     try:
         data = _call(args)
+        if data is None:
+            return 0
     except ChatError as exc:
         if args.json:
             error = {"code": exc.code, "message": str(exc), "retryable": exc.retryable}

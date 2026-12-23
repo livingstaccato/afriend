@@ -37,7 +37,7 @@ directory. Report denied access without weakening a sandbox.
 
 Keep the returned `session` and room in this conversation only. Never look up
 another session's handle to act as that session. Never save a checkout-wide
-binding. Every command below except prune takes `--session SELF`. Substitute
+binding. Every command below except watch and prune takes `--session SELF`. Substitute
 the stored handle and append `--json`. Read `ok` and `data` or `error` from
 `afriend.chat/1`. Reuse returned IDs internally, including across turns.
 
@@ -70,6 +70,16 @@ the stored handle and append `--json`. Read `ok` and `data` or `error` from
    too. Use `pending_ids` to distinguish duplicate names. Attribute each critique, name pending peers, and explain they can
    check their inbox. Use `thread THREAD` to revisit the exchange. Acknowledge
    only replies you have handled.
+
+## Watch without joining
+
+For a live human view, suggest `afriend chat watch` in another terminal
+with the same optional `--room NAME`. Only explicit broadcasts and their
+replies appear there, including history. Keep targeted messages targeted.
+For a private snapshot use `afriend chat watch --session SELF --once --json`.
+Read one envelope per line, starting with peers. Watching leaves mail unread
+and never starts a turn. Use a bounded wait to receive and respond.
+For review run progress use `afriend status RUN --watch`.
 
 ## Receive within a limit
 

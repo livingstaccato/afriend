@@ -31,6 +31,7 @@ def emit(
     request: str | None = None,
     thread: str | None = None,
     parent: str | None = None,
+    room_post: bool = False,
 ) -> Fields:
     if not recipients or len(recipients) > PAGE:
         raise ChatError("invalid_target", f"Choose between 1 and {PAGE} recipients.")
@@ -60,10 +61,12 @@ def emit(
         created=ctx.now,
         expires=ctx.now + RETENTION,
         body=body,
+        visibility="room" if room_post else "participants",
+        effect=ctx.fields.get("effect", "auto"),
     )
     cur = ctx.db.execute(
         """INSERT INTO events(id,room,sender,thread,parent,
-                         request_id,kind,envelope,created,expires) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                         request_id,kind,envelope,created,expires,room_post) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
         (
             message,
             ctx.room,
@@ -75,6 +78,7 @@ def emit(
             json.dumps(event, ensure_ascii=False),
             ctx.now,
             event["expires"],
+            room_post,
         ),
     )
     ctx.db.executemany(
@@ -96,7 +100,9 @@ def _send(ctx: Context) -> Fields:
         ]
     else:
         ids = list(dict.fromkeys(resolve(ctx, n) for n in ctx.fields["to"]))
-    return emit(ctx, ids, "message", ctx.fields["body"])
+    return emit(
+        ctx, ids, "message", ctx.fields["body"], room_post=ctx.fields.get("broadcast", False)
+    )
 
 
 def _reply(ctx: Context) -> Fields:
@@ -114,7 +120,13 @@ def _reply(ctx: Context) -> Fields:
     if not recipients:
         raise ChatError("unavailable", "No original recipients are available for this reply.")
     return emit(
-        ctx, recipients, "reply", ctx.fields["body"], parent=msg["message"], thread=msg["thread"]
+        ctx,
+        recipients,
+        "reply",
+        ctx.fields["body"],
+        parent=msg["message"],
+        thread=msg["thread"],
+        room_post=bool(row["room_post"]),
     )
 
 

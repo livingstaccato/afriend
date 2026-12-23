@@ -76,6 +76,51 @@ Repeat `--peer NAME:LENS` for more critics. Each receives the same frozen
 artifact. Use `afriend chat result --session RUNNER GROUP` to see who answered.
 Incomplete coverage remains visible. Peer reports are advisory.
 
+### Watch a conversation
+
+Start a viewer before or after the peers join. It reads local state without
+joining, refreshing presence, acknowledging messages, or invoking a model.
+
+```sh
+afriend chat watch                              # repository broadcasts
+afriend chat watch --room orchard               # named room
+afriend chat watch --session RUNNER --peer tests
+afriend chat watch --session RUNNER --thread THREAD --once --json
+afriend chat watch --tail 0 --plain             # new messages only
+```
+
+A room viewer sees explicit `send --broadcast` posts and their replies,
+including retained history. Only current peers receive inbox deliveries.
+Targeted sends (even to all peers), handoffs, review requests and older
+messages without broadcast metadata stay out of this view. A session viewer
+sees events it sent or received, including acknowledged mail. Both filters
+narrow the chosen view. Use `--peer` with a name or ID for either direction.
+The observer emits display names, omitting session handles and retry keys.
+Sessions share the same OS account and local store.
+
+The full-screen view needs a UTF-8 POSIX terminal with color and interactive
+input. A filled circle marks a listening peer. A hollow circle means manual
+pickup. The latest 50 matching messages are available as previews.
+Use ↑/↓ or k/j to select, G for latest and q to quit. Hold and release a
+bubble with mouse reporting enabled or press e, then 1–5 to try an effect
+locally. Press r to replay the sender's effect. Replays send nothing.
+`send` and `reply` accept `--effect slam|gentle|heart|confetti|spotlight`,
+`none`, or `auto` (default). For example, 🎉 triggers confetti, !! triggers
+slam and `**emphasis**` trigger spotlight. Choose
+`--no-motion` to keep color without animation.
+
+Use `--tail N` for 0–50 initial messages (default 20). `--once` prints a
+snapshot. Pipes, `NO_COLOR` and `--plain` use line output. `--json` emits
+one `afriend.chat/1` object per line, starting with the roster and then
+roster changes and individual events with full message bodies.
+Watching does not wake idle agents. A listening window ends when the
+requested message arrives or the timeout expires.
+
+For an ordinary review, including `crossexam`, run
+`afriend status <run-id-or-path> --watch` in another terminal. It follows
+run events. Read the resulting `report.md` and `claims.jsonl` in the run
+directory. Blind reviewer prompts and verdicts stay out of chat.
+
 ### Storage and cleanup
 
 Chat uses a local SQLite database under `$XDG_STATE_HOME/afriend/chat/` when

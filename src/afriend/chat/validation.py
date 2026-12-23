@@ -2,7 +2,7 @@
 
 import re
 
-from .common import MAX_ARTIFACT, MAX_BODY, PAGE, RETENTION, ChatError, Fields
+from .common import EFFECTS, MAX_ARTIFACT, MAX_BODY, PAGE, RETENTION, ChatError, Fields
 
 # Required fields, optional fields. A sender is always taken from the binding.
 _RULES = {
@@ -10,11 +10,12 @@ _RULES = {
     "peers": ("", ""),
     "leave": ("", ""),
     "checkin": ("", ""),
-    "send": ("body", "to broadcast key"),
-    "reply": ("message body", "key"),
+    "send": ("body", "to broadcast key effect"),
+    "reply": ("message body", "key effect"),
     "inbox": ("", "cursor"),
     "ack": ("message", ""),
     "thread": ("thread", "cursor"),
+    "watch": ("", "room peer thread tail"),
     "wait": ("", "request thread replies timeout sender_filter kind"),
     "offer": ("body to", "deadline key predecessor"),
     "status": ("request", "include_artifact"),
@@ -27,6 +28,7 @@ _RULES = {
 }
 MUTATIONS = {name for name, (_, optional) in _RULES.items() if "key" in optional.split()}
 _RANGES = {
+    "tail": (0, PAGE),
     "deadline": (1, RETENTION),
     "timeout": (0, 120),
     "replies": (1, PAGE),
@@ -46,12 +48,16 @@ def _check(name: str, value: object, op: str) -> bool:
         return True
     if name in ("broadcast", "confirm", "include_artifact"):
         return type(value) is bool
+    if op == "watch" and name == "peer":
+        return _text(value, 128) and str(value).isprintable()
     if name in ("to", "peer"):
         return (
             isinstance(value, list)
             and 1 <= len(value) <= PAGE
             and all(_text(v, 128) for v in value)
         )
+    if name == "effect":
+        return value in ("auto", "none", *EFFECTS)
     if name == "kind":
         return value in ("message", "offer", "review")
     if name == "body":
@@ -68,12 +74,14 @@ def _check(name: str, value: object, op: str) -> bool:
     return _text(value, 256) and value.isprintable()
 
 
-def validate(op: str, session: str | None, fields: Fields) -> None:
-    if op not in _RULES:
+def validate(op: str, session: str | None, fields: Fields, *, observer: bool = False) -> None:
+    if op not in _RULES or (op == "watch") != observer:
         raise ChatError("invalid_operation", "Unknown chat operation.")
     if op in ("join", "prune"):
         if session is not None:
             raise ChatError("invalid_session", "This operation does not take a session.")
+    elif op == "watch" and session is None:
+        pass
     elif not isinstance(session, str) or not re.fullmatch(r"s_[a-f0-9]{32}", session):
         raise ChatError("unavailable", "Supply a session ID from chat join.")
     required, optional = _RULES[op]
