@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager, suppress
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 
 from ..secureio import (
@@ -19,11 +20,37 @@ from .schema import migrate
 # A separate close() of the database descriptor can drop POSIX process locks.
 # Serialize file validation with database use in this process.
 _LOCK = threading.Lock()
+_WINDOWS = os.name == "nt"
 
 
 def _private(info: os.stat_result) -> None:
     if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise ChatError("unsafe_store", "Chat state must be private and owned by the current user.")
+
+
+def _file_info(root: Path, path: Path, suffix: str) -> os.stat_result:
+    candidate = root / (path.name + suffix)
+    if _WINDOWS and suffix:
+        # A CRT read handle on the rollback journal denies delete sharing.
+        # SQLite removes that file on commit. Inspect the directory entry
+        # under the validated root without opening a competing read handle.
+        try:
+            info = candidate.lstat()
+        except OSError as exc:
+            # Sharing violation, lock violation or delete pending.
+            if getattr(exc, "winerror", None) in (32, 33, 303):
+                raise ChatError(
+                    "busy", "Chat journal in use. Retry shortly.", retryable=True
+                ) from exc
+            raise
+        if not stat.S_ISREG(info.st_mode) or getattr(info, "st_reparse_tag", 0) != 0:
+            raise ChatError("unsafe_store", "Chat side files must be regular files without links.")
+        return info
+    fd = secure_open_read(candidate, root=root)
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
 
 
 def _prepare(home: Path, *, create: bool) -> Path:
@@ -38,20 +65,15 @@ def _prepare(home: Path, *, create: bool) -> Path:
         with suppress(FileExistsError):
             secure_create_bytes(path, b"", root=root)
     for suffix in ("", "-journal", "-wal", "-shm"):
-        candidate = root / (path.name + suffix)
         try:
-            fd = secure_open_read(candidate, root=root)
+            info = _file_info(root, path, suffix)
         except FileNotFoundError:
             if suffix:
                 continue
             raise
-        try:
-            info = os.fstat(fd)
-            _private(info)
-            if info.st_nlink > 1:
-                raise ChatError("unsafe_store", "Chat state must not be hard-linked.")
-        finally:
-            os.close(fd)
+        _private(info)
+        if info.st_nlink > 1:
+            raise ChatError("unsafe_store", "Chat state must not be hard-linked.")
     return path
 
 

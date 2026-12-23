@@ -264,6 +264,37 @@ def test_plain_output_safe(room, capsys):
     assert "\x1b" not in output and "\u202e" not in output
 
 
+def test_windows_journal_inspection_never_opens_a_competing_handle(tmp_path, monkeypatch):
+    import stat
+    from types import SimpleNamespace
+
+    from afriend.chat import store
+    from afriend.chat.common import ChatError
+
+    monkeypatch.setattr(store, "_WINDOWS", True)
+    monkeypatch.setattr(store, "secure_open_read", lambda *a, **k: pytest.fail("opened journal"))
+    db = tmp_path / "chat.sqlite3"
+    journal = tmp_path / "chat.sqlite3-journal"
+    journal.touch()
+    assert store._file_info(tmp_path, db, "-journal").st_size == 0
+    with monkeypatch.context() as patch:
+        info = SimpleNamespace(st_mode=stat.S_IFREG, st_reparse_tag=1)
+        patch.setattr(type(journal), "lstat", lambda self: info)
+        with pytest.raises(ChatError) as unsafe:
+            store._file_info(tmp_path, db, "-journal")
+        assert unsafe.value.code == "unsafe_store"
+
+        def locked(self):
+            error = PermissionError("sharing violation")
+            error.winerror = 32
+            raise error
+
+        patch.setattr(type(journal), "lstat", locked)
+        with pytest.raises(ChatError) as busy:
+            store._file_info(tmp_path, db, "-journal")
+        assert busy.value.code == "busy" and busy.value.retryable
+
+
 def test_stream_starts_before_anyone_joins(tmp_path, monkeypatch):
     home = tmp_path / "state"
     monkeypatch.setenv("XDG_STATE_HOME", str(home))
@@ -436,6 +467,12 @@ def test_interactive_terminal_restored_after_exit(tmp_path, monkeypatch):
                 if marker == b"\x1b[?1049h":
                     os.write(master, b"q")
             assert viewer.wait(timeout=10) == 0
+            # Darwin marks PENDIN when restoring ICANON. Let the terminal
+            # process the next input line before comparing every flag, and
+            # verify the shell would receive a normal line after the viewer.
+            os.write(master, b"after viewer\n")
+            assert select.select([slave], [], [], 5)[0]
+            assert os.read(slave, 256) == b"after viewer\n"
             assert termios.tcgetattr(slave) == saved
         finally:
             if viewer.poll() is None:
