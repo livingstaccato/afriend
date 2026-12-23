@@ -504,6 +504,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         if chat_sqlite:
             print(
                 f"chat: SQLite detected, hosts on PATH: {', '.join(chat_hosts) or 'none'}"
+                " | inspect receivers with afriend chat setup"
                 " | check delivery with afriend chat checkin --session ID"
             )
         else:

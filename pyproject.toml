@@ -59,6 +59,7 @@ version = { file = "VERSION" }
 afriend = [
     "assets/adapters/*.toml",
     "assets/harnesses/**/*",
+    "assets/receivers/*.ts",
     "assets/lenses/*.md",
     "assets/manifests/*.json",
     "assets/entrypoints/**/*.md",

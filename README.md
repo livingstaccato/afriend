@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4636-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4646-brightgreen)](tests/)
 
 It automates a workflow you may already do by hand: run a review, hand the
 findings to a different model, challenge whether they hold up, and track what
@@ -197,11 +197,12 @@ Add `--run RUN --details` to see a cross-exam's claims and verdicts in
 the same timeline. Review cards stay on your screen. For just the review,
 use `afriend status RUN --watch --details`.
 
-**Get notified while idle.** Pickup is manual by default. Ask the receiving
-host to “Enable one automatic afriend chat notice for two minutes.” Claude
-Code uses Monitor, OMP uses background notifications and Codex uses a local
-queue listener. A notice can trigger a paid turn. Sandboxed hosts may need
-a foreground wait. See [delivery options](docs/README.md#automatic-notices).
+**Get notified while idle.** Run `afriend chat setup` to preview receiver
+integrations and `afriend chat setup --install` to install them. Reload the
+affected hosts. In the receiving session ask “Join afriend chat as tests.
+Enable one automatic notice for two minutes and answer one question from
+codex.” A notice can trigger a paid turn. Pickup stays manual until requested.
+See [delivery options](docs/README.md#automatic-notices) for all seven hosts.
 
 **Try it in this checkout.** Run `python3 evals/chat/replay.py` for the
 animated recording. The [idle checks](evals/chat/README.md#check-idle-delivery-on-each-harness)

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import Any
 
 from ..secureio import secure_read_bytes
 
@@ -42,11 +43,22 @@ def _read_body(filename: str | None, limit: int) -> str:
         raise ChatError("unreadable_file", "Choose a readable regular file without links.") from exc
 
 
-def _call(args: argparse.Namespace) -> dict[str, object] | None:
+def _call(args: argparse.Namespace) -> dict[str, Any] | None:
     from ..chat.common import MAX_ARTIFACT, MAX_BODY, ChatError
 
     try:
         from ..chat.service import LocalChat
+
+        if args.chat_command == "setup":
+            from ..chat.setup import setup
+
+            return setup(args.host, args.install)
+
+        if args.chat_command == "mcp":
+            from ..chat.codex_mcp import serve
+
+            serve(_state_home())
+            return None
 
         if args.chat_command == "listen":
             from ..chat.delivery import listen
@@ -101,8 +113,24 @@ def cmd_chat(args: argparse.Namespace) -> int:
             display_error(exc.code, str(exc))
         return exc.exit_code
 
+    failed = (
+        args.chat_command == "setup"
+        and args.install
+        and any(
+            row["status"] in ("conflict", "unavailable", "unsupported")
+            or (args.host and row["status"] == "off PATH")
+            for row in data["receivers"]
+        )
+    )
     if args.json:
-        print(json.dumps({"schema": _SCHEMA, "ok": True, "data": data}))
+        envelope = {"schema": _SCHEMA, "ok": not failed, "data": data}
+        if failed:
+            envelope["error"] = {
+                "code": "setup_failed",
+                "message": "Check the receiver statuses.",
+                "retryable": False,
+            }
+        print(json.dumps(envelope))
     else:
         display(args.chat_command, data, confirmed=getattr(args, "confirm", False))
-    return 0
+    return int(failed)

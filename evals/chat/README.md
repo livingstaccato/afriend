@@ -66,33 +66,32 @@ missing. Run one host by name to diagnose it. The original
 |---|---|
 | `claude` | Claude Code runs a one-shot listener with Monitor. |
 | `omp` | OMP uses bash notifications with `--wait-async`. |
-| `codex` | A local host starts a listener with `--via codex --background` and queues a notice for its open app-server thread. |
-| `agy`, `opencode`, `kimi` | The runner opens an Agent Client Protocol (ACP) session and forwards a plain listener notice to that same session. |
-| `pi` | The runner keeps a Pi RPC session open and forwards the notice to it. |
+| `codex` | The thread joins and starts its own listener through the installed `afriend_chat` MCP server. Codex queues a new turn. |
+| `agy` | The conversation runs the background listener and receives its own `agentapi` notice. |
+| `kimi` | Completion of a background Bash listener triggers the next turn. |
+| `opencode` | The installed plugin calls the session prompt API. |
+| `pi` | The installed extension submits a follow-up to the same session. |
 
-Each check creates a fresh room and waits for the receiver's first turn to
-finish before sending anything. A one-shot listener must be connected at
-send time. The notice carries an ID and kind. Only the inbox holds the random
-code. The check requires a completed follow-up containing that code, a delivery
-record and acknowledgement for the exact sender, recipient and message, and
-a disconnected listener. Finishing the follow-up ends the test. Print-mode
-hosts can then exit. This tests one wake-up per session.
+[Install the receivers](../../docs/README.md#prepare-a-receiver) first.
+The test opens a fresh session and sends one initial prompt. It waits for the
+first turn to end with a connected listener before sending a random code
+through afriend. The host integration delivers the notice. The test runner
+never prompts the host a second time.
 
-The ACP and RPC bridges live in the test runner. They deliver notices only to
-the new sessions they own. To use the same pattern in an application, keep
-the session open and forward each line of `afriend chat listen` to it.
-Ordinary terminals still need a connected receiver or manual inbox checks.
-Ollama is a model endpoint without an interactive agent session.
+Only the inbox contains the code. Each check requires a returned code, a
+delivery record and acknowledgement for the exact sender, recipient and
+message, and a disconnected listener. Some ACP clients omit output for
+host-initiated turns. For Antigravity, Kimi and OpenCode, the test verifies
+an actual in-thread reply in the temporary room. For the other hosts it
+checks the follow-up text. Ollama is a model endpoint without an interactive
+session.
 
-When Antigravity or Kimi requests permission, the runner accepts only a
-single-use option for the exact test inbox or matching acknowledgement
-command. It checks full command arguments and refuses incomplete requests.
-Host settings stay unchanged. Local temporary state is removed on exit.
-The harness may keep its own history, including the new Codex thread.
-
-The Codex listener needs host access to `codex queue`. In a one-shot sandboxed
-`codex exec`, a detached process can be killed at shell exit or lack queue
-access. The three-way check uses a bounded foreground wait on the Codex side.
+The runner grants single-use approvals only for the test's exact commands
+or Codex chat calls. If Kimi omits arguments on a follow-up, it checks
+the matching approval record in this new test session's local wire log.
+Truncated approval titles are insufficient. Host permission settings stay
+unchanged. The temporary chat database is removed at exit. Harnesses may
+retain their own history.
 
 For ordinary conversations and real cross-exams see the
 [watch commands](../../docs/README.md#watch-a-conversation).

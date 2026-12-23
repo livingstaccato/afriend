@@ -238,7 +238,14 @@ class KimiHost:
 
 def _frontmatter(skill_md: Path) -> dict[str, str]:
     try:
-        text = skill_md.read_text(encoding="utf-8", errors="replace")[:8192]
+        text = skill_md.read_text(encoding="utf-8", errors="replace")
+        # A standalone receiver skill is refreshed by chat setup. A full
+        # plugin update must not replace its directory or claim user files.
+        if skill_md.parent.name == "chat" and text.rstrip().rpartition("\n")[2].startswith(
+            "<!-- afriend chat setup "
+        ):
+            return {}
+        text = text[:8192]
     except OSError:
         return {}
     lines = text.splitlines()
@@ -360,6 +367,13 @@ class SkillDirHost:
         notes: list[str] = []
         copies = any(i.kind == "copy" for i in status.installs)
         for directory in dict.fromkeys(Path(i.ident).parent for i in status.installs):
+            # A user may deliberately link just the chat skill into a host.
+            if all(
+                Path(i.ident).name == "chat"
+                for i in status.installs
+                if Path(i.ident).parent == directory
+            ):
+                continue
             for name in SKILL_NAMES:
                 entry = directory / name
                 if any(Path(i.ident) == entry for i in status.installs):

@@ -732,3 +732,21 @@ def test_a_copy_afriend_wrote_keeps_its_version_after_the_cli_moves_on(hosts, mo
     assert {"host": "omp", "version": __version__, "kind": "copy"} in skillsync.behind(
         statuses, "999.0.0"
     )
+
+
+def test_receiver_and_chat_only_link_stay_chat_only(hosts):
+    from afriend.chat.setup import _file
+
+    plugins = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    omp_dir = Path.home() / ".omp" / "agent" / "skills"
+    _link_skills(omp_dir, plugins, names=("chat",))
+    oc_dir = Path.home() / ".config" / "opencode" / "skills"
+    skill = oc_dir / "chat" / "SKILL.md"
+    content = b"---\nname: chat\ndescription: afriend chat\n---\n"
+    assert _file(skill, content, True) == "installed"
+    result = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))
+    assert result["opencode"]["outcome"] == "not installed"
+    assert _file(skill, content, False) == "ready"
+    assert list(oc_dir.iterdir()) == [oc_dir / "chat"]
+    assert list(omp_dir.iterdir()) == [omp_dir / "chat"]
+    assert (omp_dir / "chat").readlink() == _payload().skill_dir("chat")

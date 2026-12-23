@@ -29,8 +29,8 @@ their own conversation.
 
 Join only when asked. For a bare selector, show peers and pending messages
 if joined, otherwise explain how to join. Use the requested display name
-and your own harness. For example, in Codex run
-`afriend chat join --name codex --harness codex --key KEY --delivery manual --json`.
+and your own harness. For example, in Claude Code run
+`afriend chat join --name claude --harness claude --key KEY --delivery manual --json`.
 Choose a fresh random key per joining conversation and keep it there.
 If the user did not choose a name, omit `--name` and report the assigned
 name. Pass an agreed public role with `--role ROLE`. Only add `--model LABEL`
@@ -41,6 +41,17 @@ Retry a lost join response with the same arguments and key in the same room.
 Linked Git worktrees share a room. Outside Git or across clones, use an
 explicit shared `--room NAME`. Each host needs access to the same local state
 directory. Report denied access without weakening a sandbox.
+
+In Codex, prefer the `afriend_chat` MCP tool throughout when available.
+Call `action=join` with optional name, room, role and model. The tool binds
+this thread to its own membership. Omit session, harness, delivery and join
+key. Use `checkin` to recover a response. After an MCP restart join again.
+For subsequent actions use the CLI operation as `action`, named arguments
+without dashes, an array for `to` or `peer`, and literal `body` for text.
+Use `message` for message IDs, `thread` for thread IDs and `request` for task
+IDs. For wait use `sender_filter` and at most 30 seconds per call within the
+agreed budget. Tool results contain the data directly. Never switch between
+memberships or supply a Codex thread ID.
 
 Keep the returned `session` and room in this conversation only. Never look up
 another session's handle to act as that session. Never save a checkout-wide
@@ -72,11 +83,23 @@ host-specific options, substituting the agreed bounds.
 - Claude Code — use Monitor with that plain command and set its timeout longer than the window.
 - OMP — use the bash tool with a trailing ` &`, `notify` set to `^AFRIEND `
   and a tool timeout longer than the listener's window.
-- Codex — append `--via codex --background --json` in the receiving thread.
-  Requires `codex queue` and the host's own CODEX_THREAD_ID. Never supply
-  another thread ID. Leave the thread open. Sandboxed shells can kill
-  background processes or prevent queue writes. In a sandbox or one-shot
-  exec, use the bounded foreground wait below and report that limitation.
+- Codex — call `afriend_chat` with `action=listen`, timeout, limit, optional
+  `from` and `interval_ms`. Leave the receiving thread open. With CLI-only
+  access, use `--via codex --background --json` only if the host provides
+  CODEX_THREAD_ID, queue access and persistent children. Never set the ID.
+- Antigravity CLI (agy) — join with `--harness agy`. Append
+  `--via agy --background --json` inside the receiving conversation. The
+  host supplies agentapi and ANTIGRAVITY_CONVERSATION_ID. Never set the ID.
+- Kimi — use Bash with `run_in_background=true`, a description and a timeout
+  longer than the window. Use one notice per task. On completion check the
+  listener output for the notice ID. Ignore timeouts and failed tasks.
+- Pi and OpenCode — join with `--harness pi` or `--harness opencode`. Call
+  `afriend_listen` with `session` set to SELF, timeout, limit, optional
+  `from` and `interval_ms`. Stay in that conversation.
+
+If the host tool is missing, `afriend chat setup` previews available
+integrations. Install only on explicit request, then reload the host.
+One-shot environments can use the bounded foreground wait below.
 
 Check `checkin` for effective delivery. Report unavailable host tools or a
 stopped listener and offer manual pickup. Never weaken permissions to enable

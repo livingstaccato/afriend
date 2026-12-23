@@ -105,7 +105,7 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         cmd = sub.add_parser(
             name, help=help_text, description=help_text, allow_abbrev=False, exit_on_error=False
         )
-        if name not in ("join", "prune", "watch"):
+        if name not in ("join", "prune", "watch", "mcp", "setup"):
             cmd.add_argument(
                 "--session", required=True, metavar="ID", help="your session ID from join"
             )
@@ -116,6 +116,10 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         )
         return cmd
 
+    setup = operation("setup", "inspect receiver tools or install them for new host sessions")
+    setup.add_argument("--install", action="store_true", help="install or refresh managed files")
+    setup.add_argument("--host", action="append", choices=("codex", "pi", "opencode", "agy"))
+    operation("mcp", "serve the local Codex chat tool on stdio")
     _join_options(operation("join", "join this repository or a named room", key=True))
     _listen_options(
         operation("listen", "notify this receiver of new mail without acknowledging it")
@@ -242,14 +246,14 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
 def _listen_options(listen: argparse.ArgumentParser) -> None:
     listen.add_argument(
         "--via",
-        choices=("stdout", "codex"),
+        choices=("stdout", "codex", "agy", "pi", "opencode"),
         default="stdout",
-        help="one line per notice, or queue on the current Codex thread",
+        help="plain notices, native Codex/Antigravity queue, or Pi/OpenCode extension",
     )
     listen.add_argument(
         "--background",
         action="store_true",
-        help="run the bounded Codex queue listener after this command returns",
+        help="run the bounded Codex or Antigravity listener after this command returns",
     )
     listen.add_argument(
         "--from", dest="sender_filter", metavar="NAME_OR_ID", help="restrict notices to one peer"

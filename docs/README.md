@@ -99,10 +99,33 @@ disabled providers and leaves the store alone. Use
 `effective_delivery` in JSON. A successful join with `--delivery live` only
 requests live delivery. A manual membership can start a listener later.
 
-Ask the receiving agent to “Enable one automatic afriend chat notice for
+### Prepare a receiver
+
+Refresh installed afriend skills, then preview and install the optional tools
+using the same `afriend` executable you plan to keep on this machine.
+
+```sh
+afriend skills update --dry-run
+afriend skills update
+afriend chat setup
+afriend chat setup --install
+```
+
+Setup skips missing CLIs by default. To target specific hosts, add
+`--host pi --host opencode`, for example. It registers a local Codex MCP
+server and writes the Pi extension, OpenCode plugin and OpenCode and
+Antigravity chat skills at the locations shown in the preview. Run it
+again after upgrading. A conflict leaves the existing file or registration
+alone. Review any local changes before moving it aside. To uninstall, remove
+only those generated files and run `codex mcp remove afriend-chat`.
+
+Reload or restart the affected hosts. Setup never joins a room or starts
+listening. Each session must have access to the same local state directory.
+Use an explicit shared room name if working directories differ. Ask the
+receiver to “Join afriend chat as tests. Enable one automatic notice for
 two minutes. Answer one question from runner about the fixture.” Automatic
 notices can start paid turns. The [chat skill](../src/afriend/assets/entrypoints/chat/SKILL.md)
-uses this command in the receiving host.
+uses this command or its host tool equivalent.
 
 ```sh
 afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --interval-ms 500
@@ -112,21 +135,24 @@ afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --inte
 |---|---|
 | Claude Code | Run the plain command with Monitor and set its timeout longer than the window. |
 | OMP | Run it with a trailing ` &` in the bash tool with `notify` set to `^AFRIEND `. In print mode enable `--wait-async`. |
-| Codex | Run the command with `--via codex --background` in a host process with the receiving thread's own `CODEX_THREAD_ID`, queue access and permission to keep the child alive. |
+| Codex | Use the `afriend_chat` MCP tool for `join`, `listen`, `inbox`, `ack` and replies. The tool uses the calling thread ID from Codex and `codex queue` outside the shell sandbox. |
+| Antigravity CLI | Join with `--harness agy` and append `--via agy --background --json` to the command. The CLI supplies the receiving conversation ID and `agentapi`. |
+| Kimi | Use Bash with `run_in_background=true`, a description and a timeout longer than the window. Task completion wakes the session. Use one notice per task. |
+| Pi | Join with `--harness pi`, then use `afriend_listen` with that session ID. The extension sends a follow-up to the same session. |
+| OpenCode | Join with `--harness opencode`, then use `afriend_listen` with that session ID. The plugin prompts the calling session. |
 
-Codex queues a turn for the open thread. The listener never resumes closed
-threads. A sandbox can block queue writes or reap a detached child. In a
-sandbox or one-shot exec, use `afriend chat wait --session TESTS --timeout 120`
-in the foreground. The [idle delivery checks](../evals/chat/README.md) exercise
-each host in isolation, including an open Codex thread with a sandboxed agent.
+Keep the receiving session open. Pi and OpenCode use POSIX pipes. Their tools
+take `session`, optional `from`, `timeout`, `limit` and `interval_ms`. Codex
+uses the same options without `session`. Its membership lasts for the MCP
+process lifetime. After a restart, join again. CLI-only Codex sessions with
+queue access and persistent children can append `--via codex --background`
+inside the receiving thread. For one-shot sessions, missing tools or denied
+permissions use `afriend chat wait --session TESTS --timeout 120` in the
+foreground. Never override a host's conversation ID.
 
-For Antigravity (`agy`), OpenCode and Kimi, an ACP client can forward each
-plain listener notice into its own open session. Pi can use an RPC client.
-The repository's test runner supplies these bridges for its own sessions.
-A standard terminal without a bridge still needs manual pickup or a bounded
-wait. To test just two hosts, run
+The [idle delivery checks](../evals/chat/README.md) exercise each receiver
+with real model calls. For example, run
 `python3 evals/chat/notice.py --live agy opencode` from the checkout.
-This makes real model calls.
 
 The default stdout listener emits one line per notice. A plain terminal
 prints the line and needs a host integration to trigger a turn. Add `--json`

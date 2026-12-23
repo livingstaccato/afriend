@@ -116,3 +116,51 @@ def test_acp_permission_must_match_test_session_exact_command_and_single_use(cas
         request(command)
     request(current.commands()[1])
     assert len(allowed) == 2
+
+
+def test_codex_approval_bound_to_thread_phase_and_message():
+    meta = dict(
+        codex_approval_kind="mcp_tool_call",
+        tool_name="afriend_chat",
+        tool_params=dict(action="ack", message="mid"),
+    )
+    event = dict(
+        method="mcpServer/elicitation/request",
+        params=dict(threadId="thread", serverName="afriend-chat", _meta=meta),
+    )
+    approved = set()
+    for thread, mid in (("other", "mid"), ("thread", ""), ("thread", "other")):
+        assert not notice.codex_permission(event, thread, mid, approved)
+    assert notice.codex_permission(event, "thread", "mid", approved)
+    assert not notice.codex_permission(event, "thread", "mid", approved)
+
+
+def test_kimi_permission_requires_full_matching_approval(case, monkeypatch):
+    current, _ = case
+    current.host = "kimi"
+    monkeypatch.setattr(Path, "home", lambda: current.root)
+    sid = "session_12345678-0000-4000-8000-0123456789ab"
+    path = (
+        current.root
+        / ".kimi-code/sessions"
+        / f"wd_{current.root.name}_123"
+        / sid
+        / "agents/main/wire.jsonl"
+    )
+    path.parent.mkdir(parents=True)
+    command = current.commands()[0]
+    req = dict(
+        sessionId=sid,
+        agentId="main",
+        turnId=1,
+        toolCallId="id",
+        toolName="Bash",
+        display=dict(kind="command", cwd=str(current.root), command=command),
+    )
+    path.write_text(
+        json.dumps(dict(type="interaction.request", kind="approval", request=req)) + "\n"
+    )
+    assert not notice.kimi_approval(current, sid, "2:id")
+    assert not notice.kimi_approval(current, "../", "1:id")
+    record = notice.kimi_approval(current, sid, "1:id")
+    assert notice.allowed_command(current, {"title": "Bash"}, record) == command

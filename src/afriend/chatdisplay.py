@@ -124,7 +124,21 @@ def display_error(code: str, message: str) -> None:
 
 def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
     screen = _Screen(sys.stdout)
-    if op in ("join", "checkin", "leave", "peers", "unlisten"):
+    if op == "setup":
+        screen.title("Chat receivers", "installation" if data["install"] else "preview")
+        for row in data["receivers"]:
+            screen.field(row["host"], row["status"] + "  ·  " + row["target"])
+        screen.note("Claude, OMP and Kimi use built-in tools with the chat skill.")
+        states = {row["status"] for row in data["receivers"]}
+        if states & {"unavailable", "conflict"}:
+            screen.note("Check the listed paths or MCP registration. Conflicts are left alone.")
+        if states & {"installed", "updated"}:
+            screen.note("Reload changed hosts. Listening starts only on request.")
+        elif states & {"missing", "outdated"}:
+            screen.note("Use afriend chat setup --install to apply changes.")
+        elif states == {"ready"}:
+            screen.note("Receivers are up to date. Listening starts only on request.")
+    elif op in ("join", "checkin", "leave", "peers", "unlisten"):
         _presence(screen, op, data)
     elif op in ("send", "reply"):
         title = "Message queued" if op == "send" else "Reply queued"
