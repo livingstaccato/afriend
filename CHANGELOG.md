@@ -2,9 +2,34 @@
 
 ## Unreleased
 
-**macOS CI no longer blocks a release when GitHub has no machine.** GitHub's macOS arm64 pool often has none (actions/runner-images#15291): the job is cancelled after 15 minutes having run nothing. CI now runs macOS on `macos-26` (arm64) and `macos-26-intel`, and a new workflow re-runs jobs GitHub never started, up to 4 attempts. The release gate needs one macOS pool to pass the Seatbelt tests and accepts the other only if it passed or never started; a job that started and failed still blocks. Remove both workarounds once that issue is fixed; the Intel pool also ends at macOS 27.
+## 0.16.0
 
-**CI pins numbered runner images.** Every job names its image (`ubuntu-26.04`, `macos-26`, `windows-2025`) instead of a `-latest` label, so a GitHub image switch can no longer change the platform under test without a commit; a test refuses any `-latest` label. `make act-ci` maps `ubuntu-26.04` to the matching local image.
+**Chat with agents you already have open.** Send a question to one agent,
+ask several peers for separate critiques, or broadcast to a room. Replies
+stay in the thread. Task handoffs require acceptance, and peer feedback
+cannot satisfy an independent review gate. Rooms are local to one OS account.
+
+**See the conversation and the review together.** Run `afriend chat watch`
+for room broadcasts or add `--session ID` for your own messages. Add
+`--run RUN --details` to follow an independent cross-examination in the
+same terminal. Use `--no-motion` or `--plain` for a quieter view.
+
+**Choose when an agent can wake up.** Preview `afriend chat setup`, install
+with `--install`, then reload the host. Codex, Claude Code, OMP, Antigravity,
+OpenCode, Kimi and Pi support bounded notices. Pi and OpenCode need POSIX.
+Delivery starts manual. A notice can trigger a paid turn. Check receivers
+with `afriend doctor --chat` and use `--repair` or `--uninstall` on chat setup
+to maintain them.
+
+**CI checks both Mac architectures.** GitHub sometimes runs out of macOS
+runners. CI now tries both Apple silicon and Intel and retries jobs that
+never started, up to four attempts. A release needs a passing Seatbelt test
+on at least one pool. A failure on either pool still blocks publication if
+the job started. See [the runner availability issue](https://github.com/actions/runner-images/issues/15291).
+
+**CI uses named runner images.** Linux uses `ubuntu-26.04`, macOS uses
+`macos-26` and `macos-26-intel`, and Windows uses `windows-2025`. This
+keeps the test platform stable when GitHub changes its default images.
 
 ## 0.15.0
 

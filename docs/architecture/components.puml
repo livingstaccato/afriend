@@ -13,13 +13,9 @@
 ' - No `linetype ortho`: it detaches edge labels from their edges.
 
 ' Theme: colours sampled from docs/images/brand/afriend-logo-512.png.
-' Avenir Next and SF Mono ship with macOS and are absent from the CI runner,
-' which only checks that a source renders -- the committed PNG and SVG pair
-' is produced by `make diagrams` on a machine that has them.
-
 skinparam backgroundColor #FFFFFF
-skinparam defaultFontName "Avenir Next"
-skinparam defaultMonospacedFontName "SF Mono"
+skinparam defaultFontName "SansSerif"
+skinparam defaultMonospacedFontName "Monospaced"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam ArrowColor #6E8288
@@ -46,14 +42,14 @@ skinparam PackageFontColor #4F7981
 skinparam PackageFontSize 13
 skinparam PackageFontStyle bold
 skinparam nodesep 30
-skinparam ranksep 60
+skinparam ranksep 35
 skinparam RectangleBackgroundColor #F1F8F8
 skinparam RectangleBorderColor #4F7981
 skinparam RectangleFontSize 12
 skinparam RectangleFontColor #2D424E
-left to right direction
+top to bottom direction
 
-title afriend — module architecture
+title Where afriend handles a request
 
 rectangle ENTRY [
 <color:#4F7981><b>Entry & commands</b></color>
@@ -64,6 +60,7 @@ rectangle ENTRY [
 | resume.py · runmeta*.py · checkpoint.py | halt state, resume |
 | doctor · status · plan · export · runs | readiness, status, plans, export, pruning |
 | init · providers · profiles · context | setup and user policy |
+| commands/chat.py · chatargs.py | chat commands and session routing |
 ]
 
 rectangle ROSTER [
@@ -104,16 +101,25 @@ rectangle RECORD [
 | report.py | report.md, model provenance |
 ]
 
-database "bundled assets/\n<size:11>adapters · lenses · skills</size>" as ASSETS #F6E7C8
-cloud "reviewers\n<size:11>spawned: claude · codex · kimi · omp</size>\n<size:11>agy · opencode · pi</size>\n<size:11>HTTP: Ollama</size>" as FRIENDS #D9E8D5
-database "git repository\n<size:11>snapshots, worktrees</size>" as REPO #F6E7C8
+rectangle CHAT [
+<color:#4F7981><b>Open sessions</b></color>
+----
+<#F1F8F8,#C5D8DD>|= module |= role |
+| chat/setup · chat/diagnostics | install and check receivers |
+| chat/service · chat/store | local SQLite inboxes and handoffs |
+| chat/reviews | private advisory reviews |
+| chat/delivery · chat/codex_mcp | bounded notices and thread binding |
+| chatwatch · chat/timeline | show messages and selected runs |
+]
+
+ENTRY -> CHAT : chat
+database "bundled assets/\nadapters · lenses · skills · receivers" as ASSETS #F6E7C8
+cloud "reviewers\nspawned: claude · codex · kimi · omp\nagy · opencode · pi\nHTTP: Ollama" as FRIENDS #D9E8D5
+database "git repository\nsnapshots, worktrees" as REPO #F6E7C8
 
 ENTRY --> ROSTER : CLI arguments,\nresolve model provenance
 ROSTER --> EXEC : argv, grants,\nsandbox policy
 EXEC --> RECORD : raw output,\nverdicts
-' Single-dash arrows keep a node in its source's column (same rank in a
-' left-to-right layout), so each external system sits under the layer
-' that uses it instead of starting a column of its own.
 ROSTER .> ASSETS
 EXEC .> REPO
 EXEC -> FRIENDS

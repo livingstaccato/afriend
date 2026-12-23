@@ -308,6 +308,7 @@ def _prepare_run_context(
         repository_scope_mode=repository_scope_mode,
         required=resume_meta is None,
     )
+    setup.reporter.watch_command(run_id, store.root if args.out else None)
     warning_seen = warn_doc_scope(artifact, downgrades, False)
 
     # The ceilings, shared across every iteration of a `loop`.

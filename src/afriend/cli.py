@@ -16,7 +16,9 @@ several of which reach into cli.py's namespace directly (e.g.
 
 import sys
 
+from .chatargs import parse_chat
 from .cliargs import _specs_from_flags, build_parser
+from .commands.chat import cmd_chat
 from .commands.context import cmd_context
 from .commands.doctor import cmd_doctor
 
@@ -62,6 +64,7 @@ __all__ = [
     "_stderr_tail",
     "available_lenses",
     "build_parser",
+    "cmd_chat",
     "cmd_context",
     "cmd_doctor",
     "cmd_export",
@@ -81,12 +84,16 @@ __all__ = [
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    argv = argv if argv is not None else sys.argv[1:]
+    command = next((arg for arg in argv if not arg.startswith("-")), None)
+    args = parse_chat(parser, argv) if command == "chat" else parser.parse_args(argv)
     if args.command is not None and args.home_json:
         parser.error("--json before a command is for bare `afriend`; put it after the command")
     try:
         if args.command is None:
             return cmd_home(args)
+        if args.command == "chat":
+            return cmd_chat(args)
         if args.command == "run":
             return cmd_run(args)
         if args.command == "init":

@@ -7,12 +7,30 @@ the README is mirrored.
 
 | Diagram | Source | What it answers |
 |---|---|---|
-| Module architecture | [`components.puml`](components.puml) | Which module owns scope warnings, resolver-safe confinement, and the rest of a run's boundaries |
-| Run flow | [`run-flow.puml`](run-flow.puml) | How `afriend run` resolves automatic artifact-derived or explicit `--repo` context, records Git-blob binding or an independently frozen artifact, admits providers, applies scoped authority, preserves resolver access under Linux confinement, stages harnesses, dispatches a report fan-out, and records downgrades |
-| Claim lifecycle | [`claim-lifecycle.puml`](claim-lifecycle.puml) | How two friends finding the same defect become one corroborated claim without losing either attribution |
-| Cross-examination states | [`crossexam-states.puml`](crossexam-states.puml) | The eight states a claim can reach under `--mode crossexam`, which are terminal, and which need a human |
-| The gate loop | [`gate-workflow.puml`](gate-workflow.puml) | How `--mode gate` and `afriend resolve` fit together, and the two things a resolution can be refused for |
-| Skill routing | [`skill-routing.puml`](skill-routing.puml) | How the host-session resolver invokes the CLI composer and creates a deterministic, content-bound composite + manifest; the `review` preflight precedes dispatch, and the normal run then creates the snapshot and frozen artifacts/resume path before lifecycle events and read-only status |
+| [Open sessions](chat-delivery.svg) | [Source](chat-delivery.puml) | How does an idle agent get a question, and what can a watcher see? |
+| [Module architecture](components.svg) | [Source](components.puml) | Which code handles chat, runs, isolation and reports? |
+| [Skill selection](skill-routing.svg) | [Source](skill-routing.puml) | When should I choose chat, review, status, configure or resolve? |
+| [Run flow](run-flow.svg) | [Source](run-flow.puml) | What can a reviewer read, and when will a run stop before dispatch? |
+| [Claim lifecycle](claim-lifecycle.svg) | [Source](claim-lifecycle.puml) | How do two reports of the same defect keep both authors? |
+| [Cross-examination](crossexam-states.svg) | [Source](crossexam-states.puml) | What happens when reviewers disagree or nobody can judge a claim? |
+| [Gate workflow](gate-workflow.svg) | [Source](gate-workflow.puml) | Which findings need a decision, and how do I record it? |
+
+## Following a review
+
+Preflight precedes dispatch. Confirm the artifact or combined evidence,
+the repository access and the reviewers. The normal run then creates the
+snapshot and frozen artifacts/resume path shown in the diagram.
+Resuming uses those saved files,
+even if the original plan or diff has changed. Follow `events.jsonl` with
+`afriend status RUN --watch` to see which reviewers are still working.
+
+## Reading the chat diagram
+
+A room belongs to a local OS account. Notices carry the message ID and kind.
+The recipient retrieves the body and decides whether the user authorized a
+reply. Reading a message, acknowledging it and agreeing to a task are separate
+actions. The watcher can show selected review runs alongside chat. The run
+ledger stays independent of peer advice.
 
 ## Regenerating
 
@@ -20,7 +38,7 @@ the README is mirrored.
 make diagrams
 ```
 
-Requires `plantuml` and `graphviz`:
+Use Graphviz and the PlantUML version pinned in `ci/install_plantuml.sh`. An older system package can reject valid activity diagrams. For a local installation on macOS, start with
 
 ```bash
 brew install plantuml graphviz

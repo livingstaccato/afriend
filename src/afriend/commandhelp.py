@@ -4,8 +4,19 @@
 the two cannot drift apart.
 """
 
+import argparse
+from typing import Any
+
+
+def _command(sub: Any, name: str) -> argparse.ArgumentParser:
+    """Always register a top-level command with its shared help text."""
+    parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
+    return parser
+
+
 COMMAND_HELP: dict[str, str] = {
     "run": "review a file (modes: report, crossexam, gate, loop)",
+    "chat": "message open local sessions, hand off work and ask for peer reviews",
     "status": "show a run's progress and findings",
     "export": "code-review-friendly JSON for a PR/MR",
     "resolve": "answer a gate run's claims",

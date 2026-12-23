@@ -1,0 +1,206 @@
+"""Offline receiver tests. No host configuration or credentials needed."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+from chat_support import local
+import pytest
+
+from afriend.chat import codex_mcp, delivery, setup
+from afriend.chat.common import ChatError
+from afriend.cli import main
+
+
+def test_stdio_discovery_does_not_create_membership(tmp_path):
+    payload = [
+        {"id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"method": "notifications/initialized"},
+        {"id": 1, "method": "tools/list"},
+        {
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "afriend_chat", "arguments": {"action": "join"}},
+        },
+        {"id": 3, "method": "unknown"},
+    ]
+    state = tmp_path / "state"
+    proc = subprocess.run(
+        [sys.executable, "-m", "afriend", "chat", "mcp"],
+        input="".join(json.dumps(obj) + "\n" for obj in payload),
+        text=True,
+        capture_output=True,
+        env=dict(os.environ, XDG_STATE_HOME=str(state)),
+        timeout=10,
+        check=True,
+    )
+    init, listing, error, unsupported = map(json.loads, proc.stdout.splitlines())
+    assert init["result"]["capabilities"] == {"tools": {}}
+    assert listing["result"]["tools"][0]["name"] == "afriend_chat"
+    assert error["result"]["isError"]
+    assert unsupported["error"]["code"] == -32601
+    assert not (state / "afriend").exists()
+
+
+def test_mcp_binds_each_thread_and_queues_only_metadata(tmp_path, monkeypatch):
+    receiver = codex_mcp.Receiver(tmp_path / "state")
+    first, second = str(uuid4()), str(uuid4())
+    monkeypatch.setenv("CODEX_THREAD_ID", second)
+    monkeypatch.setattr(delivery, "safe_which", lambda _: "/bin/codex")
+    sent = []
+
+    def queue(argv, **kwargs):
+        sent.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(delivery.subprocess, "run", queue)
+
+    def call(thread, action, **kw):
+        return receiver.call(
+            {
+                "_meta": {"threadId": thread},
+                "name": "afriend_chat",
+                "arguments": dict(action=action, **kw),
+            }
+        )
+
+    try:
+        a = call(first, "join", room="test", name="first")["session"]
+        with pytest.raises(ChatError, match="Join"):
+            call(second, "inbox")
+        b = call(second, "join", room="test", name="second")["session"]
+        for bad in [
+            {"session": b},
+            {"threadId": second},
+            {"timeout": True},
+            {"limit": 0},
+            {"interval_ms": 99},
+        ]:
+            with pytest.raises(ChatError):
+                call(first, "listen", **bad)
+        call(first, "listen", **{"from": b}, interval_ms=100, timeout=30)
+        assert call(first, "checkin")["connected"]
+        msg = call(second, "send", to=[a], body="secret text")["message"]
+        end = time.monotonic() + 25
+        while call(first, "checkin")["connected"]:
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        assert len(sent) == 1
+        assert sent[0][2:4] == ["--thread", first]
+        assert msg in sent[0][-1] and "secret" not in sent[0][-1]
+        assert call(first, "inbox")["items"][0]["body"] == "secret text"
+        assert call(first, "ack", message=msg)["acked"]
+        call(first, "leave")
+        assert call(second, "checkin")["session"] == b
+    finally:
+        receiver.close()
+
+
+def test_agy_requires_host_id_and_correct_membership(tmp_path, monkeypatch, capsys):
+    call = local(tmp_path)
+    now = int(time.time())
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("codex", "agy")]
+    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    monkeypatch.setattr(delivery, "safe_which", lambda name: "/bin/" + name)
+    args = ["chat", "listen", "--via", "agy", "--json", "--session"]
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "mistake")
+    assert main([*args, b]) == 1
+    target = str(uuid4())
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", target)
+    assert main([*args, a]) == 1
+
+    def send(argv, **kwargs):
+        assert argv[:-1] == ["/bin/agentapi", "send-message", target]
+        assert mid in argv[-1] and "private" not in argv[-1]
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(delivery.subprocess, "run", send)
+    assert main([*args, b]) == 0
+    assert "private" not in capsys.readouterr().out
+
+
+@pytest.mark.posix_only(reason="Extension handshake uses POSIX pipes")
+@pytest.mark.parametrize("host", ["opencode", "pi"])
+def test_extension_confirmation_only_after_acceptance(tmp_path, host):
+    call = local(tmp_path)
+    now = int(time.time())
+    a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("agy", host)]
+    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    for valid in (False, True):
+        with subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "afriend",
+                "chat",
+                "listen",
+                "--via",
+                host,
+                "--session",
+                b,
+                "--timeout",
+                "30",
+                "--json",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env=dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state")),
+        ) as proc:
+            try:
+                assert json.loads(proc.stdout.readline()) == {"ready": True}
+                item = json.loads(proc.stdout.readline())
+                assert item["message"] == mid and "private" not in item["notice"]
+                proc.communicate((mid if valid else "wrong") + "\n", timeout=8)
+                assert proc.returncode == int(not valid)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    assert call("inbox", b, now=now)["items"][0]["message"] == mid
+    worker = delivery.Listener(tmp_path / "state", b, host)
+    worker.start(now)
+    assert worker.next_notice(now) is None
+    worker.close()
+
+
+@pytest.mark.posix_only(reason="POSIX extension installation")
+def test_setup_previews_installs_and_respects_user_changes(tmp_path, monkeypatch):
+    exe = tmp_path / 'a "quote" and spaces' / "afriend"
+    exe.parent.mkdir()
+    exe.touch()
+    monkeypatch.setattr(sys, "argv", [str(exe)])
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi"))
+    monkeypatch.setattr(setup, "safe_which", lambda name: "/bin/" + name)
+
+    def status(install):
+        return setup.setup(["pi"], install)["receivers"][0]["status"]
+
+    path = tmp_path / "pi/extensions/afriend.ts"
+    assert status(False) == "missing" and not path.parent.exists()
+    assert status(True) == "installed"
+    assert json.dumps(str(exe)) in path.read_text()
+    assert status(True) == "ready"
+    path.write_bytes(setup._managed(b"older", False))
+    assert status(False) == "outdated"
+    assert status(True) == "updated"
+    path.write_text("custom")
+    assert status(True) == "conflict" and path.read_text() == "custom"
+    path.unlink()
+    path.symlink_to(exe)
+    assert status(True) == "unavailable" and not exe.read_bytes()
+
+
+def test_codex_setup_refuses_to_replace_other_server(monkeypatch):
+    def run(argv, **kwargs):
+        assert argv[2] == "get"
+        return subprocess.CompletedProcess(
+            argv, 0, stdout=json.dumps({"enabled": True, "transport": {"command": "other"}})
+        )
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    assert setup._codex("/bin/codex", Path("/bin/afriend"), True) == "conflict"

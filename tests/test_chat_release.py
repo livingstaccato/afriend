@@ -1,0 +1,307 @@
+"""Release checks for local receivers, including chat-only installations."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import subprocess
+import sys
+import time
+
+from chat_support import local
+import pytest
+
+from afriend.chat import diagnostics, setup
+from afriend.chat.common import NOTICE_HOSTS, ChatError
+from afriend.chat.delivery import Listener
+from afriend.cli import main
+
+
+def test_parallel_duplicate_names_have_independent_threads_and_retries(tmp_path):
+    call = local(tmp_path)
+    owner = call("join", room="review", name="owner")["session"]
+
+    def join(_):
+        return call("join", room="review", name="worker", harness="pi")["session"]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        workers = list(pool.map(join, range(12)))
+        assert len(set(workers)) == 12
+        with pytest.raises(ChatError, match="More than one"):
+            call("send", owner, to=["worker"], body="draft")
+
+        def exchange(worker):
+            mid = call("send", owner, to=[worker], body="question", key=worker)["message"]
+            answer = call("reply", worker, message=mid, body=worker, key="one")["message"]
+            call("ack", worker, message=mid)
+            return mid, answer
+
+        pairs = list(pool.map(exchange, workers))
+        assert list(pool.map(exchange, workers)) == pairs
+    assert len({m for m, _ in pairs}) == 12
+    items = call("inbox", owner)["items"]
+    assert {(item["sender"], item["parent"], item["message"]) for item in items} == {
+        (w, *pair) for w, pair in zip(workers, pairs, strict=True)
+    }
+    assert all(not call("inbox", w)["items"] for w in workers)
+
+
+def test_listener_restart_filters_pending_replies_and_keeps_cancellation(tmp_path):
+    call = local(tmp_path)
+    state = tmp_path / "state"
+    source, target, other = [
+        call("join", room="test", name=name)["session"] for name in ("source", "target", "other")
+    ]
+    original = Listener(state, target, "stdout", source)
+    original.start(1000)
+    call("send", other, to=[target], body="unrelated")
+    mid = call("send", source, to=[target], body="first")["message"]
+    assert original.next_notice(1000)["message"] == mid
+    restarted = Listener(state, target, "stdout", source)
+    restarted.start(1020)
+    original.close()
+    assert restarted.next_notice(1020)["message"] == mid
+    restarted.delivered(mid)
+    assert restarted.next_notice(1020) is None
+    call("unlisten", target, now=1021)
+    call("send", source, to=[target], body="later", now=1022)
+    assert restarted.next_notice(1022) is None and restarted.stopped
+    assert len(call("inbox", target, now=1022)["items"]) == 3
+
+
+def test_receiver_counts_exclude_stale_leases_and_show_last_check(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    call = local(tmp_path)
+    monkeypatch.setattr(
+        diagnostics, "setup", lambda *_: dict(receivers=[dict(host="pi", status="ready")])
+    )
+
+    def report():
+        return diagnostics.inspect(state, ["pi"])[0]
+
+    assert report()["connected"] == 0 and report()["last_check"] is None
+    assert not state.exists()
+    diagnostics.record(state, "pi", True)
+    now = int(time.time())
+    workers = []
+    for i in range(3):
+        sid = call("join", room="room", name="agent", harness="pi", now=now)["session"]
+        listener = Listener(state, sid, "pi")
+        listener.start(now - 30 if i == 0 else now)
+        workers.append(listener)
+    data = report()
+    assert data["configured"] and data["connected"] == 2 and data["last_check"]["passed"]
+    assert sid not in json.dumps(data)
+    for worker in workers:
+        worker.close()
+    diagnostics.record(state, "pi", False)
+    assert report()["connected"] == 0 and not report()["last_check"]["passed"]
+    monkeypatch.setattr(diagnostics, "__version__", "next")
+    assert report()["last_check"] is None
+
+
+@pytest.mark.posix_only(reason="Pi and OpenCode install POSIX extensions")
+def test_full_receiver_lifecycle_with_isolated_homes(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for k in (
+        "PI_CODING_AGENT_DIR",
+        "XDG_CONFIG_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "KIMI_CODE_HOME",
+        "CODEX_HOME",
+    ):
+        monkeypatch.delenv(k, raising=False)
+    exe = tmp_path / "afriend"
+    exe.touch()
+    monkeypatch.setattr(sys, "argv", [str(exe)])
+    monkeypatch.setattr(setup, "safe_which", lambda host: "/bin/" + host)
+    monkeypatch.setattr(setup, "_plugins", lambda hosts: {})
+    monkeypatch.setattr(setup, "_codex", lambda *a, **k: "ready")
+
+    def run(*options, ok=True):
+        assert main(["chat", "setup", *options, "--json"]) == int(not ok)
+        out = json.loads(capsys.readouterr().out)
+        assert out["ok"] == ok
+        return out["data"]["receivers"]
+
+    assert {row["host"] for row in run()} == set(NOTICE_HOSTS)
+    assert not list(home.iterdir())
+    run("--install")
+    assert len(list(home.rglob("SKILL.md"))) == 7
+    assert all(row["status"] == "ready" for row in run())
+    target = home / ".pi/agent/extensions/afriend.ts"
+    target.write_text("custom")
+    run("--repair", "--host", "pi", ok=False)
+    run("--uninstall", ok=False)
+    assert not list(home.rglob("SKILL.md"))
+    assert target.read_text() == "custom"
+    target.unlink()
+    run("--repair", "--host", "pi")
+    assert target.exists() and len(list(home.rglob("SKILL.md"))) == 1
+
+
+def test_moved_codex_repair_respects_custom_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    old, new = (tmp_path / "old/afriend", tmp_path / "new/afriend")
+    config = tmp_path / "config.toml"
+    server = {"command": str(old), "args": ["chat", "mcp"]}
+    commands = []
+
+    def run(argv, **kwargs):
+        commands.append(argv[2])
+        if argv[2] == "add":
+            server["command"] = argv[-3]
+        return subprocess.CompletedProcess(
+            argv, 0, stdout=json.dumps(dict(enabled=True, transport=server))
+        )
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    base = f'[mcp_servers.afriend-chat]\ncommand = {json.dumps(str(old))}\nargs = ["chat","mcp"]\n'
+    config.write_text(base + "startup_timeout_sec = 10\n")
+    assert setup._codex("codex", new, True, repair=True) == "conflict"
+    assert setup._codex("codex", new, False, uninstall=True) == "conflict"
+    config.write_text(base)
+    assert setup._codex("codex", new, True) == "moved"
+    assert set(commands) == {"get"}
+    assert setup._codex("codex", new, True, repair=True) == "installed"
+    assert server["command"] == str(new)
+
+
+def test_mcp_restart_resumes_open_inbox_and_closed_members_can_rejoin(tmp_path):
+    from uuid import uuid4
+
+    from afriend.chat.codex_mcp import Receiver
+
+    state = tmp_path / "state"
+    receiver = Receiver(state)
+    thread = str(uuid4())
+
+    def request(action, **kw):
+        return receiver.call(
+            dict(
+                name="afriend_chat",
+                _meta=dict(threadId=thread),
+                arguments=dict(action=action, **kw),
+            )
+        )
+
+    mid = request("join", room="one", name="runner")["session"]
+    call = local(tmp_path)
+    now = int(time.time())
+    source = call("join", room="one", now=now)["session"]
+    mail = call("send", source, to=[mid], body="preserved", now=now)
+    offer = call("offer", source, to=[mid], body="review it", now=now)
+    receiver.close()
+    receiver = Receiver(state)
+    assert request("checkin")["session"] == mid
+    assert request("join", room="one", name="runner")["session"] == mid
+    assert request("inbox")["items"][0]["message"] == mail["message"]
+    assert request("accept", request=offer["request"])["state"] == "active"
+    with pytest.raises(ChatError, match="leave"):
+        request("join", room="two")
+    call("leave", mid, now=now)
+    assert request("join", room="two")["session"] != mid
+    receiver.close()
+
+
+@pytest.mark.parametrize("host", ["pi", "opencode"])
+def test_extension_binding_survives_stop_and_rejects_another_conversation(tmp_path, host):
+    call = local(tmp_path)
+    first, second = [call("join", room="one", harness=host)["session"] for _ in range(2)]
+
+    def listen(sid, conversation):
+        worker = Listener(tmp_path / "state", sid, host, conversation=conversation)
+        worker.start(1000)
+        worker.close()
+
+    listen(first, "thread-one")
+    listen(first, "thread-one")
+    with pytest.raises(ChatError, match="conversation"):
+        listen(first, "thread-two")
+    with pytest.raises(ChatError, match="conversation"):
+        listen(second, "thread-one")
+    call("leave", first)
+    listen(second, "thread-one")
+
+
+def test_slow_send_renews_lease_and_retries_only_the_receipt(tmp_path, monkeypatch):
+    from afriend.chat import delivery
+
+    call = local(tmp_path)
+    now = int(time.time())
+    source, target = [call("join", room="one", now=now)["session"] for _ in range(2)]
+    item = call("send", source, to=[target], body="test", now=now)
+    worker = Listener(tmp_path / "state", target, "stdout")
+    worker.start(now - 8)
+    assert worker.next_notice(now)["message"] == item["message"]
+    assert call("checkin", target, now=now + 16)["connected"]
+    marks = []
+    sent = []
+    deliver = worker.delivered
+
+    def mark(mid):
+        marks.append(mid)
+        if len(marks) == 1:
+            raise ChatError("busy", "contended", retryable=True)
+        deliver(mid)
+
+    monkeypatch.setattr(worker, "delivered", mark)
+    monkeypatch.setattr(delivery, "_send", lambda *a: sent.append(a[0]["message"]))
+    delivery._pump(worker, None, time.monotonic() + 15, 1, 100, False, "")
+    assert marks == [item["message"]] * 2
+    assert sent == [item["message"]]
+
+
+def test_queue_timeout_keeps_unread_mail_and_records_error(tmp_path, monkeypatch):
+    from afriend.chat import delivery
+
+    call = local(tmp_path)
+    now = int(time.time())
+    source, target = [call("join", room="one", now=now)["session"] for _ in range(2)]
+    item = call("send", source, to=[target], body="test", now=now)
+    worker = Listener(tmp_path / "state", target, "stdout")
+    worker.start(now)
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("queue", 8)
+
+    monkeypatch.setattr(delivery.subprocess, "run", timeout)
+    with pytest.raises(ChatError, match="queue failed"):
+        delivery._pump(worker, ("queue",), time.monotonic() + 15, 1, 100, False, "")
+    assert call("checkin", target, now=now)["delivery_reason"] == "delivery_failed"
+    assert call("inbox", target, now=now)["items"][0]["message"] == item["message"]
+    worker.start(now)
+    assert call("checkin", target, now=now)["delivery_reason"] is None
+    worker.close()
+
+
+def test_mcp_ping_can_overtake_a_wait(tmp_path, monkeypatch):
+    import threading
+
+    from afriend.chat import codex_mcp
+
+    ping = threading.Event()
+    entered = threading.Event()
+    returned = threading.Event()
+
+    def respond(receiver, request):
+        if request["id"] == 1:
+            entered.set()
+            assert ping.wait(3)
+            returned.set()
+        else:
+            assert entered.wait(3)
+            ping.set()
+        return dict(id=request["id"])
+
+    def lines():
+        yield b'{"id":1,"method":"tools/call","params":{"arguments":{"action":"wait"}}}\n'
+        yield b'{"id":2,"method":"ping"}\n'
+        assert returned.wait(3)
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(codex_mcp, "response", respond)
+    monkeypatch.setattr(codex_mcp, "sys", SimpleNamespace(stdin=SimpleNamespace(buffer=lines())))
+    codex_mcp.serve(tmp_path / "state")
+    assert ping.is_set() and returned.is_set()

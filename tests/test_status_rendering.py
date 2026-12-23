@@ -131,3 +131,167 @@ def test_watch_reports_unavailable_events_and_returns(tmp_path, capsys, state):
     _run(root, state=state, events=False)
     assert status.cmd_status(_args("run-status", out=root, watch=True)) == 0
     assert "live events unavailable" in capsys.readouterr().err
+
+
+def test_watch_details_replays_complete_ledger_once_with_quoted_text(tmp_path, capsys):
+    from afriend.cli import main
+
+    root = tmp_path / "runs"
+    run = _run(root)
+    ledger = run / "claims.jsonl"
+    verdict = {
+        "type": "verdict",
+        "claim_id": "c-0001@1",
+        "judge": "other/ops",
+        "round": 2,
+        "verdict": "upheld",
+        "confidence": "high",
+        "evidence_assessment": "supported",
+        "reasoning": "Confirmed\n\033[2Jbad\u202e",
+        "counter_evidence": None,
+        "amended_claim": None,
+    }
+    with ledger.open("a") as out:
+        print(json.dumps(verdict), file=out)
+    events = run / "events.jsonl"
+    start, finish = events.read_text().splitlines()
+    completed = _event("round_finished", {"round": 1, "status": "completed"})
+    events.write_text("\n".join([start, finish, start, completed, finish]) + "\n")
+    args = ["status", run.name, "--out", str(root), "--watch"]
+    assert main(args) == 0
+    captured = capsys.readouterr()
+    assert not captured.err
+    assert "Missing check" not in captured.out
+    assert main([*args, "--details"]) == 0
+    output = capsys.readouterr().err
+    assert output.count("inspect_report") == 1
+    assert output.count("Missing check") == output.count("Confirmed") == 1
+    assert (
+        output.index("Missing check") < output.index("other/ops") < output.index("inspect_report")
+    )
+    assert "upheld" in output and "missing check" not in output
+    assert "\033" not in output and "\u202e" not in output
+    assert main([*args, "--details", "--json"]) == 2
+
+
+def test_watch_details_idle_tick_finishes_partial_append(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from afriend.cli import main
+
+    root = tmp_path / "runs"
+    run = _run(root, state="running", events=False)
+    ledger = run / "claims.jsonl"
+    claim = ledger.read_bytes()
+    ledger.write_bytes(claim[:36])
+    events = run / "events.jsonl"
+    start = _event("run_started", {"mode": "report", "profile": "quick", "status": "started"})
+    finish = _event("run_finished", {"status": "completed", "next_action": "inspect_report"})
+    events.write_text(start + "\n")
+    taps = []
+
+    def advance(seconds):
+        taps.append(seconds)
+        if len(taps) == 1:
+            ledger.write_bytes(claim)
+        else:
+            assert len(taps) == 2
+            assert "Missing check" in capsys.readouterr().err
+            events.write_text(start + "\n" + finish + "\n")
+
+    child = _hold_lock_in_child(run)
+    try:
+        monkeypatch.setattr(status, "time", SimpleNamespace(sleep=advance))
+        assert main(["status", run.name, "--out", str(root), "--watch", "--details"]) == 0
+    finally:
+        child.communicate(input="", timeout=10)
+    tail = capsys.readouterr().err
+    assert "Missing check" not in tail and "inspect_report" in tail
+
+
+def test_interrupted_watch_recovers_complete_claims_once(tmp_path, monkeypatch, capsys):
+    from afriend import reviewwatch
+
+    root = tmp_path / "runs"
+    run = _run(root, state="running", events=False)
+    start = _event("run_started", {"mode": "report", "profile": "quick", "status": "started"})
+    (run / "events.jsonl").write_text(start + "\n")
+    args = _args(run.name, out=root, watch=True)
+    args.details = True
+    ledger = run / "claims.jsonl"
+    records = ledger.read_bytes() + b'{"type":'
+    ledger.write_bytes(records)
+    assert status.cmd_status(args) == 1
+    assert capsys.readouterr().err.count("Missing check") == 1
+
+    def die(**kwargs):
+        ledger.write_bytes(records)
+        return False
+
+    ledger.write_bytes(b"")
+    monkeypatch.setattr(status, "_writer_alive", lambda *a, **k: True)
+    monkeypatch.setattr(reviewwatch, "_writer_alive", lambda *a, **k: die())
+    assert status.cmd_status(args) == 1
+    output = capsys.readouterr().err
+    assert output.count("Missing check") == 1 and "without run_finished" in output
+
+
+def test_terminal_watch_timer_and_no_color_heartbeat(tmp_path, monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    from afriend import reviewwatch
+
+    stream = io.StringIO()
+    monkeypatch.setattr(stream, "isatty", lambda: True)
+    monkeypatch.setattr("sys.stderr", stream)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    clock = [0.0]
+    monkeypatch.setattr(
+        reviewwatch, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0])
+    )
+    view = reviewwatch.ReviewWatch(tmp_path, root=tmp_path, details=False)
+    view.tick()
+    view.clear()
+    text = stream.getvalue()
+    assert "38;2;" in text and "LIVE" in text and text.endswith("\r\033[K")
+    monkeypatch.setenv("NO_COLOR", "1")
+    view = reviewwatch.ReviewWatch(tmp_path, root=tmp_path, details=False)
+    clock[0] = 14.99
+    view.tick()
+    assert stream.getvalue() == text
+    clock[0] = 15
+    view.tick()
+    plain = stream.getvalue()[len(text) :]
+    assert "last event 15s ago" in plain and "\033" not in plain
+
+
+def test_judging_queue_visible_before_first_verdict(tmp_path, capsys):
+    from afriend.progress import Progress
+    from afriend.runstore import RunStore
+
+    root = tmp_path / "runs"
+    store = RunStore(root, "run-status")
+    progress = Progress(event_writer=store.events_writer(), enabled=False)
+    progress.run_started("crossexam", "quick", "doc")
+    progress.round_started(2, "judging", ["a", "b"])
+    progress.friend_dispatched("b", 30, provider="fake", lens="ops", round_no=2)
+    child = _hold_lock_in_child(store.run_dir)
+    try:
+        summary = status.summarize(store.run_dir, root=root)
+        assert summary["rounds"]["current"] == 2
+        assert [r["status"] for r in summary["friends"]["rows"]] == ["waiting", "judging"]
+    finally:
+        child.communicate(input="", timeout=10)
+    progress.friend_finished("b", "answered")
+    progress.friend_dispatched("a", 30, provider="fake", round_no=2)
+    progress.friend_finished("a", "answered")
+    progress.round_finished(2, "done")
+    progress.run_finished("completed", "inspect_report", duration_s=2)
+    args = _args("run-status", out=root, watch=True)
+    args.details = True
+    assert status.cmd_status(args) == 0
+    feed = capsys.readouterr().err
+    assert "ops  ·  b  judging" in feed
+    assert feed.index("b  waiting") < feed.index("b  judging") < feed.index("b  succeeded")

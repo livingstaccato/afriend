@@ -15,7 +15,8 @@ from .ceilings import (
     DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_WALL_CLOCK_S,
 )
-from .commandhelp import COMMAND_HELP
+from .chatargs import configure_chat
+from .commandhelp import _command
 from .errors import UsageError
 from .ids import validate_friend_name
 from .presets import PRESETS
@@ -101,19 +102,14 @@ class _AfArgumentParser(argparse.ArgumentParser):
             error = _resolve_form_error(parsed)
             if error is not None:
                 self.error(error)
-        if (
-            getattr(parsed, "command", None) == "context"
-            and getattr(parsed, "context_command", None) == "set"
-            and all(
-                getattr(parsed, name, None) is None
-                for name in ("enabled", "sources", "automatic_combine", "ambiguity")
-            )
+        if parsed.command != "context":
+            return parsed
+        settings = ("enabled", "sources", "automatic_combine", "ambiguity")
+        if parsed.context_command == "set" and all(
+            getattr(parsed, k, None) is None for k in settings
         ):
             self.error("context set requires at least one setting")
-        if (
-            getattr(parsed, "command", None) == "context"
-            and getattr(parsed, "context_command", None) == "compose"
-        ):
+        if parsed.context_command == "compose":
             if not parsed.plan and not parsed.review:
                 self.error("context compose requires at least one --plan or --review")
             if not parsed.worktree_diff and not parsed.ranges:
@@ -489,6 +485,11 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
 
 
 def _configure_doctor_parser(doctor_p: argparse.ArgumentParser) -> None:
+    doctor_p.add_argument(
+        "--chat",
+        action="store_true",
+        help="inspect receiver setup, listener counts and last live checks",
+    )
     doctor_p.add_argument("--json", action="store_true", help="machine-readable output")
     doctor_p.add_argument(
         "--gc",
@@ -518,8 +519,9 @@ def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
     status_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
     status_p.add_argument("--out", default=None, help="run root, if not the default")
     status_p.add_argument("--json", action="store_true", help="machine-readable output")
+    status_p.add_argument("--watch", action="store_true", help="follow live review progress")
     status_p.add_argument(
-        "--watch", action="store_true", help="follow lifecycle events until finished"
+        "--details", action="store_true", help="with --watch, replay and follow claims and verdicts"
     )
 
 
@@ -694,11 +696,6 @@ def _configure_skills_parser(skills_p: argparse.ArgumentParser) -> None:
     update_p.add_argument("--json", action="store_true", help="machine-readable output")
 
 
-def _command(sub: Any, name: str) -> argparse.ArgumentParser:
-    parser: argparse.ArgumentParser = sub.add_parser(name, help=COMMAND_HELP[name])
-    return parser
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = _AfArgumentParser(prog="afriend")
     parser.add_argument("--version", action="version", version=f"afriend {__version__}")
@@ -708,6 +705,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     _configure_run_parser(_command(sub, "run"))
+    configure_chat(_command(sub, "chat"))
     _configure_resolve_parser(_command(sub, "resolve"))
     _configure_init_parser(_command(sub, "init"))
     _configure_doctor_parser(_command(sub, "doctor"))

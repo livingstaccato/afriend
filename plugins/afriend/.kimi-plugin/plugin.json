@@ -1,7 +1,7 @@
 {
   "name": "afriend",
-  "version": "0.15.0",
-  "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory. On Windows, pass --host-provider kimi.",
+  "version": "0.16.0",
+  "description": "Chat with open sessions and cross-examine artifacts with agent CLIs. Peer feedback and host self-review are advisory. On Windows, pass --host-provider kimi.",
   "author": {
     "name": "Tim Perkins",
     "url": "https://github.com/livingstaccato"

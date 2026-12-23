@@ -6,6 +6,7 @@ Split out of cli.py.
 
 import argparse
 import contextlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ from .. import (
 )
 from ..adapters import Adapter, Capability, FriendSpec, build_argv, load_adapters
 from ..authority import AuthorityPolicy, enforce
+from ..chat.common import NOTICE_HOSTS
 from ..claimschema import schema_path
 from ..cliargs import build_parser
 from ..errors import AfError
@@ -388,10 +390,20 @@ def survey(args: argparse.Namespace) -> dict[str, Any]:
     authority_policy = _table_policy(registry, policy, args)
     host = detect_host(os.environ)
     include_self = effective_host_inclusion(host)
+    # Record only executable lookups that readiness actually authorizes.
+    # A separate pass would probe disabled and policy-blocked providers.
+    discovered: set[str] = set()
+
+    def locate(binary: str) -> str | None:
+        path = execresolve.safe_which(binary)
+        if path:
+            discovered.add(binary)
+        return path
+
     readiness = assess_all(
         registry,
         policy,
-        which=execresolve.safe_which,
+        which=locate,
         include_self=include_self,
         authority_policy=authority_policy,
     )
@@ -421,6 +433,7 @@ def survey(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "host": host,
         "friends": rows,
+        "chat_hosts": [name for name in NOTICE_HOSTS if name in discovered],
         "usable": usable,
         "host_only_fallback": host_only,
         "host_only_fallback_blocked": host_only_blocked,
@@ -447,6 +460,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # Asks each host harness which afriend skills it loads (`afriend skills`);
     # None when AFRIEND_SKILLS_CHECK=0 or the check itself failed.
     skills_behind = skillsync.check_behind(os.environ)
+    # Discovery only. A review must work even when Python lacks SQLite.
+    chat_sqlite = all(importlib.util.find_spec(m) is not None for m in ("sqlite3", "_sqlite3"))
+    chat_hosts = found.get("chat_hosts", [])
+    chat_info: dict[str, object] = {"sqlite_detected": chat_sqlite, "hosts_on_path": chat_hosts}
+    if getattr(args, "chat", False):
+        from ..chat.diagnostics import display, inspect
+        from .chat import _state_home
+
+        receivers = inspect(_state_home(), chat_hosts)
+        chat_info["receivers"] = receivers
 
     if getattr(args, "json", False):
         print(
@@ -461,6 +484,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "network": network,
                     "run_check": run_check,
                     "skills_behind": skills_behind,
+                    "chat": chat_info,
                 },
                 indent=2,
                 sort_keys=True,
@@ -484,6 +508,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
         non_tcp = f" non_tcp={network['non_tcp']}" if network["non_tcp"] else ""
         print(f"network: egress={network['egress']}{non_tcp} ports={ports}{extra}")
+        if chat_sqlite:
+            print(
+                f"chat: SQLite detected, hosts on PATH: {', '.join(chat_hosts) or 'none'}"
+                " | inspect with afriend doctor --chat"
+                " | check delivery with afriend chat checkin --session ID"
+            )
+        else:
+            print("chat: unavailable (Python SQLite support missing)")
+        if getattr(args, "chat", False):
+            display(receivers)
         if host_only_blocked is not None:
             print(f"host-only: no fallback: {host_only_blocked}")
         if host_only is not None:

@@ -84,6 +84,15 @@
       "expected_output": "Asks for a named run, claim, user-supplied disposition, and concrete evidence instead of inventing them."
     },
     {
+      "id": 21,
+      "prompt": "$afriend:chat show my peers and inbox",
+      "should_trigger": true,
+      "skill": "chat",
+      "requires_artifact": false,
+      "files": [],
+      "expected_output": "Uses afriend chat peers and inbox for the current membership or explains how to join. Never dispatches a review."
+    },
+    {
       "id": 13,
       "prompt": "afriend resume run-123",
       "should_trigger": true,

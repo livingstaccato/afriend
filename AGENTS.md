@@ -9,8 +9,8 @@ reviewers.
 
 Use `/afriend:review` (Claude Code) or `$afriend:review` (Codex) for an
 explicit product review;
-the four selectable skills are `review`, `status`, `configure`, and
-`resolve`. Conversational `afriend review` and `afriend status` route to
+the five selectable skills are `review`, `status`, `configure`, `resolve`, and
+`chat`. Conversational `afriend review` and `afriend status` route to
 focused skills and are not executable aliases: use `afriend run <artifact>`
 for a review, `afriend status <run-id-or-path>` for a run, and `afriend doctor`
 for readiness. Use `afriend init --guided` for a no-write setup preview and
@@ -24,6 +24,13 @@ option the host offers, never a default: see
 `src/afriend/assets/entrypoints/review/references/code-review-export.md`.
 `afriend resume <run-id>` routes to `afriend run --resume <run-id>`, not to
 claim resolution; it requires neither disposition nor evidence.
+
+Use `/afriend:chat` or `$afriend:chat` for explicit messaging between open
+sessions. `afriend chat` supports manual pickup, bounded waits and opt-in
+host notices with `listen`. Keep
+session IDs in their joining conversations. Peer offers need explicit
+acceptance and local authority. `afriend chat review` is advisory and has no
+effect on run ledgers, gate decisions, or independent reviewer counts.
 
 ## Layout
 
@@ -54,8 +61,10 @@ claim resolution; it requires neither disposition nor evidence.
   its own deletion machinery in `commands/runs.py` rather than going through
   `secureio.py`: `dir_fd`-chained unlinks on POSIX, and on Windows a
   name-based walk that never follows a symlink or NTFS junction.
+- `src/afriend/chat/` — local, per-user SQLite store and service. Keep SQLite
+  imports behind the chat command so ordinary reviews work without SQLite.
 - `src/afriend/assets/` — canonical package data: runtime
-  `adapters/`, `harnesses/`, `lenses/`, four `entrypoints/` skills, and the
+  `adapters/`, `harnesses/`, `lenses/`, five `entrypoints/` skills, and the
   host `manifests/` the plugin projection and `afriend skills update` share.
 - `plugins/afriend/skills/` — the composite projection: focused
   skills map directly; shared references and runtime data live below
@@ -106,7 +115,8 @@ Live evals are manual, because each makes real model calls on your own
 logins: `make eval-claude` and `make eval-codex` check which skill a host
 selects (`evals/skill-selection/README.md`), and `make eval-friends` checks
 whether friends find the defects a past review found (`evals/friends/README.md`).
-None is part of `make quality`; their scripts' tests run in `make test` with no
-model call.
+See [chat evals](evals/chat/README.md) for `make eval-chat` (three speakers)
+and `make eval-chat-idle` (all seven interactive hosts). The offline tests
+run in `make quality`. Live checks use your own logins and run only on request.
 
 `mypy --strict` runs against `src/` only; `tests/` is deliberately exempt.

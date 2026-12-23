@@ -236,13 +236,15 @@ def test_progress_writes_safe_lifecycle_events_without_touching_human_output(tmp
     events = read_events(store.events_path(), root=store.root)
     assert [(event.type, event.payload["status"]) for event in events] == [
         ("run_started", "started"),
+        ("friend_activity", "waiting"),
+        ("friend_activity", "reviewing"),
         ("friend_finished", "succeeded"),
         ("round_finished", "completed"),
         ("run_finished", "completed"),
     ]
-    assert events[1].payload["provider"] == "fake"
+    assert events[2].payload["provider"] == "fake"
     assert events[1].payload["friend"] == "fake-security-0"
-    assert events[1].payload["lens"] == "configured"
+    assert events[3].payload["lens"] == "configured"
     assert events[0].run_id == "run-progress"
     assert events[0].timestamp.endswith("Z")
     assert "answered with 1 claim" not in store.events_path().read_text()
@@ -263,7 +265,7 @@ def test_lifecycle_events_redact_an_arbitrary_lens_and_are_observational(tmp_pat
     )
     reporter.friend_finished("fake-secret-0", "answered with 1 claim")
     events = read_events(store.events_path(), root=store.root)
-    assert events[0].payload["lens"] == "configured"
+    assert events[1].payload["lens"] == "configured"
     assert "token=super-secret" not in store.events_path().read_text()
 
     reporter.event_writer = BrokenWriter()  # type: ignore[assignment]

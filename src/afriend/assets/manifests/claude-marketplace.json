@@ -1,16 +1,16 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "afriend",
-  "version": "0.15.0",
-  "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory",
+  "version": "0.16.0",
+  "description": "Chat with open sessions and cross-examine artifacts with agent CLIs. Peer feedback and host self-review are advisory",
   "owner": {
     "name": "livingstaccato"
   },
   "plugins": [
     {
       "name": "afriend",
-      "description": "Cross-examine artifacts with agent CLIs; the host's own self-review is advisory",
-      "version": "0.15.0",
+      "description": "Chat with open sessions and cross-examine artifacts with agent CLIs. Peer feedback and host self-review are advisory",
+      "version": "0.16.0",
       "source": "./afriend",
       "category": "development"
     }
