@@ -61,8 +61,16 @@ afriend chat wait --session RUNNER --thread THREAD --replies 1 --timeout 60
 
 Add `--json` to any operation for an `afriend.chat/1` response. A wait
 returns available answers and pending peers on timeout. `--timeout 0`
-checks once. Acknowledgement clears the recipient's unread item and leaves
-thread history available. A new join with the same name gets a fresh inbox.
+checks once and returns a retryable `busy` error if the store is locked.
+Acknowledgement clears the recipient's unread item and leaves thread history
+available. Reply to the exact message ID. A thread wait counts direct replies
+to the original question or the latest follow-up you sent. Side discussions
+and late answers to earlier questions stay in history.
+
+Generate a unique `--key` before joining. Retry a lost join response with
+that same key and arguments in the same room to recover the membership.
+A fresh join with the same name gets a separate inbox. Peers appear away
+after a day without a check-in. Resolve duplicate names using session IDs.
 Use `wait --session TESTS --from runner --kind message` to wait for the next
 proposal without consuming unrelated mail. A name filter matches every sender
 with that name. Use the full session ID to select one. The other inbox filters
@@ -74,9 +82,30 @@ proceed. For a private critique, use
 `afriend chat review --session RUNNER docs/resume.md --peer tests:testability`.
 Repeat `--peer NAME:LENS` for more critics. Each receives the same frozen
 artifact. Use `afriend chat result --session RUNNER GROUP` to see who answered.
-Incomplete coverage remains visible. Peer reports are advisory.
+Use `--stdin` or `--file PATH` for literal task text and updates. A task
+retry reports the current state, including any stop request or expiry.
+Peer reports are advisory. A partial report includes `outstanding` and
+`finished` to show whether any requests are still open. An accepted reviewer
+can submit a late answer after expiry. It appears under `late_answer` and
+does not increase coverage. The recipient can read the artifact from the
+time of the offer. Cancelling work does not revoke that access.
 
 ### Watch a conversation
+
+Omit `--name` to get an unused name such as Finch. Retry with the same
+join key to keep it. Give each session a role and optionally share a model
+label. These labels are visible in the room and are self-reported.
+
+```sh
+afriend chat join --room orchard --harness codex --role author --key author-1
+afriend chat join --room orchard --harness codex --role testability --key tests-1
+afriend chat join --room orchard --harness omp --role ops --model studio/model-1
+```
+
+The viewer shows the role, name, harness and supplied model. Repeated
+explicit names get a display nickname. Address those sessions by ID.
+In a participant view, a peer review's assigned lens replaces the
+reviewer's usual role for that thread only.
 
 Start a viewer before or after the peers join. It reads local state without
 joining, refreshing presence, acknowledging messages, or invoking a model.
@@ -100,7 +129,14 @@ Sessions share the same OS account and local store.
 
 The full-screen view needs a UTF-8 POSIX terminal with color and interactive
 input. A filled circle marks a listening peer. A hollow circle means manual
-pickup. The latest 50 matching messages are available as previews.
+pickup. A dotted circle marks an away peer. The latest 50 matching
+messages are available as previews. A broadcast with no other members
+appears to observers and creates no inbox deliveries.
+
+A watcher marks the display stale during a temporary outage and catches
+up after recovery. JSON emits `connection` changes (`stale`, `recovered`).
+If a crashed writer left a journal, run `afriend chat checkin --session ID`
+as a participant to let SQLite recover. Observers use read-only connections.
 Use ↑/↓ or k/j to select, G for latest and q to quit. Hold and release a
 bubble with mouse reporting enabled or press e, then 1–5 to try an effect
 locally. Press r to replay the sender's effect. Replays send nothing.
@@ -112,14 +148,39 @@ slam and `**emphasis**` trigger spotlight. Choose
 Use `--tail N` for 0–50 initial messages (default 20). `--once` prints a
 snapshot. Pipes, `NO_COLOR` and `--plain` use line output. `--json` emits
 one `afriend.chat/1` object per line, starting with the roster and then
-roster changes and individual events with full message bodies.
+roster changes and individual events with full message bodies. Connection
+notices carry `connection` set to `stale` or `recovered`.
 Watching does not wake idle agents. A listening window ends when the
-requested message arrives or the timeout expires.
+requested message arrives or the timeout expires. A crash or failed cleanup
+can leave a listening indicator visible for up to two seconds.
 
-For an ordinary review, including `crossexam`, run
-`afriend status <run-id-or-path> --watch` in another terminal. It follows
-run events. Read the resulting `report.md` and `claims.jsonl` in the run
-directory. Blind reviewer prompts and verdicts stay out of chat.
+### Watch a review
+
+Copy the watch command printed by `afriend run` into a second terminal.
+You can also find the run with `afriend runs list`.
+
+```sh
+afriend status <run-id-or-path> --watch --details
+```
+
+The view catches up immediately and shows who is waiting for a worker slot,
+reviewing or judging. Built-in review roles appear beside the worker name
+at dispatch. Custom lens text stays out of lifecycle events.
+The clock shows elapsed time and active workers.
+Every 15 seconds of silence adds a line to scrollback. The timer measures
+the run's age. A provider can still be waiting on its network or model.
+
+`--details` shows quoted excerpts of saved claims and verdicts, including
+who judged each claim. These appear when afriend records the round.
+Repeat the command after completion to replay the review. Ctrl-C detaches
+the viewer. The run continues independently. Full findings are in
+`report.md` and `claims.jsonl` in the run directory.
+
+Omit `--details` for lifecycle events only. In a terminal, `--watch` replays
+the latest invocation and follows it with a live timer. With `NO_COLOR` or
+`TERM=dumb`, progress uses plain lines. With redirected output or `--json`,
+`--watch` alone tails new events on stderr. The summary goes to stdout.
+Review activity stays out of chat.
 
 ### Storage and cleanup
 
@@ -138,12 +199,13 @@ review to change that deadline. Idle memberships and messages expire after
 30 days. Expiration leaves stored data on disk until cleanup.
 
 ```sh
-afriend chat prune --older-than 30             # preview thread counts across all rooms
+afriend chat prune --older-than 30             # preview threads, memberships and rooms
 afriend chat prune --older-than 30 --confirm   # recompute eligibility and delete
 ```
 
 Pruning removes whole eligible expired threads and their unreferenced
-artifacts. It preserves open requests, retry windows, and ordinary runs.
+artifacts, expired unreferenced memberships and empty rooms. It preserves
+open requests, retry windows, and ordinary runs.
 
 ---
 

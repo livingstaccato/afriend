@@ -77,13 +77,67 @@ def test_repeated_replies_are_one_responder(tmp_path):
     call = local(tmp_path)
     a, b, c = [call("join", room="x", name=n)["session"] for n in "abc"]
     msg = call("send", a, to=["b", "c"], body="question")
-    for body in ("first", "second"):
-        call("reply", b, message=msg["message"], body=body)
+    reply = call("reply", b, message=msg["message"], body="first")
+    call("reply", c, message=reply["message"], body="aside")
+    call("reply", b, message=msg["message"], body="second")
     partial = call("wait", a, thread=msg["thread"], replies=2, timeout=0)
     assert partial["pending"] == ["c"]
     assert partial["pending_ids"] == [c]
     assert partial["state"] == "timeout"
     assert [item["body"] for item in partial["items"]] == ["first"]
+
+
+def test_thread_wait_uses_latest_question_even_with_delayed_old_answers(tmp_path):
+    from chat_support import local
+
+    call = local(tmp_path)
+    a, b, c = [call("join", room="x", name=n)["session"] for n in "abc"]
+    first = call("send", a, to=["b", "c"], body="first")["thread"]
+    for peer in (b, c):
+        answer = call("reply", peer, message=first, body="old")
+        call("ack", a, message=answer["message"])
+    second = call("reply", a, message=first, body="second")["message"]
+    call("reply", b, message=first, body="late")
+    pending = call("wait", a, thread=first, timeout=0, replies=2)
+    assert pending["state"] == "timeout" and not pending["items"]
+    for peer in (b, c):
+        call("reply", peer, message=second, body="new")
+    result = call("wait", a, thread=first, timeout=0, replies=2)
+    assert result["state"] == "ready" and [r["body"] for r in result["items"]] == ["new", "new"]
+
+
+def test_wait_retries_busy_store_and_preserves_answer_when_cleanup_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    from afriend.chat import wait
+    from afriend.chat.common import ChatError
+
+    clock = [0.0]
+
+    def advance(delay):
+        clock[0] += delay
+
+    monkeypatch.setattr(wait, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=advance))
+
+    attempts = []
+
+    def poll(elapsed, close):
+        attempts.append(close)
+        if close or clock[0] == 0:
+            raise ChatError("busy", "busy", retryable=True)
+        return {"state": "ready"}
+
+    assert wait.wait_for(poll, 1) == {"state": "ready"}
+    assert attempts == [False, False, True]
+    assert clock[0] == 0.25
+
+    def late(elapsed, close):
+        if clock[0] == 0.25:
+            return {"state": "waiting", "items": ["partial"]}
+        advance(1)
+        return {"state": "ready", "items": ["late"]}
+
+    assert wait.wait_for(late, 1) == {"state": "timeout", "items": ["partial"]}
 
 
 def test_followup_skips_old_replies_and_other_senders(tmp_path):
@@ -129,3 +183,4 @@ def test_collecting_replies_does_not_advertise_inbox_listener(tmp_path, monkeypa
     monkeypatch.setattr(wait, "wait_for", snapshot)
     assert call("wait", a, thread=question["thread"])["availability"] == "manual"
     assert call("wait", a)["availability"] == "listening"
+    assert call("peers", b, now=1002)["peers"][0]["availability"] == "manual"

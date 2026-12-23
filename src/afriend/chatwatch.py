@@ -9,7 +9,7 @@ import time
 
 from .chat.common import ChatError, Fields
 from .chat.watch import Watch
-from .chatdisplay import _count, _name, _safe, _Screen, _time
+from .chatdisplay import _count, _name, _safe, _Screen, _speakers, _time
 
 
 def _stream(args: argparse.Namespace, source: Watch, schema: str, screen: _Screen) -> None:
@@ -17,6 +17,7 @@ def _stream(args: argparse.Namespace, source: Watch, schema: str, screen: _Scree
         print(json.dumps({"schema": schema, "ok": True, "data": data}))
 
     prior = None
+    outage = None
     mode = "session" if source.session else "broadcasts"
     while True:
         try:
@@ -24,8 +25,21 @@ def _stream(args: argparse.Namespace, source: Watch, schema: str, screen: _Scree
         except ChatError as exc:
             if not exc.retryable or args.once:
                 raise
+            if outage != exc.code:
+                outage = exc.code
+                if args.json:
+                    emit(dict(connection="stale", code=exc.code, detail=str(exc)))
+                else:
+                    screen.title("Reconnecting", str(exc))
+                sys.stdout.flush()
             time.sleep(0.3)
             continue
+        if outage:
+            if args.json:
+                emit(dict(connection="recovered"))
+            else:
+                screen.title("Reconnected")
+            outage = None
         if prior != batch.peers:
             if args.json:
                 emit(dict(scope=batch.scope, view=mode, peers=batch.peers))
@@ -41,11 +55,9 @@ def _stream(args: argparse.Namespace, source: Watch, schema: str, screen: _Scree
                 emit(item)
             else:
                 screen.line()
-                audience = ", ".join(item["recipient_names"])
+                _, sender, audience = _speakers(item)
                 screen.line(
-                    _safe(
-                        f"{_time(item['created'])}  {item['sender_name']} → {audience}  ·  {item['kind']}"
-                    )
+                    _safe(f"{_time(item['created'])}  {sender} → {audience}  ·  {item['kind']}")
                 )
                 screen.quote(item["body"])
         if args.once:

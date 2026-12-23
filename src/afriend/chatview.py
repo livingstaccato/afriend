@@ -9,7 +9,7 @@ import unicodedata
 
 from .chat.common import EFFECTS, PAGE, Fields
 from .chat.watch import Batch
-from .chatdisplay import _count, _safe
+from .chatdisplay import _count, _name, _safe, _speakers, _voice
 
 _BG = 0x0B1020
 _BAR = 0x151E35
@@ -95,6 +95,7 @@ class View:
     mode: str
     motion: bool
     scope: str = ""
+    outage: str | None = None
     peers: list[Fields] = field(default_factory=list)
     items: list[Fields] = field(default_factory=list)
     hits: dict[int, tuple[int, int, int]] = field(default_factory=dict)
@@ -112,7 +113,8 @@ class View:
 
     def receive(self, batch: Batch, now: float) -> bool:
         first = not self.scope
-        changed = first or self.peers != batch.peers
+        changed = first or self.peers != batch.peers or self.outage is not None
+        self.outage = None
         self.scope = batch.scope
         self.peers = batch.peers
         if not batch.items:
@@ -123,7 +125,7 @@ class View:
         del self.items[:dropped]
         self.selected = max(0, self.selected - dropped)
         for msg in self.items:
-            self._color(msg["sender_name"])
+            self._color(_speakers(msg)[0])
         if follow:
             self.selected = len(self.items) - 1
             if not first:
@@ -177,30 +179,44 @@ class View:
             + _ink(_TEXT)
             + name
         )
-        status = _ink(_MUTED) + self.mode + _ink(_MINT) + "   ● LIVE  "
+        indicator = _ink(_PINK) + "● STALE  " if self.outage else _ink(_MINT) + "● LIVE  "
+        status = _ink(_MUTED) + self.mode + "   " + indicator
         if _width(title + status) > w:
-            status = _ink(_MINT) + "● LIVE  "
-        roster = "  "
-        for peer in self.peers:
-            name = peer["name"]
-            dot = "●" if peer["availability"] == "listening" else "○"
-            token = _ink(self._color(name)) + dot + " " + _safe(name) + "    "
-            if _width(roster + token) > w - 2:
-                roster += "…"
-                break
-            roster += token
+            status = indicator
+        roster = self._roster(w)
         if not self.peers:
             roster += _ink(_MUTED) + "Waiting for peers…"
+        if self.outage:
+            hint = "Reconnecting to chat…"
+            if self.outage == "recovery_required":
+                hint = "Recovery needs a participant checkin · afriend chat checkin --session ID"
+            roster = _ink(_PINK) + _clip("  " + hint, w)
         return [_ink(_BLUE) + title + " " * (w - _width(title + status)) + status, roster]
+
+    def _roster(self, w: int) -> str:
+        # Drop model, then harness, then role before hiding a speaker.
+        for omit in ((), ("model",), ("model", "harness"), ("model", "harness", "role")):
+            line = "  "
+            for peer in self.peers:
+                dot = {"listening": "●", "manual": "○", "away": "◌"}[peer["availability"]]
+                label = _name({k: v for k, v in peer.items() if k not in omit})
+                token = _ink(self._color(_voice(peer))) + dot + " " + label + "   "
+                if _width(line + token) > w - 1:
+                    line += "…"
+                    break
+                line += token
+            else:
+                return line
+        return line
 
     def _bubble(self, index: int, w: int, h: int, t: float) -> tuple[int, list[str]]:
         item = self.items[index]
-        sender = item["sender_name"]
+        voice, sender, audience = _speakers(item)
         selected = index == self.selected
-        color = self._color(sender)
+        color = self._color(voice)
         action = self.playing if selected else "none"
         # Anchor the initiator on the right, with other voices on the left.
-        right = sender == self.items[0]["sender_name"]
+        right = voice == _speakers(self.items[0])[0]
         wave = math.sin(math.pi * t)
         fade = (1 - t) ** 2 if action == "gentle" else 0
         power = wave if action == "spotlight" else 0
@@ -209,9 +225,16 @@ class View:
         maximum = min(w - 10, max(32, w * 3 // 4))
         lines = _wrap(item["body"], maximum - 6, min(10, h - 3))
         stamp = datetime.fromtimestamp(item["created"]).strftime("%H:%M:%S")
-        route = " → " + ", ".join(item["recipient_names"])
+        route = " → " + audience
         if item["kind"] not in ("message", "reply"):
             route += " · " + item["kind"]
+        if item.get("visibility") == "room" and _width(sender + route) > maximum - 16:
+            route = " → room" if _width(sender) + 7 <= maximum - 16 else ""
+        if _width(sender) > maximum - 16:
+            info = item.get("sender_info", {})
+            if info.get("role"):
+                role = _clip(_safe(info["role"]), max(4, maximum - 19 - _width(voice)))
+                sender = f"{role} · {voice}"
         label = _clip(_safe(sender + route), maximum - 16)
         width = max(_width(label) + 16, max(map(_width, lines)) + 6)
         left = w - inset - width if right else inset

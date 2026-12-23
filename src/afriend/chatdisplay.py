@@ -25,10 +25,26 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
-def _name(peer: Fields) -> str:
+def _voice(peer: Fields) -> str:
     name = _safe(peer["name"])
-    harness = _safe(peer["harness"])
-    return name if harness in ("unknown", name) else f"{name} ({harness})"
+    return f"{_safe(peer['nickname'])} · {name}" if peer.get("nickname") else name
+
+
+def _name(peer: Fields) -> str:
+    parts = [_voice(peer)]
+    if peer.get("role"):
+        parts.insert(0, _safe(peer["role"]))
+    if peer.get("harness") not in (None, "unknown", peer["name"]):
+        parts.append(_safe(peer["harness"]))
+    if peer.get("model"):
+        parts.append(_safe(peer["model"]))
+    return " · ".join(parts)
+
+
+def _speakers(item: Fields) -> tuple[str, str, str]:
+    sender = item.get("sender_info", {"name": item["sender_name"]})
+    audience = item.get("recipient_info") or [{"name": n} for n in item["recipient_names"]]
+    return _voice(sender), _name(sender), ", ".join(_voice(peer) for peer in audience) or "room"
 
 
 def _age(seconds: int) -> str:
@@ -82,7 +98,7 @@ class _Screen:
         ):
             self.line("  " + line)
 
-    def quote(self, text: str) -> None:
+    def quote(self, text: str, *, full_text: str = "Use --json for the full text.") -> None:
         # Keep each physical line recognisably peer-authored. Don't let a large
         # artifact drown the surrounding identifiers or the next peer's reply.
         prefix = self.paint("36", "  │ ")
@@ -92,12 +108,12 @@ class _Screen:
                 _safe(line), width=self.width - 4, drop_whitespace=False, break_on_hyphens=False
             ) or [""]:
                 if not remaining:
-                    self.note("… preview limited. Use --json for the full text.")
+                    self.note(f"… preview limited. {full_text}")
                     return
                 self.line(prefix + part)
                 remaining -= 1
         if len(text) > 4096:
-            self.note("… preview limited. Use --json for the full text.")
+            self.note(f"… preview limited. {full_text}")
 
 
 def display_error(code: str, message: str) -> None:
@@ -111,7 +127,8 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
     if op in ("join", "checkin", "leave", "peers"):
         _presence(screen, op, data)
     elif op in ("send", "reply"):
-        screen.title("Message queued" if op == "send" else "Reply queued")
+        title = "Message queued" if op == "send" else "Reply queued"
+        screen.title(title if data["recipients"] else "Room post · no inbox recipients")
         if data.get("visibility") == "room":
             screen.note("Room watchers can see this message and its replies.")
         for name, recipient in zip(data["recipient_names"], data["recipients"], strict=True):
@@ -133,10 +150,15 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
         _report(screen, data)
     elif op == "prune":
         screen.title("Cleanup" if confirmed else "Cleanup preview", "all local rooms")
-        screen.field("Eligible", _count(data["eligible"], "thread"))
-        screen.field("Deleted", _count(data["deleted"], "thread"))
-        if not confirmed and data["eligible"]:
-            screen.note("Run again with --confirm to delete eligible conversations.")
+        for action in ("eligible", "deleted"):
+            totals = [
+                _count(data[action], "thread"),
+                _count(data[action + "_members"], "membership"),
+                _count(data[action + "_rooms"], "room"),
+            ]
+            screen.field(action.title(), ", ".join(totals))
+        if not confirmed and any(data.values()):
+            screen.note("Run again with --confirm to delete eligible data.")
     else:
         _request(screen, data)
     screen.field("Retry key", data.get("key"))
@@ -248,6 +270,9 @@ def _report(screen: _Screen, data: Fields) -> None:
     screen.title(
         "Advisory peer review",
         f"{data['state']}  ·  {data['answered']}/{data['requested']} answered",
+    )
+    screen.field(
+        "Progress", "Finished" if data["finished"] else f"{data['outstanding']} outstanding"
     )
     if not data["answered"]:
         screen.note("No answers received. The artifact has no review coverage yet.")

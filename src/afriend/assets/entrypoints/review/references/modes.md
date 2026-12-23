@@ -596,7 +596,10 @@ recommended next action. Its final triage projects canonical finding state and
 safe report, ledger, and parsed-evidence paths without reading or printing
 captured prompts, raw output, or stderr. `--json` returns a versioned machine view; `--watch`
 follows new `events.jsonl` records until the terminal event and treats an
-unterminated tail as still being written.
+unterminated tail as still being written. In a terminal it also replays the
+latest invocation and shows a timer. Use `--watch --details` to replay and
+follow quoted claims and judges' verdicts from the ledger. This option is
+incompatible with `--json`.
 
 `afriend runs list` inventories retained run records without dispatching or
 reading transcripts. `afriend runs prune --older-than DAYS` is an explicit

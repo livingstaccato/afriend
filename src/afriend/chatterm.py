@@ -36,6 +36,8 @@ def _loop(source: Watch, view: View, fd: int) -> None:
             except ChatError as exc:
                 if not exc.retryable:
                     raise
+                dirty = dirty or view.outage != exc.code
+                view.outage = exc.code
             else:
                 dirty = view.receive(batch, now) or dirty
                 if batch.more:

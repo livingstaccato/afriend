@@ -36,13 +36,23 @@ WATCH = (
     "ALTER TABLE events ADD COLUMN room_post INTEGER NOT NULL DEFAULT 0",
     "CREATE INDEX room_feed ON events(room,room_post,seq)",
 )
-VERSION = 5
+IDENTITY = (
+    "ALTER TABLE members ADD COLUMN role TEXT",
+    "ALTER TABLE members ADD COLUMN model TEXT",
+    "ALTER TABLE members ADD COLUMN nickname TEXT",
+    # Give pre-existing duplicate names stable, public disambiguators.
+    """WITH ranks AS (
+           SELECT id, row_number() OVER (PARTITION BY room,name ORDER BY joined,id) AS pos
+           FROM members)
+       UPDATE members SET nickname=(SELECT '#' || pos FROM ranks WHERE ranks.id=members.id AND pos>1)""",
+)
+VERSION = 6
 
 
 def migrate(db: sqlite3.Connection) -> None:
     from . import reviews, tasks
 
-    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA, WATCH)
+    migrations = (ROOMS, MESSAGES, tasks.SCHEMA, reviews.SCHEMA, WATCH, IDENTITY)
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if not 0 <= version <= len(migrations):
         raise ChatError(

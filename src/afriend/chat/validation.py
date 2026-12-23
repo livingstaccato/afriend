@@ -6,7 +6,7 @@ from .common import EFFECTS, MAX_ARTIFACT, MAX_BODY, PAGE, RETENTION, ChatError,
 
 # Required fields, optional fields. A sender is always taken from the binding.
 _RULES = {
-    "join": ("name", "room delivery harness"),
+    "join": ("", "name room delivery harness key role model"),
     "peers": ("", ""),
     "leave": ("", ""),
     "checkin": ("", ""),
@@ -67,7 +67,9 @@ def _check(name: str, value: object, op: str) -> bool:
         return _text(value, limit)
     if not isinstance(value, str):
         return False
-    if name in ("name", "room", "harness"):
+    if name == "model":
+        return bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/+-]{0,95}", value))
+    if name in ("name", "room", "harness", "role"):
         return bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", value)) and not re.fullmatch(
             r"s_[a-f0-9]{32}", value
         )

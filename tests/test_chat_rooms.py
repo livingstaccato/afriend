@@ -13,6 +13,28 @@ def test_two_sessions(tmp_path):
     assert [p["name"] for p in result["peers"]] == ["b"]
 
 
+def test_join_retry_is_room_scoped_and_never_revives_a_closed_session(tmp_path):
+    from chat_support import local
+
+    from afriend.chat.common import ChatError
+
+    call = local(tmp_path)
+    fields = dict(room="demo", name="peer", key="reconnect")
+    sid = call("join", **fields)["session"]
+    other = call("join", room="other", name="peer", key="reconnect")["session"]
+    assert other != sid
+    observer = call("join", room="demo", name="watcher")["session"]
+    (away,) = call("peers", observer, now=87400)["peers"]
+    assert away["availability"] == "away"
+    assert call("join", now=87400, **fields)["session"] == sid
+    assert call("peers", observer, now=87400)["peers"][0]["availability"] == "manual"
+    with pytest.raises(ChatError, match="different input"):
+        call("join", **{**fields, "name": "new"})
+    call("leave", sid, now=87401)
+    with pytest.raises(ChatError, match="closed"):
+        call("join", now=87401, **fields)
+
+
 def test_repository_scope_follows_linked_worktrees_only(tmp_path):
     import subprocess
 

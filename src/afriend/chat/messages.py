@@ -33,7 +33,7 @@ def emit(
     parent: str | None = None,
     room_post: bool = False,
 ) -> Fields:
-    if not recipients or len(recipients) > PAGE:
+    if (not recipients and not room_post) or len(recipients) > PAGE:
         raise ChatError("invalid_target", f"Choose between 1 and {PAGE} recipients.")
     ids = [ctx.session, *recipients]
     marks = ",".join("?" for _ in ids)

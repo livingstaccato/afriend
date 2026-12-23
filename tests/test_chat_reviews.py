@@ -71,12 +71,15 @@ def test_private_frozen_reviews_and_partial_coverage(tmp_path):
         call("submit", b, **response)
     report = call("result", a, group=group["group"])
     assert report["state"] == "partial" and report["answered"] == 1 and report["requested"] == 2
+    assert report["outstanding"] == 1 and not report["finished"]
     answered, missing = report["reviews"]
     assert answered["reviewer"] == b and answered["answer"] == payload and answered["lens"] == "ops"
     assert missing["state"] == "pending" and missing["answer"] is None
     call("accept", c, request=second)
     call("fail", c, request=second, body="no checkout")
-    failed = call("result", a, group=group["group"])["reviews"][1]
+    final = call("result", a, group=group["group"])
+    assert final["finished"] and not final["outstanding"]
+    failed = final["reviews"][1]
     assert failed["state"] == "failed" and failed["detail"] == "no checkout"
 
 
@@ -94,6 +97,8 @@ def test_invalid_then_late_answer(tmp_path):
         "{",
         "[]",
         '{"findings":[]}',
+        '{"no_findings":true}',
+        '{"no_findings":true,"findings":[]}',
         '{"no_findings":true,"no_findings":true}',
         '{"no_findings":true,"findings":NaN}',
         '{"no_findings":true,"extra":42}',

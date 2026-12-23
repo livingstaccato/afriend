@@ -104,9 +104,9 @@ def _answer(body: str) -> str:
             not isinstance(value, dict)
             or validate_payload(value)
             or not is_successful_payload(value)
-            or value.keys() - {"findings", "no_findings"}
-            or (value.get("no_findings") is not None and type(value["no_findings"]) is not bool)
-            or any(f.keys() - {*REQUIRED_FIELDS, "location"} for f in value.get("findings") or [])
+            or value.keys() != {"findings", "no_findings"}
+            or (value["findings"] is not None and value["no_findings"] is not None)
+            or any(f.keys() != {*REQUIRED_FIELDS, "location"} for f in value["findings"] or [])
         ):
             raise ValueError
         # The schema permits no numbers or nested containers beyond findings.
@@ -153,7 +153,7 @@ def _result(ctx: Context) -> Fields:
         raise ChatError("unavailable", "No such review group for this requester.")
     reviews = []
     answered = 0
-    pending = True
+    outstanding = 0
     for row in rows:
         request = tasks.lookup(ctx, row["request_id"])
         item = dict(row)
@@ -168,15 +168,23 @@ def _result(ctx: Context) -> Fields:
             if item[key] is not None:
                 item[key] = json.loads(item[key])
         answered += int(item["answer"] is not None)
-        pending = pending and request["state"] in tasks.OPEN
+        outstanding += int(request["state"] in tasks.OPEN)
         reviews.append(item)
-    state = "complete" if answered == len(rows) else "pending" if pending else "partial"
+    state = (
+        "complete"
+        if answered == len(rows)
+        else "pending"
+        if outstanding == len(rows)
+        else "partial"
+    )
     return {
         "group": group,
         "digest": rows[0]["digest"],
         "advisory": True,
         "state": state,
         "answered": answered,
+        "outstanding": outstanding,
+        "finished": outstanding == 0,
         "requested": len(rows),
         "reviews": reviews,
     }

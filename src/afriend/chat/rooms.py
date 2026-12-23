@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import secrets
 import sqlite3
 
 from .. import gitproc
@@ -31,36 +32,103 @@ def label(key: str) -> str:
     return "repo:" + (path.parent.name if path.name == ".git" else path.name)
 
 
+def availability(row: sqlite3.Row, now: int) -> str:
+    if row["listening"] > now:
+        return "listening"
+    return "away" if row["seen"] <= now - 86400 else "manual"
+
+
+def identity(row: sqlite3.Row) -> Fields:
+    info = dict(name=row["name"], harness=row["harness"])
+    columns = row.keys()
+    for key in ("nickname", "role", "model"):
+        if key in columns and row[key]:
+            info[key] = row[key]
+    return info
+
+
 def _view(row: sqlite3.Row, key: str, now: int) -> Fields:
-    status = (
-        "left" if row["closed"] is not None else "listening" if row["listening"] > now else "manual"
-    )
     return dict(
         session=row["id"],
         room=row["room"],
         scope=label(key),
-        name=row["name"],
-        harness=row["harness"],
+        **identity(row),
         requested_delivery=row["delivery"],
         effective_delivery="manual",
         seen=row["seen"],
-        availability=status,
+        availability="left" if row["closed"] is not None else availability(row, now),
         capabilities=["message", "task", "review"],
     )
+
+
+_NAMES = (
+    "Aster",
+    "Birch",
+    "Cedar",
+    "Clover",
+    "Dune",
+    "Ember",
+    "Fern",
+    "Finch",
+    "Hazel",
+    "Iris",
+    "Jade",
+    "Juniper",
+    "Kite",
+    "Lark",
+    "Maple",
+    "Moss",
+    "Olive",
+    "Otter",
+    "Pearl",
+    "Pip",
+    "Robin",
+    "Sage",
+    "Willow",
+    "Wren",
+)
+
+
+def _unused(taken: set[str]) -> str:
+    available = [name for name in _NAMES if name not in taken]
+    if available:
+        return secrets.choice(available)
+    base = secrets.choice(_NAMES)
+    index = 2
+    while f"{base}-{index}" in taken:
+        index += 1
+    return f"{base}-{index}"
 
 
 def join(ctx: Context, key: str) -> Fields:
     ctx.db.execute("INSERT OR IGNORE INTO rooms VALUES(?,?)", (new_id("room"), key))
     room = ctx.db.execute("SELECT id FROM rooms WHERE scope=?", (key,)).fetchone()[0]
     sid = new_id("s")
+    rows = ctx.db.execute("SELECT name,nickname FROM members WHERE room=?", (room,))
+    taken = {value for row in rows for value in row if value}
+    name = ctx.fields.get("name") or _unused(taken)
+    nickname = _unused(taken) if name in taken else None
     ctx.db.execute(
-        """INSERT INTO members(id,room,name,harness,delivery,joined,seen)
-                       VALUES(?,?,?,?, 'manual',?,?)""",
-        (sid, room, ctx.fields["name"], ctx.fields.get("harness", "unknown"), ctx.now, ctx.now),
+        """INSERT INTO members(id,room,name,harness,delivery,joined,seen,role,model,nickname)
+                       VALUES(?,?,?,?, 'manual',?,?,?,?,?)""",
+        (
+            sid,
+            room,
+            name,
+            ctx.fields.get("harness", "unknown"),
+            ctx.now,
+            ctx.now,
+            ctx.fields.get("role"),
+            ctx.fields.get("model"),
+            nickname,
+        ),
     )
-    return _view(
-        ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone(), key, ctx.now
-    )
+    return member(ctx, sid, key)
+
+
+def member(ctx: Context, sid: str, key: str) -> Fields:
+    row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
+    return _view(row, key, ctx.now)
 
 
 def check_session(db: sqlite3.Connection, sid: str, now: int) -> str:
@@ -90,9 +158,7 @@ def handle(ctx: Context) -> Fields:
         }
     if ctx.op == "leave":
         ctx.db.execute("UPDATE members SET closed=? WHERE id=?", (ctx.now, ctx.session))
-    return _view(
-        ctx.db.execute("SELECT * FROM members WHERE id=?", (ctx.session,)).fetchone(), key, ctx.now
-    )
+    return member(ctx, ctx.session, key)
 
 
 def resolve(ctx: Context, name: str) -> str:

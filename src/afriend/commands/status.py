@@ -5,7 +5,6 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 import json
 from pathlib import Path
-import sys
 import time
 from typing import Any, NamedTuple
 
@@ -20,7 +19,7 @@ from ..reviewcompleteness import from_friends
 from ..runstore import default_root, run_lock_is_held
 from ..secureio import secure_read_bytes, secure_regular_exists, secure_validate_directory
 from ..verdicts import CONTESTED, INCOMPLETE, SETTLED_REFUTED, TERMINAL_STATES, UNPROVEN
-from .checkpoint import interrupted_next_step, is_resumable
+from .checkpoint import is_resumable
 
 STATUS_SCHEMA_VERSION = 4
 _POLL_S = 0.25
@@ -120,7 +119,7 @@ def _read_events(path: Path, *, root: Path) -> list[EventRecord]:
         raise UsageError(f"cannot read lifecycle events {path}: {exc}") from exc
 
 
-def read_ledger_records(path: Path, *, root: Path) -> list[Record]:
+def read_ledger_records(path: Path, *, root: Path, live: bool = False) -> list[Record]:
     """Read every ledger record without constructing a Ledger.
 
     ``Ledger`` deliberately initializes its parent for writers, which is the
@@ -133,6 +132,8 @@ def read_ledger_records(path: Path, *, root: Path) -> list[Record]:
         return []
     except OSError as exc:
         raise UsageError(f"cannot read ledger {path}: {exc}") from exc
+    if live and not payload.endswith(b"\n"):
+        payload = payload.rpartition(b"\n")[0]
     records: list[Record] = []
     for line_no, raw in enumerate(payload.splitlines(), start=1):
         if not raw.strip():
@@ -145,11 +146,11 @@ def read_ledger_records(path: Path, *, root: Path) -> list[Record]:
     return records
 
 
-def _read_ledger(path: Path, *, root: Path) -> list[Claim | Alias | Resolution]:
+def _read_ledger(path: Path, *, root: Path, live: bool = False) -> list[Claim | Alias | Resolution]:
     """The ledger records status needs: verdicts play no part in it."""
     return [
         record
-        for record in read_ledger_records(path, root=root)
+        for record in read_ledger_records(path, root=root, live=live)
         if isinstance(record, (Claim, Alias, Resolution))
     ]
 
@@ -469,11 +470,11 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
     rows = _roster_rows(meta)
     _metadata_rows(meta, rows)
     for event in events:
-        if event.type not in {"friend_finished", "friend_failed"}:
+        if event.type not in {"friend_activity", "friend_finished", "friend_failed"}:
             continue
         payload = event.payload
         name = payload["friend"]
-        provider = payload["provider"]
+        provider = payload.get("provider", "unknown")
         round_no = payload["round"]
         event_status = payload["status"]
         assert isinstance(name, str) and isinstance(provider, str)
@@ -491,6 +492,14 @@ def _friends(meta: dict[str, Any], events: Iterable[EventRecord]) -> dict[str, o
         )
         prior_round = row["round"]
         assert isinstance(prior_round, int)
+        if (
+            event.type == "friend_activity"
+            and round_no <= prior_round
+            and row["status"] in {"succeeded", "failed"}
+        ):
+            continue
+        if "provider" in payload:
+            row["provider"] = provider
         if round_no > prior_round or event_status != "failed":
             row.pop("blocked_ports", None)  # describes an earlier attempt
             row.pop("provider_ports", None)
@@ -510,11 +519,9 @@ def _rounds(
     saved_rounds = saved if type(saved) is int and saved >= 0 else 0
     observed: list[int] = []
     for event in events:
-        if event.type not in {"friend_finished", "friend_failed", "round_finished"}:
-            continue
-        round_no = event.payload["round"]
-        assert isinstance(round_no, int)
-        observed.append(round_no)
+        round_no = event.payload.get("round")
+        if isinstance(round_no, int):
+            observed.append(round_no)
     current = max([saved_rounds, *observed], default=0)
     return {"current": current, "final": current if state in {"terminal", "halted"} else None}
 
@@ -577,7 +584,8 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
     events = _latest_invocation(_read_events(run_dir / "events.jsonl", root=root))
     if not has_metadata and not events:
         raise UsageError(f"{run_dir} is not a run directory: no run.json or valid lifecycle events")
-    ledger_records = _read_ledger(run_dir / "claims.jsonl", root=root)
+    state, outcome, reported_action = _state(meta, events)
+    ledger_records = _read_ledger(run_dir / "claims.jsonl", root=root, live=state == "live")
     claims = _claim_counts(ledger_records)
     started = next((event for event in events if event.type == "run_started"), None)
     mode = meta.get("mode") if isinstance(meta.get("mode"), str) else None
@@ -587,7 +595,6 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
             mode = started.payload["mode"]
         if isinstance(started.payload.get("profile"), str):
             profile = started.payload["profile"]
-    state, outcome, reported_action = _state(meta, events)
     # A ceiling or signal stop is final, whatever its event said: `retry`,
     # and what to run instead.
     reported_action, next_step = stopadvice.status_next(meta, reported_action)
@@ -606,7 +613,7 @@ def summarize(run_dir: Path, *, root: Path) -> dict[str, object]:
         keys = {"policy", "qualified", "qualifying_names", "provider_families", "reason"}
         if set(raw_qualification) == keys and isinstance(raw_qualification["policy"], str):
             qualification = {key: raw_qualification[key] for key in keys}
-    friends = _friends(meta, events)
+    friends = _friends(meta, (e for e in events if state == "live" or e.type != "friend_activity"))
     saved_friends = meta.get("friends")
     review_completeness = from_friends(saved_friends if isinstance(saved_friends, list) else [])
     rows = friends["rows"]
@@ -658,6 +665,7 @@ def watch_events(
     snapshots: Iterable[str] | None = None,
     start_at_end: bool = False,
     writer_alive: Callable[[], bool] | None = None,
+    on_idle: Callable[[], None] | None = None,
 ) -> Iterator[EventRecord]:
     """Yield each complete event once and stop at ``run_finished``.
 
@@ -700,6 +708,8 @@ def watch_events(
             if any(event.type == "run_finished" for event in _latest_invocation(events)):
                 return
             emitted = len(events)
+        elif initial:
+            emitted = len(events) - len(_latest_invocation(events))
         initial = False
         for event in events[emitted:]:
             yield event
@@ -708,6 +718,8 @@ def watch_events(
         emitted = max(emitted, len(events))
         if not alive:
             raise WatchInterrupted(f"{path.parent.name}: writer exited without run_finished")
+        if on_idle is not None:
+            on_idle()
         time.sleep(poll_s)
 
 
@@ -787,35 +799,19 @@ def _render(summary: dict[str, object]) -> str:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    watch = getattr(args, "watch", False)
+    details = getattr(args, "details", False)
+    machine = getattr(args, "json", False)
+    if details and (not watch or machine):
+        raise UsageError("--details requires --watch and is incompatible with --json")
     run_dir, root = find_run(args.run_id, getattr(args, "out", None))
     summary = summarize(run_dir, root=root)
-    if getattr(args, "json", False):
+    if machine:
         print(json.dumps(summary, indent=2, sort_keys=True))
     else:
-        print(_render(summary))
-    events_path = run_dir / "events.jsonl"
-    if getattr(args, "watch", False) and not secure_regular_exists(events_path, root=root):
-        print("afriend: live events unavailable; status cannot watch this run.", file=sys.stderr)
-    elif getattr(args, "watch", False) and summary["state"] == "interrupted":
-        print(_interrupted_note(run_dir.name, summary), file=sys.stderr)
-        return 1
-    elif getattr(args, "watch", False) and summary["state"] == "live":
-        try:
-            for event in watch_events(
-                events_path,
-                root=root,
-                start_at_end=True,
-                writer_alive=lambda: _writer_alive(run_dir, root=root),
-            ):
-                safe_type = sanitize_display(event.type)
-                safe_payload = sanitize_display(str(dict(event.payload)))
-                print(f"afriend: {safe_type} {safe_payload}", file=sys.stderr)
-        except WatchInterrupted:
-            print(_interrupted_note(run_dir.name, summarize(run_dir, root=root)), file=sys.stderr)
-            return 1
-    return 0
+        print(_render(summary), flush=watch)
+    if not watch:
+        return 0
+    from ..reviewwatch import follow
 
-
-def _interrupted_note(run_id: str, summary: dict[str, object]) -> str:
-    step = interrupted_next_step(run_id, summary["next_action"] == "resume")
-    return f"afriend: {run_id} interrupted: its writer exited without run_finished; {step}"
+    return follow(run_dir, root=root, summary=summary, details=details, machine=machine)

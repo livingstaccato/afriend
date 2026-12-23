@@ -33,12 +33,186 @@ def snapshot(capsys, *args):
     return [json.loads(line)["data"] for line in captured.out.splitlines()]
 
 
+def test_stable_names_and_review_roles(tmp_path, monkeypatch, capsys):
+    from afriend.chat.watch import Batch
+    from afriend.chatview import View
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    call = local(tmp_path)
+    now = int(time.time())
+    args = dict(room="demo", harness="codex", model="studio/model-1", role="author", now=now)
+    first = call("join", key="one", **args)
+    assert call("join", key="one", **args) == first
+    other = call("join", key="two", **args)
+    assert first["name"] != other["name"]
+    a, b = first["session"], other["session"]
+    call("send", a, broadcast=True, body="Proposal", now=now)
+    call("send", b, broadcast=True, body="Another", now=now)
+    header, *items = snapshot(capsys, "--room", "demo")
+    assert len(header["peers"]) == 2 and a not in str(items) and b not in str(items)
+    view = View("Broadcasts", False)
+    view.receive(Batch(header["scope"], header["peers"], items), 0)
+    frame = view.render(120, 25, 0)
+    compact = view._header(48)[1]
+    for who in (first, other):
+        assert f"author · {who['name']} · codex · studio/model-1" in frame
+        assert who["name"] in compact
+    group = call("review", a, peer=[other["name"] + ":ops"], body="private", now=now)
+    call("accept", b, request=group["requests"][0], now=now)
+    private = snapshot(capsys, "--session", a)
+    assert private[-1]["sender_info"]["role"] == "ops"
+    assert private[-1]["sender_info"]["name"] == other["name"]
+    assert private[-1]["sender_info"]["model"] == "studio/model-1"
+    assert snapshot(capsys, "--room", "demo") == [header, *items]
+    assert main(["chat", "watch", "--session", a, "--once"]) == 0
+    assert f"ops · {other['name']} · codex" in capsys.readouterr().out
+
+
+def test_explicit_duplicate_names_have_stable_distinct_bubbles(tmp_path, monkeypatch, capsys):
+    from afriend.chat.watch import Batch
+    from afriend.chatview import View
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    call = local(tmp_path)
+    now = int(time.time())
+    for _ in range(2):
+        peer = call("join", room="x", harness="codex", name="codex", now=now)
+        call("send", peer["session"], broadcast=True, body="hi", now=now)
+    roster, *items = snapshot(capsys, "--room", "x")
+    assert [i["sender_name"] for i in items] == ["codex", "codex"]
+    assert items[1]["sender_info"]["nickname"] == peer["nickname"]
+    view = View("Broadcasts", False)
+    view.receive(Batch(roster["scope"], roster["peers"], items), 0)
+    frame = view.render(100, 25, 0)
+    assert frame.count(peer["nickname"]) >= 2
+    assert view._bubble(0, 100, 25, 0)[0] > view._bubble(1, 100, 25, 0)[0]
+    call("leave", peer["session"], now=now)
+    assert snapshot(capsys, "--room", "x")[1:] == items
+
+
 def test_empty_room_creates_nothing(tmp_path, monkeypatch, capsys):
     home = tmp_path / "absent"
     monkeypatch.setenv("XDG_STATE_HOME", str(home))
     frames = snapshot(capsys, "--room", "orchard")
     assert len(frames) == 1 and frames[0]["peers"] == []
     assert not home.exists()
+
+
+def test_observer_only_broadcast_and_reconnect(tmp_path):
+    from afriend.chat.common import ChatError
+    from afriend.chat.watch import Watch
+    from afriend.chatview import View
+
+    call = local(tmp_path)
+    home = tmp_path / "state"
+    source = Watch(home, tmp_path, None, {"room": "x"})
+    assert not source.poll(now=1000).peers
+    a = call("join", room="x", name="a")["session"]
+    assert not call("send", a, body="first", broadcast=True)["recipients"]
+    participant = Watch(home, tmp_path, a, {})
+    assert participant.poll(now=1000).items[0]["body"] == "first"
+    view = View("Broadcasts", False)
+    assert view.receive(source.poll(now=1000), 0)
+    assert "first" in view.render(90, 20, 0)
+    home.rename(tmp_path / "offline")
+    with pytest.raises(ChatError) as lost:
+        participant.poll(now=1000)
+    assert lost.value.retryable and lost.value.code == "disconnected"
+    with pytest.raises(ChatError) as err:
+        source.poll(now=1000)
+    assert err.value.retryable
+    view.outage = err.value.code
+    assert "STALE" in view.render(90, 20, 0)
+    (tmp_path / "offline").rename(home)
+    assert view.receive(source.poll(now=1000), 1)
+    assert "LIVE" in view.render(90, 20, 1)
+    assert len(view.items) == 1
+    assert not participant.poll(now=1000).items
+    call("leave", a)
+    with pytest.raises(ChatError) as closed:
+        participant.poll(now=1000)
+    assert not closed.value.retryable
+
+
+def test_interactive_loop_shows_outage_and_recovers(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from afriend import chatterm
+    from afriend.chat.common import ChatError
+    from afriend.chat.watch import Batch
+    from afriend.chatview import View
+
+    ticks = iter(range(8))
+    frames = iter([Batch("named:demo", [], []), None, Batch("named:demo", [], [])])
+
+    def poll():
+        frame = next(frames)
+        if frame is None:
+            raise ChatError("busy", "busy", retryable=True)
+        return frame
+
+    def select(*args):
+        return ([],)
+
+    monkeypatch.setattr(chatterm, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(chatterm, "select", SimpleNamespace(select=select))
+    monkeypatch.setattr(chatterm, "shutil", SimpleNamespace(get_terminal_size=lambda: (90, 20)))
+    with pytest.raises(StopIteration):
+        chatterm._loop(SimpleNamespace(poll=poll), View("Broadcasts", False), 0)
+    output = capsys.readouterr().out
+    assert output.index("LIVE") < output.index("STALE") < output.rindex("LIVE")
+
+
+def test_stream_reports_one_outage_and_one_recovery(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from afriend import chatwatch
+    from afriend.chat.common import ChatError
+    from afriend.chat.watch import Batch
+    from afriend.chatdisplay import _Screen
+
+    busy = ChatError("busy", "busy", retryable=True)
+    replies = iter([busy, busy, Batch("demo", [], []), KeyboardInterrupt()])
+
+    def poll():
+        reply = next(replies)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(chatwatch, "time", SimpleNamespace(sleep=lambda _: None))
+    with pytest.raises(KeyboardInterrupt):
+        chatwatch._stream(
+            SimpleNamespace(once=False, json=True),
+            SimpleNamespace(session=None, poll=poll),
+            "afriend.chat/1",
+            _Screen(sys.stdout),
+        )
+    rows = [json.loads(line)["data"] for line in capsys.readouterr().out.splitlines()]
+    assert [row.get("connection") for row in rows] == ["stale", "recovered", None]
+    assert all("message" not in row for row in rows)
+
+
+def test_busy_wait_and_snapshot_recover_after_sqlite_unlock(tmp_path):
+    from contextlib import closing
+    import sqlite3
+
+    from afriend.chat.common import ChatError
+    from afriend.chat.watch import Watch
+
+    call = local(tmp_path)
+    a = call("join", room="x", name="a")["session"]
+    home = tmp_path / "state"
+    source = Watch(home, tmp_path, None, {"room": "x"})
+    with closing(sqlite3.connect(home / "afriend/chat/chat.sqlite3")) as db:
+        db.execute("BEGIN EXCLUSIVE")
+        for operation in (lambda: call("wait", a, timeout=0), lambda: source.poll(now=1000)):
+            with pytest.raises(ChatError) as err:
+                operation()
+            assert err.value.code == "busy" and err.value.retryable
+        db.rollback()
+    assert call("wait", a, timeout=0)["state"] == "timeout"
+    assert source.poll(now=1000).peers[0]["name"] == "a"
 
 
 def test_exposure_requires_explicit_broadcast(room, capsys, tmp_path):
@@ -247,9 +421,20 @@ def test_interactive_terminal_restored_after_exit(tmp_path, monkeypatch):
             stdout=slave,
         )
         try:
-            assert select.select([master], [], [], 10)[0]
-            assert b"\x1b[?1049h" in os.read(master, 65536)
-            os.write(master, b"q")
+            # A frame can span several PTY reads. Keep draining output through
+            # terminal restoration, including on systems where TCSADRAIN waits
+            # for the master to read every byte before the child can exit.
+            deadline = time.monotonic() + 10
+            output = bytearray()
+            for marker in (b"\x1b[?1049h", b"\x1b[?1049l"):
+                while marker not in output:
+                    remaining = deadline - time.monotonic()
+                    assert remaining > 0 and select.select([master], [], [], remaining)[0]
+                    chunk = os.read(master, 4096)
+                    assert chunk
+                    output.extend(chunk)
+                if marker == b"\x1b[?1049h":
+                    os.write(master, b"q")
             assert viewer.wait(timeout=10) == 0
             assert termios.tcgetattr(slave) == saved
         finally:

@@ -49,7 +49,7 @@ def create(ctx: Context, recipient: str, kind: str, body: str) -> Fields:
             ctx.now + ctx.fields.get("deadline", 86400),
         ),
     )
-    return _view(lookup(ctx, rid))
+    return request_view(lookup(ctx, rid))
 
 
 def _offer(ctx: Context) -> Fields:
@@ -85,7 +85,7 @@ def lookup(ctx: Context, rid: str) -> Row:
     return row
 
 
-def _view(row: Row) -> Fields:
+def request_view(row: Row) -> Fields:
     result = dict(row)
     result["request"] = result.pop("id")
     return result
@@ -93,7 +93,7 @@ def _view(row: Row) -> Fields:
 
 def status(ctx: Context) -> Fields:
     row = lookup(ctx, ctx.fields["request"])
-    result = _view(row)
+    result = request_view(row)
     if row["kind"] == "review":
         from .reviews import metadata
 
@@ -159,7 +159,7 @@ def transition(ctx: Context, row: Row) -> Fields:
     body = ctx.fields["body"] if ctx.op in ("progress", "complete", "fail") else state
     kind = f"late_{ctx.op}" if late else ctx.op
     emit(ctx, [other], kind, body, request=row["id"], thread=row["thread"])
-    return _view(lookup(ctx, row["id"]))
+    return request_view(lookup(ctx, row["id"]))
 
 
 def handle(ctx: Context) -> Fields:

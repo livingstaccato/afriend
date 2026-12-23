@@ -17,6 +17,28 @@ def test_owner_only(tmp_path):
     assert chat(tmp_path, "cancel", "--session", b, rid)["state"] == "cancelled"
 
 
+def test_retry_returns_current_request_without_repeating_action(tmp_path):
+    call = local(tmp_path)
+    a, b = [call("join", room="x", name=n)["session"] for n in "ab"]
+    rid = call("offer", a, to=["b"], body="task", deadline=2)["request"]
+    action = dict(request=rid, key="accept_once")
+    assert call("accept", b, **action)["state"] == "active"
+    stop = call("cancel", a, request=rid)
+    assert call("accept", b, **action) == {**stop, "key": "accept_once"}
+    assert call("accept", b, now=1002, **action)["state"] == "expired"
+    assert [item["kind"] for item in call("inbox", a)["items"]] == ["accept"]
+
+
+def test_task_accepts_literal_text_on_stdin(tmp_path):
+    a, b = [chat(tmp_path, "join", "--room", "x", "--name", n)["session"] for n in "ab"]
+    task = chat(tmp_path, "offer", "--session", a, "--to", "b", "--stdin", stdin="task")
+    rid = task["request"]
+    chat(tmp_path, "accept", "--session", b, rid)
+    text = "literal $USER\nsecond line"
+    for op in ("progress", "complete"):
+        assert chat(tmp_path, op, "--session", b, rid, "--stdin", stdin=text)["detail"] == text
+
+
 def _race_action(tmp_path, op, session, rid):
     try:
         return local(tmp_path)(op, session, request=rid)["state"]

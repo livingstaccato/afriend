@@ -106,8 +106,10 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         )
         return cmd
 
-    join = operation("join", "join this repository or a named room")
-    join.add_argument("--name", required=True, help="display name for this session")
+    join = operation("join", "join this repository or a named room", key=True)
+    join.add_argument("--name", help="routing name (default: a random unused name)")
+    join.add_argument("--role", help="public role, e.g. testability or author")
+    join.add_argument("--model", help="optional public model label")
     join.add_argument("--room", help="named room (required outside Git)")
     join.add_argument("--harness", help="host name, e.g. codex, claude or omp")
     join.add_argument(
@@ -150,7 +152,9 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     thread.add_argument("--cursor", help="continue from the previous page")
     wait = operation("wait", "wait for mail, replies or a request outcome")
     target = wait.add_mutually_exclusive_group()
-    target.add_argument("--thread", metavar="ID", help="collect replies in this thread")
+    target.add_argument(
+        "--thread", metavar="ID", help="collect replies to your latest message in this thread"
+    )
     target.add_argument("--request", metavar="ID", help="wait for a terminal request state")
     wait.add_argument(
         "--from",
@@ -180,20 +184,20 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     offer.add_argument(
         "--predecessor", metavar="ID", help="link a replacement to the earlier request"
     )
-    offer.add_argument("body", metavar="TASK")
+    _input(offer)
     _deadline(offer)
-    for name, description, body in (
-        ("accept", "take ownership of a request", None),
-        ("decline", "decline a pending request", None),
-        ("progress", "send a progress update", "UPDATE"),
-        ("complete", "finish a task with evidence", "EVIDENCE"),
-        ("fail", "report a failure", "REASON"),
-        ("cancel", "cancel, request a stop or confirm a stop", None),
+    for name, description in (
+        ("accept", "take ownership of a request"),
+        ("decline", "decline a pending request"),
+        ("progress", "send a progress update"),
+        ("complete", "finish a task with evidence"),
+        ("fail", "report a failure"),
+        ("cancel", "cancel, request a stop or confirm a stop"),
     ):
         action = operation(name, description, key=True)
         action.add_argument("request", metavar="REQUEST")
-        if body:
-            action.add_argument("body", metavar=body)
+        if name in {"progress", "complete", "fail"}:
+            _input(action)
     status = operation("status", "inspect a task or review request")
     status.add_argument("request", metavar="REQUEST")
     status.add_argument(

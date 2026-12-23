@@ -107,7 +107,9 @@ def test_report_run_prints_model_roster_to_stderr_and_keeps_stdout_path_only(tmp
     result = run_af(tmp_path, artifact, "--friend", "fake:good", "--model", "gpt-6-astra")
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == str(next((tmp_path / "runs").iterdir()))
+    run_dir = next((tmp_path / "runs").iterdir())
+    assert result.stdout.strip() == str(run_dir)
+    assert f"afriend status {run_dir.name} --watch --details --out" in result.stderr
     assert result.stderr.count("afriend: friends ready:\n") == 1
     assert result.stderr.index("afriend: friends ready:") < result.stderr.index(
         "afriend: warning: doc scope only"
@@ -126,6 +128,8 @@ def test_report_run_writes_ordered_safe_lifecycle_events(tmp_path):
     events = [json.loads(line) for line in (run_dir / "events.jsonl").read_text().splitlines()]
     assert [event["type"] for event in events] == [
         "run_started",
+        "friend_activity",
+        "friend_activity",
         "friend_finished",
         "round_finished",
         "run_finished",
@@ -140,9 +144,9 @@ def test_report_run_writes_ordered_safe_lifecycle_events(tmp_path):
     assert events[0]["schema_version"] == 1
     assert events[0]["run_id"] == run_dir.name
     assert events[0]["timestamp"].endswith("Z")
-    assert events[1]["payload"]["provider"] == "fake"
+    assert events[2]["payload"]["provider"] == "fake"
     assert events[1]["payload"]["friend"] == "fake-good-0"
-    assert events[1]["payload"]["lens"] == "configured"
+    assert events[3]["payload"]["lens"] == "configured"
     assert events[-1]["payload"]["next_action"] == "inspect_report"
     serialized = (run_dir / "events.jsonl").read_text()
     assert "missing guard" not in serialized

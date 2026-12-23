@@ -13,6 +13,21 @@ def test_preview_preserves_inbox(tmp_path):
     assert len(chat(tmp_path, "inbox", "--session", b)["items"]) == 1
 
 
+def test_cleanup_removes_unreferenced_ghosts_only_after_confirmation(tmp_path):
+    call = local(tmp_path)
+    call("join", room="old", name="a", key="join")
+    call("join", room="current", name="b", now=1001 + RETENTION)
+    for confirm in (False, True):
+        result = call("prune", now=1002 + RETENTION, older_than=30, confirm=confirm)
+        assert result["eligible"] == result["deleted"] == 0
+        assert result["eligible_members"] == result["eligible_rooms"] == 1
+        assert result["deleted_members"] == result["deleted_rooms"] == int(confirm)
+        with transaction(tmp_path / "state") as db:
+            rooms = [r[0] for r in db.execute("SELECT scope FROM rooms ORDER BY scope")]
+            assert rooms == (["named:current"] if confirm else ["named:current", "named:old"])
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
 def test_prune_rechecks_recent_activity_and_keeps_new_task(tmp_path):
     call = local(tmp_path)
     a, b = [call("join", room="x", name=n)["session"] for n in "ab"]
@@ -24,11 +39,15 @@ def test_prune_rechecks_recent_activity_and_keeps_new_task(tmp_path):
     # Keep both bindings alive across the expiry of their first messages.
     for sid in (a, b):
         call("checkin", sid, now=now - 2)
-    assert call("prune", now=now, older_than=30) == {"eligible": 2, "deleted": 0}
+    preview = call("prune", now=now, older_than=30)
+    assert preview["eligible"] == 2 and preview["deleted"] == 0
+    assert preview["eligible_members"] == preview["eligible_rooms"] == 0
     call("complete", b, request=old["request"], body="late", now=now)
     new = call("offer", a, to=["b"], body="New task", now=now)
     call("accept", b, request=new["request"], now=now)
-    assert call("prune", now=now, older_than=30, confirm=True) == {"eligible": 1, "deleted": 1}
+    result = call("prune", now=now, older_than=30, confirm=True)
+    assert result["eligible"] == result["deleted"] == 1
+    assert result["deleted_members"] == result["deleted_rooms"] == 0
     assert call("prune", now=now, older_than=30, confirm=True)["deleted"] == 0
     assert call("status", a, request=new["request"], now=now)["state"] == "active"
     assert call("status", a, request=old["request"], now=now)["detail"] == "late"

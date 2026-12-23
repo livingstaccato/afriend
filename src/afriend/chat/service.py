@@ -20,6 +20,8 @@ class ChatService(Protocol):
 
 
 def _dispatch(ctx: Context) -> Fields:
+    if ctx.op == "join":
+        return rooms.join(ctx, ctx.room)
     if ctx.op in {"peers", "leave", "checkin"}:
         return rooms.handle(ctx)
     if ctx.op in {"send", "reply", "ack", "thread", "inbox"}:
@@ -42,17 +44,29 @@ def _once(ctx: Context) -> Fields:
     signature = hashlib.sha256(
         json.dumps([ctx.op, ctx.fields], sort_keys=True).encode()
     ).hexdigest()
+    owner = ctx.session or "join:" + ctx.room
     prior = ctx.db.execute(
-        "SELECT * FROM retries WHERE sender=? AND retry_key=?", (ctx.session, ctx.key)
+        "SELECT * FROM retries WHERE sender=? AND retry_key=?", (owner, ctx.key)
     ).fetchone()
     if prior and prior["expires"] > ctx.now:
         if signature != prior["signature"]:
             raise ChatError("key_conflict", "Retry key already used for different input.")
-        return dict(json.loads(prior["response"]))
+        receipt: Fields = json.loads(prior["response"])
+        if ctx.op == "join":
+            sid = receipt["session"]
+            rooms.check_session(ctx.db, sid, ctx.now)
+            return {**rooms.member(ctx, sid, ctx.room), "key": ctx.key}
+        if "state" in receipt and "request" in receipt:
+            from . import tasks
+
+            # The mutation happened once. A stop, expiry or completion may
+            # have superseded the receipt while the caller was retrying.
+            receipt.update(tasks.request_view(tasks.lookup(ctx, receipt["request"])))
+        return receipt
     data = {**_dispatch(ctx), "key": ctx.key}
     ctx.db.execute(
         "INSERT OR REPLACE INTO retries VALUES(?,?,?,?,?)",
-        (ctx.session, ctx.key, signature, json.dumps(data), ctx.now + RETENTION),
+        (owner, ctx.key, signature, json.dumps(data), ctx.now + RETENTION),
     )
     return data
 
@@ -76,23 +90,25 @@ class LocalChat:
             # explicit integer seconds, CLI requests use the current clock.
             if now is None:
                 now = int(time.time())
-            room = rooms.check_session(db, sid, now) if sid else ""
+            room = rooms.check_session(db, sid, now) if sid else scope
             ctx = Context(
                 db, sid, room, operation, fields, now, cwd, fields.get("key") or new_id("key")
             )
-            if scope:
+            if scope and "key" not in fields:
                 return rooms.join(ctx, scope)
             return _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
 
     def _wait(self, sid: str, fields: Fields, cwd: Path, now: int | None) -> Fields:
         seconds = fields.get("timeout", 30)
         listening = seconds and not ({"thread", "request"} & fields.keys())
-        until = (now if now is not None else int(time.time())) + seconds
+        deadline = (now if now is not None else int(time.time())) + seconds
+        until = 0
 
         def poll(elapsed: int, close: bool) -> Fields:
+            nonlocal until
             if close and not listening:
                 return {}
-            with transaction(self.state_home) as db:
+            with transaction(self.state_home, nonblocking=True) as db:
                 if close:
                     db.execute(
                         "UPDATE members SET listening=0 WHERE id=? AND listening=?", (sid, until)
@@ -101,6 +117,9 @@ class LocalChat:
                 current = int(time.time()) if now is None else now + elapsed
                 room = rooms.check_session(db, sid, current)
                 if listening:
+                    # Renew on each poll so even a crash or a busy store at
+                    # cleanup leaves at most two seconds of stale presence.
+                    until = min(deadline, current + 2)
                     db.execute(
                         "UPDATE members SET listening=? WHERE id=? AND listening<?",
                         (until, sid, until),

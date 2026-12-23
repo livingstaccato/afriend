@@ -1,6 +1,7 @@
 """Bounded synchronous waits. Each poll releases the store before sleeping."""
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 import json
 import time
@@ -36,15 +37,22 @@ def read(ctx: Context) -> Fields:
     root = messages._event(ctx, tid)
     if root["thread"] != tid:
         raise ChatError("unavailable", "Use the original thread ID.")
-    # Keep one response per member, even if a single peer sends many messages.
+    # Replies can arrive out of order. Scope a follow-up to the question the
+    # caller most recently sent, even when both questions share a timestamp.
+    question = ctx.db.execute(
+        """SELECT id, envelope FROM events WHERE room=? AND thread=? AND sender=?
+           AND kind='reply' ORDER BY seq DESC LIMIT 1""",
+        (ctx.room, tid, ctx.session),
+    ).fetchone()
+    parent = question["id"] if question else tid
     rows = ctx.db.execute(
         """SELECT e.envelope FROM events e JOIN inbox i ON e.seq=i.event
         WHERE e.room=? AND e.thread=? AND i.recipient=? AND e.kind='reply'
-        AND e.expires>? ORDER BY e.seq""",
-        (ctx.room, tid, ctx.session, ctx.now),
+        AND e.expires>? AND e.parent=? ORDER BY e.seq""",
+        (ctx.room, tid, ctx.session, ctx.now, parent),
     )
 
-    msg = json.loads(root["envelope"])
+    msg = json.loads((question or root)["envelope"])
     expected = dict(zip(msg["recipients"], msg["recipient_names"], strict=True))
     expected[msg["sender"]] = msg["sender_name"]
     expected.pop(ctx.session, None)
@@ -70,16 +78,35 @@ def read(ctx: Context) -> Fields:
 
 def wait_for(read: Callable[[int, bool], Fields], seconds: int) -> Fields:
     start = time.monotonic()
+    deadline = start + seconds
+    last: Fields | None = None
+    field = "state"
     try:
         while True:
-            result = read(int(time.monotonic() - start), False)
-            field = "wait_state" if "wait_state" in result else "state"
-            if result[field] == "ready":
-                return result
-            remaining = start + seconds - time.monotonic()
+            try:
+                result = read(int(time.monotonic() - start), False)
+            except ChatError as exc:
+                if not exc.retryable or not seconds:
+                    raise
+            else:
+                if seconds and time.monotonic() >= deadline:
+                    break
+                field = "wait_state" if "wait_state" in result else "state"
+                if result[field] == "ready":
+                    return result
+                last = result
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return {**result, field: "timeout"}
+                break
             time.sleep(min(0.25, remaining))
+            if time.monotonic() >= deadline:
+                break
+        if last is None:
+            raise ChatError("busy", "No snapshot available before the deadline.", retryable=True)
+        return {**last, field: "timeout"}
     finally:
         if seconds:
-            read(0, True)
+            # Listening is a lease. A failed cleanup expires by itself and
+            # must never replace a collected answer or the original error.
+            with suppress(ChatError):
+                read(0, True)

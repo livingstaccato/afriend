@@ -22,6 +22,8 @@ is the difference between "slow" and "stuck".
 """
 
 from dataclasses import dataclass, field
+from pathlib import Path
+import shlex
 import sys
 import threading
 import time
@@ -51,6 +53,9 @@ _TICK_S = 0.5
 # or other user content, so every dispatched friend receives this fixed,
 # descriptive label instead.
 _LIFECYCLE_LENS = "configured"
+_PUBLIC_ROLES = frozenset(
+    {"ops", "security", "testability", "spec-vs-reality", "assumptions", "scope"}
+)
 _MODEL_SOURCE_LABELS = MODEL_SOURCE_LABELS
 _PROVIDER_DISPLAY_NAMES = PROVIDER_DISPLAY_NAMES
 
@@ -93,6 +98,7 @@ class Progress:
     event_writer: EventWriter | None = field(default=None, repr=False)
     _terminal_event_written: bool = field(default=False, repr=False)
     _roster_announced: bool = field(default=False, repr=False)
+    _phase: str = field(default="reviewing", init=False)
 
     # --- writing ----------------------------------------------------------
 
@@ -119,6 +125,13 @@ class Progress:
 
     def note(self, text: str) -> None:
         self._emit(f"afriend: {text}")
+
+    def watch_command(self, run_id: str, root: Path | None) -> None:
+        command = ["afriend", "status", run_id, "--watch", "--details"]
+        if root is not None:
+            command.extend(["--out", str(root)])
+        if all(part.isprintable() for part in command):
+            self.note(f"watch in another terminal: {shlex.join(command)}")
 
     def resolved_roster(
         self,
@@ -235,6 +248,9 @@ class Progress:
     # --- round lifecycle --------------------------------------------------
 
     def round_started(self, round_no: int, kind: str, names: list[str]) -> None:
+        self._phase = "judging" if kind == "judging" else "reviewing"
+        for name in names:
+            self._event("friend_activity", {"friend": name, "round": round_no, "status": "waiting"})
         friends = ", ".join(names)
         self._emit(f"afriend: round {round_no} ({kind}): {len(names)} friends -- {friends}")
         self._start_heartbeat()
@@ -255,7 +271,8 @@ class Progress:
         lens: str = "unknown",
         round_no: int = 1,
     ) -> None:
-        del lens
+        # Show only built-in role labels. Free-form lenses stay private.
+        role = {"lens": lens} if lens in _PUBLIC_ROLES else {}
         with self._lock:
             self._in_flight[name] = _InFlight(
                 started=time.monotonic(),
@@ -264,6 +281,16 @@ class Progress:
                 lens=_LIFECYCLE_LENS,
                 round_no=round_no,
             )
+        self._event(
+            "friend_activity",
+            {
+                "friend": name,
+                "provider": provider,
+                "round": round_no,
+                "status": self._phase,
+                **role,
+            },
+        )
 
     def friend_finished(self, name: str, outcome: str, *, succeeded: bool = True) -> None:
         with self._lock:

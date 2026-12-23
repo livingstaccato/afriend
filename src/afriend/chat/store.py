@@ -56,12 +56,20 @@ def _prepare(home: Path, *, create: bool) -> Path:
 
 
 @contextmanager
-def _access() -> Iterator[None]:
+def _access(*, nonblocking: bool = False) -> Iterator[None]:
+    if not _LOCK.acquire(blocking=not nonblocking):
+        raise ChatError("busy", "The chat store is busy. Retry shortly.", retryable=True)
     try:
-        with _LOCK:
-            yield
+        yield
     except sqlite3.Error as exc:
-        if getattr(exc, "sqlite_errorcode", 0) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        code = getattr(exc, "sqlite_errorcode", 0)
+        if code == sqlite3.SQLITE_READONLY_ROLLBACK:
+            raise ChatError(
+                "recovery_required",
+                "Waiting for SQLite recovery. Run afriend chat checkin --session ID as a participant.",
+                retryable=True,
+            ) from exc
+        if code & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise ChatError(
                 "busy", "The chat store is busy. Retry shortly.", retryable=True
             ) from exc
@@ -73,13 +81,16 @@ def _access() -> Iterator[None]:
             "storage",
             "Cannot access private chat state. Check permissions and the state directory.",
         ) from exc
+    finally:
+        _LOCK.release()
 
 
 @contextmanager
-def transaction(home: Path) -> Iterator[sqlite3.Connection]:
-    with _access():
+def transaction(home: Path, *, nonblocking: bool = False) -> Iterator[sqlite3.Connection]:
+    with _access(nonblocking=nonblocking):
         path = _prepare(home, create=True)
-        with closing(sqlite3.connect(path, timeout=3.0, isolation_level=None)) as db:
+        timeout = 0.0 if nonblocking else 3.0
+        with closing(sqlite3.connect(path, timeout=timeout, isolation_level=None)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA foreign_keys=ON")
@@ -92,7 +103,7 @@ def transaction(home: Path) -> Iterator[sqlite3.Connection]:
 @contextmanager
 def snapshot(home: Path) -> Iterator[sqlite3.Connection | None]:
     """Watchers can start before the first join. Never initialize or migrate state."""
-    with _access():
+    with _access(nonblocking=True):
         try:
             path = _prepare(home, create=False)
         except FileNotFoundError:

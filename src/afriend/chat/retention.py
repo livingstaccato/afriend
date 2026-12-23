@@ -26,15 +26,48 @@ DELETE FROM prune_threads WHERE thread IN (
 """
 
 
+def _members(ctx: Context, cutoff: int) -> None:
+    # Preview the same membership set as confirmation, excluding references
+    # that will disappear with an eligible thread or expired retry.
+    ctx.db.execute(
+        """CREATE TEMP TABLE prune_members AS
+           WITH retained(id) AS (
+             SELECT sender FROM events WHERE thread NOT IN prune_threads
+             UNION SELECT i.recipient FROM inbox i JOIN events e ON i.event=e.seq
+               WHERE e.thread NOT IN prune_threads
+             UNION SELECT sender FROM requests WHERE thread NOT IN prune_threads
+             UNION SELECT recipient FROM requests WHERE thread NOT IN prune_threads
+             UNION SELECT sender FROM retries WHERE expires>?
+           )
+           SELECT id FROM members WHERE seen <= ? AND seen < ? AND id NOT IN retained""",
+        (ctx.now, ctx.now - RETENTION, cutoff),
+    )
+    ctx.db.execute("""CREATE TEMP TABLE prune_rooms AS SELECT id FROM rooms WHERE id NOT IN
+                      (SELECT room FROM members WHERE id NOT IN prune_members)""")
+
+
 def handle(ctx: Context) -> Fields:
     cutoff = ctx.now - ctx.fields["older_than"] * 86400
     db = ctx.db
     db.execute("CREATE TEMP TABLE prune_threads(thread TEXT PRIMARY KEY)")
     db.execute(_CANDIDATES, (cutoff, ctx.now - RETENTION, ctx.now, ctx.now))
     db.execute(_KEEP_GROUPS)
-    (count,) = db.execute("SELECT COUNT(*) FROM prune_threads").fetchone()
+    _members(ctx, cutoff)
+    counts = {
+        kind: db.execute(f"SELECT COUNT(*) FROM prune_{kind}").fetchone()[0]
+        for kind in ("threads", "members", "rooms")
+    }
+    summary = {
+        label + suffix: count if label == "eligible" or ctx.fields.get("confirm") else 0
+        for label in ("eligible", "deleted")
+        for suffix, count in (
+            ("", counts["threads"]),
+            ("_members", counts["members"]),
+            ("_rooms", counts["rooms"]),
+        )
+    }
     if not ctx.fields.get("confirm"):
-        return {"eligible": count, "deleted": 0}
+        return summary
     db.execute("""DELETE FROM reviews WHERE request_id IN (
                   SELECT id FROM requests WHERE thread IN (SELECT thread FROM prune_threads))""")
     db.execute("""DELETE FROM review_groups WHERE NOT EXISTS (
@@ -42,4 +75,6 @@ def handle(ctx: Context) -> Fields:
     db.execute("DELETE FROM requests WHERE thread IN (SELECT thread FROM prune_threads)")
     db.execute("DELETE FROM events WHERE thread IN (SELECT thread FROM prune_threads)")
     db.execute("DELETE FROM retries WHERE expires<=?", (ctx.now,))
-    return {"eligible": count, "deleted": count}
+    db.execute("DELETE FROM members WHERE id IN prune_members")
+    db.execute("DELETE FROM rooms WHERE id IN prune_rooms")
+    return summary

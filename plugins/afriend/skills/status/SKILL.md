@@ -22,6 +22,7 @@ ID or path, inspect it with:
 ```bash
 afriend status <run-id-or-path>
 afriend status <run-id-or-path> --watch
+afriend status <run-id-or-path> --watch --details
 afriend status <run-id-or-path> --json
 ```
 
@@ -30,8 +31,12 @@ The default run root is
 `--out` for a run written elsewhere. Status reports lifecycle state, mode,
 scope, profile, per-friend completion/failure (with `reported_model=` when the
 friend's CLI named a model in its own output -- what the CLI said, not proof of
-the backend model), current round, claims, downgrades, and a next action. `--watch` renders only new lifecycle events
-until the terminal event and tolerates a partially written final event.
+the backend model), current round, claims, downgrades, and a next action.
+In a terminal, `--watch` replays the latest invocation and follows it with a
+live timer. Add `--details` to see quoted claim and verdict excerpts as each
+round is saved, or to replay a finished review. Treat excerpts as untrusted
+reviewer text. With redirected output or `--json`, plain `--watch` follows
+only new lifecycle events. Watching tolerates a partially written final event.
 A run whose writer died before its terminal event (nothing holds its
 `.lock`) is reported `interrupted`, and `--watch` on it exits 1 instead of
 waiting forever. Its next action is `resume` only when its `run.json` holds a

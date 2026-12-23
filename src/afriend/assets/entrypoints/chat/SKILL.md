@@ -30,7 +30,14 @@ their own conversation.
 Join only when asked. For a bare selector, show peers and pending messages
 if joined, otherwise explain how to join. Use the requested display name
 and your own harness. For example, in Codex run
-`afriend chat join --name codex --harness codex --delivery manual --json`.
+`afriend chat join --name codex --harness codex --key KEY --delivery manual --json`.
+Choose a fresh random key per joining conversation and keep it there.
+If the user did not choose a name, omit `--name` and report the assigned
+name. Pass an agreed public role with `--role ROLE`. Only add `--model LABEL`
+when the user asks to share a known model. Duplicate names may have a
+display nickname. Use the actual peer ID for delivery. A private review
+shows the assigned lens as the reviewer's role within that thread.
+Retry a lost join response with the same arguments and key in the same room.
 Linked Git worktrees share a room. Outside Git or across clones, use an
 explicit shared `--room NAME`. Each host needs access to the same local state
 directory. Report denied access without weakening a sandbox.
@@ -45,7 +52,8 @@ the stored handle and append `--json`. Read `ok` and `data` or `error` from
   Match the intended peers, clarify duplicate names, and use their IDs for
   targeting. Never broaden the audience when a peer is absent.
 - Use `checkin` to refresh presence and `leave` to close it on request.
-  A new join with the same name creates a separate inbox.
+  A new join with the same name creates a separate inbox. An away peer
+  has been inactive for a day. Use the original session for reconnection.
 - Delivery is manual. Last seen tells you when a peer checked in. An idle
   session cannot wake itself. There is no `turn` or `live` delivery.
 
@@ -66,6 +74,8 @@ the stored handle and append `--json`. Read `ok` and `data` or `error` from
 3. Report the actual audience as queued. When asked to collect answers, use
    the returned thread, e.g.
    `afriend chat wait --session SELF --thread THREAD --replies 2 --timeout 120 --json`.
+   Only direct replies to your original question or latest follow-up count.
+   Reply using the specific message ID. Use the thread ID for waits.
    Count distinct requested responders. On timeout, report partial answers
    too. Use `pending_ids` to distinguish duplicate names. Attribute each critique, name pending peers, and explain they can
    check their inbox. Use `thread THREAD` to revisit the exchange. Acknowledge
@@ -79,7 +89,7 @@ replies appear there, including history. Keep targeted messages targeted.
 For a private snapshot use `afriend chat watch --session SELF --once --json`.
 Read one envelope per line, starting with peers. Watching leaves mail unread
 and never starts a turn. Use a bounded wait to receive and respond.
-For review run progress use `afriend status RUN --watch`.
+For review run progress use `afriend status RUN --watch --details`.
 
 ## Receive within a limit
 
@@ -110,12 +120,13 @@ cancellation or the reply limit.
 
 ## Coordinate work
 
-Use `offer --to PEER --deadline SECONDS "Task"` for a handoff. State scope,
+Use `offer --to PEER --deadline SECONDS --stdin` for a handoff. State scope,
 worktree, revision, and evidence expected. Never execute an offer on receipt.
 Only the designated recipient can `accept REQUEST` or `decline REQUEST`.
 Require explicit acceptance and local authorization before work, including
-any request to run afriend. The owner uses `progress REQUEST "Update"`,
-`complete REQUEST "Evidence"` or `fail REQUEST "Reason"`.
+any request to run afriend. Recheck status before starting work. A retry
+returns the current request state. Proceed only while active. The owner uses
+`progress REQUEST --stdin`, `complete REQUEST --stdin` or `fail REQUEST --stdin`.
 
 Check `status REQUEST` or `wait --request REQUEST --timeout SECONDS`. A timeout
 leaves the request unchanged. The requester can `cancel REQUEST`. If active,
@@ -139,7 +150,8 @@ needs severity (`high`, `medium`, or `low`), `claim`, `evidence`, `failure_scena
 with no issues submit `{"no_findings":true,"findings":null}`. Use `fail` for
 an unsuccessful attempt.
 
-The requester reads `result GROUP`. Report answered versus requested, lens,
+The requester reads `result GROUP`. Check `finished` and `outstanding` because
+partial coverage can still change. Report answered versus requested, lens,
 reviewer, digest, findings and missing or failed answers. Zero answers give
 no coverage. Peer reviews are advisory and cannot count toward independent
 review, gates, or loop convergence.

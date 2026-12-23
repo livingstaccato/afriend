@@ -519,8 +519,9 @@ def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
     status_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
     status_p.add_argument("--out", default=None, help="run root, if not the default")
     status_p.add_argument("--json", action="store_true", help="machine-readable output")
+    status_p.add_argument("--watch", action="store_true", help="follow live review progress")
     status_p.add_argument(
-        "--watch", action="store_true", help="follow lifecycle events until finished"
+        "--details", action="store_true", help="with --watch, replay and follow claims and verdicts"
     )
 
 

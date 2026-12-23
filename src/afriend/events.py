@@ -30,7 +30,14 @@ EVENT_SCHEMA_VERSION: Final = 1
 MAX_EVENT_BYTES: Final = 4 * 1024
 MAX_EVENT_LOG_BYTES: Final = 8 * 1024 * 1024
 EVENT_TYPES: Final = frozenset(
-    {"run_started", "friend_finished", "friend_failed", "round_finished", "run_finished"}
+    {
+        "run_started",
+        "friend_activity",
+        "friend_finished",
+        "friend_failed",
+        "round_finished",
+        "run_finished",
+    }
 )
 _NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _RUN_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -53,6 +60,7 @@ _NEXT_ACTIONS: Final = frozenset(
 )
 _MODE_VALUES: Final = frozenset({"report", "crossexam", "gate", "loop"})
 _FIELDS: Final[dict[str, frozenset[str]]] = {
+    "friend_activity": frozenset({"friend", "round", "status", "provider", "lens"}),
     "run_started": frozenset({"mode", "profile", "status", "scope", "repository_scope_mode"}),
     "friend_finished": frozenset(
         {"friend", "provider", "lens", "round", "duration_s", "status", "next_action"}
@@ -64,6 +72,7 @@ _FIELDS: Final[dict[str, frozenset[str]]] = {
     "run_finished": frozenset({"duration_s", "status", "next_action"}),
 }
 _REQUIRED_FIELDS: Final[dict[str, frozenset[str]]] = {
+    "friend_activity": frozenset({"friend", "round", "status"}),
     "run_started": frozenset({"mode", "profile", "status"}),
     "friend_finished": frozenset({"friend", "provider", "lens", "round", "duration_s", "status"}),
     "friend_failed": frozenset({"friend", "provider", "lens", "round", "duration_s", "status"}),
@@ -126,9 +135,8 @@ def _validate_payload(event_type: str, payload: Mapping[str, object]) -> dict[st
         scope_mode = data["repository_scope_mode"]
         if not isinstance(scope_mode, str) or scope_mode not in {"automatic", "explicit"}:
             raise _invalid("repository_scope_mode must be 'automatic' or 'explicit'")
-    if "status" in data and (
-        not isinstance(data["status"], str) or data["status"] not in _STATUSES
-    ):
+    statuses = {"waiting", "reviewing", "judging"} if event_type == "friend_activity" else _STATUSES
+    if "status" in data and (not isinstance(data["status"], str) or data["status"] not in statuses):
         raise _invalid(f"status must be one of {sorted(_STATUSES)!r}")
     if "next_action" in data and (
         not isinstance(data["next_action"], str) or data["next_action"] not in _NEXT_ACTIONS

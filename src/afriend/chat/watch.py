@@ -21,10 +21,10 @@ class Batch:
     more: bool = False
 
 
-def _visible(row: sqlite3.Row) -> Fields:
+def _visible(row: sqlite3.Row, directory: dict[str, Fields]) -> Fields:
     # Never include session handles, retry keys or hidden sequence numbers in a stream.
     event = json.loads(row["envelope"])
-    return {
+    item = {
         name: event[name]
         for name in (
             "sender_name",
@@ -40,6 +40,20 @@ def _visible(row: sqlite3.Row) -> Fields:
         "visibility": event.get("visibility", "participants"),
     }
 
+    def person(sid: str, name: str) -> Fields:
+        info = directory.get(sid, {"name": name, "harness": "unknown"})
+        if sid == row["reviewer"]:
+            return {**info, "role": row["lens"]}
+        return info
+
+    if "sender" in event:
+        item["sender_info"] = person(event["sender"], event["sender_name"])
+        item["recipient_info"] = [
+            person(sid, name)
+            for sid, name in zip(event["recipients"], event["recipient_names"], strict=True)
+        ]
+    return item
+
 
 class Watch:
     def __init__(self, home: Path, cwd: Path, session: str | None, fields: Fields) -> None:
@@ -53,26 +67,30 @@ class Watch:
         self.peer = fields.get("peer")
         self.tail = fields.get("tail", 20)
         self.cursor: int | None = None
+        self.room_id: str | None = None
 
-    def _empty(self) -> Batch:
-        if self.session:
+    def _empty(self, *, missing_store: bool = False) -> Batch:
+        if self.session and not (missing_store and self.room_id):
             raise ChatError("unavailable", "Unknown, closed or expired session.")
+        if self.room_id is not None:
+            raise ChatError("disconnected", "Room unavailable. Reconnecting…", retryable=True)
         self.cursor = 0
         return Batch(rooms.label(self.key), [], [])
 
-    def poll(self) -> Batch:
+    def poll(self, *, now: int | None = None) -> Batch:
         """Read one consistent page. Release the database before output or sleeping."""
         with snapshot(self.home) as db:
             if db is None:
-                return self._empty()
+                return self._empty(missing_store=True)
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
-                return self._empty()
-            if version not in (4, VERSION):
+                return self._empty(missing_store=True)
+            if version not in (4, 5, VERSION):
                 raise ChatError(
                     "unsupported_schema", "This chat store requires a different version of afriend."
                 )
-            now = int(time.time())
+            if now is None:
+                now = int(time.time())
             if self.session:
                 room = db.execute(
                     """SELECT r.id,r.scope FROM rooms r JOIN members m ON r.id=m.room
@@ -86,14 +104,16 @@ class Watch:
             if room is None:
                 return self._empty()
             rid = room["id"]
+            if self.room_id and rid != self.room_id:
+                self.cursor = 0
+            self.room_id = rid
             peers = [
                 dict(
-                    name=row["name"],
-                    harness=row["harness"],
-                    availability="listening" if row["listening"] > now else "manual",
+                    **rooms.identity(row),
+                    availability=rooms.availability(row, now),
                 )
                 for row in db.execute(
-                    """SELECT name,harness,listening FROM members WHERE
+                    """SELECT * FROM members WHERE
                        room=? AND closed IS NULL AND seen>? ORDER BY name,id""",
                     (rid, now - RETENTION),
                 )
@@ -129,7 +149,9 @@ class Watch:
         order = "DESC" if initial else "ASC"
         limit = self.tail if initial else PAGE
         rows = db.execute(
-            "SELECT e.seq,e.envelope FROM events e WHERE "
+            """SELECT e.seq,e.envelope,r.lens,r.reviewer FROM events e
+            LEFT JOIN requests q ON q.thread=e.thread AND q.room=e.room
+            LEFT JOIN reviews r ON r.request_id=q.id WHERE """
             + " AND ".join(clauses)
             + f" ORDER BY e.seq {order} LIMIT :limit",
             dict(
@@ -146,4 +168,10 @@ class Watch:
             rows.reverse()
         more = not initial and len(rows) == limit
         self.cursor = rows[-1]["seq"] if more else high
-        return [_visible(row) for row in rows], more
+        directory = {}
+        if rows:
+            directory = {
+                row["id"]: rooms.identity(row)
+                for row in db.execute("SELECT * FROM members WHERE room=?", (rid,))
+            }
+        return [_visible(row, directory) for row in rows], more
