@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**Confined friends on macOS can find their provider.** A friend under
+`sandbox-exec` could not resolve any hostname: macOS answers name lookups
+through the system resolver's socket, which the profile did not allow, so
+every OS-confined friend failed with `getaddrinfo ENOTFOUND`. The profile now
+allows that socket. It adds no reach beyond the DNS port already allowed.
+
+**A CLI installed as a `.bin` shim script can read itself.** mise's npm
+backend and pnpm write `node_modules/.bin/<cli>` as a script rather than a
+link, so the package it launches was never granted and codex died at once
+with "Cannot read package config". Such a CLI now gets the one `node_modules`
+directory its shim launches from.
+
 ## 0.16.0
 
 **Chat with agents you already have open.** Send a question to one agent,

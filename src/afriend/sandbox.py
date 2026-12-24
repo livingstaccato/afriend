@@ -745,6 +745,26 @@ def _node_package_root(executable: Path) -> Path | None:
     return None
 
 
+def _shim_modules_root(executable: Path) -> Path | None:
+    """The `node_modules` a shim SCRIPT in its `.bin/` launches from, if any.
+
+    pnpm, and mise's npm backend after it, write `node_modules/.bin/<cli>` as
+    a shell script that execs node on a package in the virtual store beside
+    it (`node_modules/.pnpm/...`, `node_modules/.mise/...`). Resolving such an
+    executable never leaves `.bin/`, so `_node_package_root` finds no package
+    and the CLI cannot read its own code. npm's `.bin/<cli>` is a link INTO
+    one package and resolves out of `.bin/`; it never reaches this rule.
+
+    Bounded like the package rule: the grant is exactly one `node_modules`
+    directory, and never a broad root.
+    """
+    bin_dir = executable.parent
+    modules = bin_dir.parent
+    if bin_dir.name != ".bin" or modules.name != "node_modules":
+        return None
+    return None if _is_broad_root(modules) else modules
+
+
 def _executable_dir_grants(executable: Path) -> list[Path]:
     """Directories (or files) to grant so `executable` can be run and resolved.
 
@@ -846,6 +866,10 @@ def policy_for(
             # first time kimi ran confined: it died in 0s on
             # ERR_MODULE_NOT_FOUND for a dependency one directory up.
             package_root = _node_package_root(Path(found).resolve())
+            if package_root is None:
+                # No package to resolve into: a shim script in `.bin/` (codex
+                # under mise died in 0s on "Cannot read package config").
+                package_root = _shim_modules_root(Path(found).resolve())
             if package_root is not None and package_root not in reads:
                 reads.append(package_root)
     for raw in adapter_read:

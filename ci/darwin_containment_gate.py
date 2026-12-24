@@ -31,6 +31,7 @@ REQUIRED_NODEIDS = (
             "test_without_a_server_nothing_can_listen",
             "test_udp_to_a_loopback_port_nobody_allowed_is_not_delivered",
             "test_udp_to_an_allowed_loopback_port_is_delivered",
+            "test_a_confined_friend_can_resolve_its_models_hostname",
         )
     ),
 )

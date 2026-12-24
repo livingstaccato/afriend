@@ -152,3 +152,54 @@ def test_a_symlink_whose_target_sits_in_home_grants_only_the_target(tmp_path, mo
     assert home.resolve() not in policy.read_paths
     assert link_dir in policy.read_paths
     assert real.resolve() in policy.read_paths
+
+
+def _shim_store(root: Path) -> tuple[Path, Path, Path]:
+    """A pnpm-style install: `node_modules/.bin/<cli>` is a shell SCRIPT that
+    execs node on a package inside the virtual store beside it. Returns the
+    shim, the `node_modules` directory and the real package."""
+    modules = root / "installs" / "npm-openai-codex" / "0.156.1" / "node_modules"
+    package = modules / ".mise" / "@openai+codex@0.156.1" / "node_modules" / "@openai" / "codex"
+    _tool(package / "bin", "codex.js")
+    (package / "package.json").write_text("{}\n")
+    shim = _tool(modules / ".bin", "codex")
+    return shim, modules, package
+
+
+def test_a_shim_script_in_dot_bin_gets_the_node_modules_it_launches_from(tmp_path, monkeypatch):
+    """mise's npm backend (and pnpm) write `node_modules/.bin/codex` as a
+    script, not a link, so resolving it never leaves `.bin/` and the package
+    it runs -- `node_modules/.mise/@openai+codex@VERSION/...` -- was never
+    granted. codex died in 0s: 'Cannot read package config ... operation not
+    permitted'."""
+    home = tmp_path / "home"
+    shim, modules, package = _shim_store(home / ".local" / "share" / "mise")
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(shim))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+    policy = sandbox.policy_for(tmp_path / "work", "cli", (), ())
+
+    granted = [p for p in policy.read_paths if package.resolve().is_relative_to(p)]
+    assert granted, [str(p) for p in policy.read_paths]
+    # That one install's modules, never the version directory or anything above.
+    for wider in (modules.parent, modules.parent.parent, home / ".local" / "share", home):
+        assert wider.resolve() not in policy.read_paths
+
+
+def test_a_linked_dot_bin_entry_still_gets_only_its_package(tmp_path, monkeypatch):
+    """npm's own `.bin/<cli>` is a LINK into one package; that stays a
+    one-package grant, not the whole `node_modules`."""
+    modules = tmp_path / "home" / "project" / "node_modules"
+    package = modules / "some-cli"
+    script = _tool(package / "dist", "main.mjs")
+    (package / "package.json").write_text("{}\n")
+    (modules / ".bin").mkdir()
+    link = modules / ".bin" / "cli"
+    link.symlink_to(script)
+    monkeypatch.setattr(sandbox.execresolve, "safe_which", lambda _binary: str(link))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+
+    policy = sandbox.policy_for(tmp_path / "work", "cli", (), ())
+
+    assert package.resolve() in policy.read_paths
+    assert modules.resolve() not in policy.read_paths

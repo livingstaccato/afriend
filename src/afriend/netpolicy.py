@@ -375,6 +375,11 @@ def linux_downgrade(friends: list[str]) -> str | None:
     )
 
 
+# The system resolver's socket (`/var/run` is a link to `/private/var/run`, and
+# SBPL matches the resolved path).
+DARWIN_RESOLVER_SOCKET = "/private/var/run/mDNSResponder"
+
+
 def darwin_rules(
     ports: Iterable[int], loopback_ports: Iterable[int], listen_ports: Iterable[int] = ()
 ) -> list[str]:
@@ -391,6 +396,11 @@ def darwin_rules(
         "; dev server is exfiltration with extra steps. SBPL takes the last",
         "; matching rule, so this denies AFTER the allows above.",
         '(deny network-outbound (remote ip "localhost:*"))',
+        "; Names: macOS answers getaddrinfo through mDNSResponder's UNIX",
+        "; socket, not by a datagram to port 53, so without this a friend",
+        "; cannot find its provider at all. It adds no reach: the port 53",
+        "; allow above already lets a friend send any DNS query it likes.",
+        f'(allow network-outbound (literal "{DARWIN_RESOLVER_SOCKET}"))',
     ]
     loopback = sorted(set(loopback_ports))
     if loopback:

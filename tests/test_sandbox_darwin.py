@@ -40,6 +40,10 @@ pytestmark = [
 _PYTHON = Path(sys.executable).resolve()
 _STDLIB = Path(sys.base_prefix).resolve()
 
+# A public name to resolve; never connected to. Any name served by ordinary DNS
+# does: the test is about reaching the system resolver, not about this host.
+_RESOLVABLE_HOST = "example.com"
+
 _PROBE = r"""
 import errno, json, os, socket, sys
 
@@ -67,6 +71,8 @@ def run(op, arg):
                 server.bind(("127.0.0.1", arg))
                 server.listen()
             return {"ok": True}
+        if op == "resolve":
+            return {"ok": bool(socket.getaddrinfo(arg, 443, type=socket.SOCK_STREAM))}
         if op == "serve":
             with socket.socket() as server:
                 server.bind(("127.0.0.1", arg))
@@ -79,6 +85,8 @@ def run(op, arg):
                     data = conn.recv(64)
                     conn.sendall(b"served:" + data)
             return {"ok": data.decode()}
+    except socket.gaierror:
+        return {"error": "unresolved"}
     except OSError as exc:
         name = errno.errorcode.get(exc.errno) if exc.errno else None
         return {"error": name or type(exc).__name__}
@@ -400,3 +408,19 @@ def test_udp_to_an_allowed_loopback_port_is_delivered(tmp_path, workdir, udp_lis
     (result,) = _probe(tmp_path, policy, [["udp", udp_listener.port]])
     assert result == {"ok": True}
     assert udp_listener.received() == [b"datagram"]
+
+
+# --- Name resolution ----------------------------------------------------------------
+
+
+def test_a_confined_friend_can_resolve_its_models_hostname(tmp_path, workdir):
+    """A friend reaches its model by name. macOS answers getaddrinfo through
+    mDNSResponder's UNIX socket, not by a datagram to port 53, so the port
+    allows alone leave every confined friend unable to find its provider
+    (`getaddrinfo ENOTFOUND`), while a numeric connection would still pass."""
+    try:
+        socket.getaddrinfo(_RESOLVABLE_HOST, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        pytest.skip("this machine cannot resolve a public name unconfined")
+    (result,) = _probe(tmp_path, _policy(workdir), [["resolve", _RESOLVABLE_HOST]])
+    assert result == {"ok": True}, result
