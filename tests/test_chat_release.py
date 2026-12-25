@@ -327,3 +327,74 @@ def test_a_failed_send_releases_the_notice_for_the_next_listen(tmp_path, monkeyp
     retry = Listener(state, target, "stdout")
     retry.start(int(time.time()))
     assert retry.next_notice(int(time.time()))["message"] == mid
+
+
+@pytest.fixture
+def no_hosts(tmp_path, monkeypatch, capsys):
+    """Run chat setup in an empty home with no host CLI on PATH."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(setup.Path, "home", lambda: home)
+    for name in (
+        "PI_CODING_AGENT_DIR",
+        "XDG_CONFIG_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "KIMI_CODE_HOME",
+        "CODEX_HOME",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    exe = tmp_path / "afriend"
+    exe.touch()
+    monkeypatch.setattr(sys, "argv", [str(exe)])
+    monkeypatch.setattr(setup, "safe_which", lambda host: None)
+
+    def run(*options):
+        code = main(["chat", "setup", *options, "--json"])
+        rows = json.loads(capsys.readouterr().out)["data"]["receivers"]
+        return code, {(row["host"], row["target"].split(" ")[0]): row["status"] for row in rows}
+
+    return home, run
+
+
+@pytest.mark.parametrize(
+    ("config", "status"),
+    [
+        (None, "absent"),
+        ('model = "x"\n', "absent"),
+        ('[mcp_servers.other]\ncommand = "x"\n', "absent"),
+        ('[mcp_servers.afriend-chat]\ncommand = "x"\n', "unavailable"),
+        ("mcp_servers = 1\n", "unavailable"),
+        ("not toml [", "unavailable"),
+    ],
+)
+def test_uninstall_without_codex_fails_only_if_a_registration_may_remain(no_hosts, config, status):
+    home, run = no_hosts
+    if config is not None:
+        (home / ".codex").mkdir()
+        (home / ".codex/config.toml").write_text(config)
+    code, rows = run("--uninstall")
+    assert rows["codex", "MCP"] == status
+    assert code == int(status == "unavailable")
+
+
+def test_uninstall_removes_only_the_empty_directories_setup_made(no_hosts):
+    home, run = no_hosts
+    skill = home / ".claude/skills/chat/SKILL.md"
+    kept = home / ".kimi-code/skills/chat/SKILL.md"
+    extension = home / ".config/opencode/plugins/afriend/index.ts"
+    shared = home / ".pi/agent/extensions/afriend.ts"
+    for path in (skill, kept, extension, shared):
+        assert setup._file(path, b"content", True) == "installed"
+    (kept.parent / "notes.txt").write_text("mine")
+    # Left by an uninstall that did not clear its directory.
+    earlier = home / ".omp/agent/skills/chat"
+    earlier.mkdir(parents=True)
+
+    code, _ = run("--uninstall")
+
+    assert code == 0
+    assert not any(path.exists() for path in (skill, kept, extension, shared))
+    assert not any(path.exists() for path in (skill.parent, extension.parent, earlier))
+    assert skill.parent.parent.is_dir() and extension.parent.parent.is_dir()
+    assert shared.parent.is_dir()
+    assert (kept.parent / "notes.txt").read_text() == "mine"

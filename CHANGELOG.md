@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**`chat setup --uninstall` succeeds on a machine without Codex.** It reported
+Codex as `unavailable` and exited 1 whenever the `codex` command was missing,
+even with nothing of afriend's to remove. It now reads Codex's configuration
+and fails only when an `afriend-chat` entry remains or the file cannot be
+read. Uninstall also removes the empty directory each receiver file sat in,
+which a later install could mistake for a separately installed skill.
+
 **`chat send --file` accepts a path under `/tmp` or the macOS temp
 directory.** Chat input refuses any link on the way to the file, and macOS
 reaches `/tmp` and `/var` through links of its own, so an absolute path there

@@ -1,5 +1,6 @@
 """Install optional, dormant host tools. Keep joins and listener startup separate."""
 
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -36,6 +37,18 @@ def _managed(content: bytes, markdown: bool) -> bytes:
     return content + (b"\n<!-- " + tag + b" -->\n" if markdown else b"\n// " + tag + b"\n")
 
 
+def _clear(directory: Path) -> None:
+    """Remove a directory setup made for its own file, once nothing is in it.
+
+    An empty one left behind reads as a separately installed skill, so a later
+    install would add a second copy beside the plugin's. Directories shared
+    with other tools, such as `skills` or `extensions`, are left alone.
+    """
+    if directory.name in ("chat", "afriend"):
+        with suppress(OSError):
+            directory.rmdir()
+
+
 def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False) -> str:
     root = Path(path.anchor)
     markdown = path.suffix == ".md"
@@ -44,6 +57,7 @@ def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False)
         prior = secure_read_bytes(path, root=root, max_bytes=128 * 1024)
     except FileNotFoundError:
         if uninstall:
+            _clear(path.parent)
             return "absent"
         if not install:
             return "missing"
@@ -58,6 +72,7 @@ def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False)
         return "conflict"
     if uninstall:
         secure_unlink(path, root=root)
+        _clear(path.parent)
         return "removed"
     if not install:
         return "outdated"
@@ -70,14 +85,25 @@ def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False)
     return "updated"
 
 
-def _plain_server(command: str) -> bool:
-    # The CLI listing can omit per-tool approval rules. Never remove or
-    # recreate a registration with user options, even on an explicit repair.
+def _servers() -> Fields:
+    """The MCP servers in Codex's own configuration, empty without one."""
     home = _directory("CODEX_HOME", Path.home() / ".codex")
     try:
         raw = secure_read_bytes(home / "config.toml", root=Path(home.anchor), max_bytes=2**20)
-        table = tomllib.loads(raw.decode())["mcp_servers"][_SERVER]
-    except (OSError, ValueError, TypeError, KeyError):
+    except FileNotFoundError:
+        return {}
+    servers = tomllib.loads(raw.decode()).get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("mcp_servers is not a table")
+    return servers
+
+
+def _plain_server(command: str) -> bool:
+    # The CLI listing can omit per-tool approval rules. Never remove or
+    # recreate a registration with user options, even on an explicit repair.
+    try:
+        table = _servers()[_SERVER]
+    except (OSError, ValueError, KeyError):
         return False
     return isinstance(table, dict) and table == {"command": command, "args": ["chat", "mcp"]}
 
@@ -204,11 +230,12 @@ def setup(
             continue
         if host == "codex":
             try:
-                status = (
-                    _codex(binary, executable, install, repair=repair, uninstall=uninstall)
-                    if binary
-                    else "unavailable"
-                )
+                if binary:
+                    status = _codex(binary, executable, install, repair=repair, uninstall=uninstall)
+                else:
+                    # Only Codex edits its configuration. Without it, report
+                    # a registration that stays behind, not a missing CLI.
+                    status = "unavailable" if _SERVER in _servers() else "absent"
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 status = "unavailable"
             rows.append(dict(host=host, target="MCP · " + _SERVER, status=status))
