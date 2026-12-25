@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**`chat setup` works when a host's configuration directory is a link.** A
+`~/.pi`, `~/.gemini` or home directory reached through a symlink, as dotfile
+managers create, made every file for that host `unavailable`. The directory
+is now resolved once, and Codex's `config.toml` may itself be a link. A link
+below the directory, such as a linked `skills` folder or extension file, is
+still never written through.
+
+**`chat setup` installs the OMP skill where OMP looks.** It ignored
+`PI_CODING_AGENT_DIR`, so with that set it reported `installed` after writing
+to `~/.omp/agent`, which OMP was not reading.
+
 **`chat setup --uninstall` succeeds on a machine without Codex.** It reported
 Codex as `unavailable` and exited 1 whenever the `codex` command was missing,
 even with nothing of afriend's to remove. It now reads Codex's configuration

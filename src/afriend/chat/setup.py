@@ -11,6 +11,7 @@ import tomllib
 from uuid import uuid4
 
 from .. import skillsync
+from ..cli_homes import omp_source_home
 from ..execresolve import safe_which
 from ..secureio import (
     secure_create_bytes,
@@ -87,9 +88,10 @@ def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False)
 
 def _servers() -> Fields:
     """The MCP servers in Codex's own configuration, empty without one."""
-    home = _directory("CODEX_HOME", Path.home() / ".codex")
+    # Only read here, so a file linked from elsewhere is as good as Codex's own.
+    path = _resolved(_directory("CODEX_HOME", Path.home() / ".codex") / "config.toml")
     try:
-        raw = secure_read_bytes(home / "config.toml", root=Path(home.anchor), max_bytes=2**20)
+        raw = secure_read_bytes(path, root=Path(path.anchor), max_bytes=2**20)
     except FileNotFoundError:
         return {}
     servers = tomllib.loads(raw.decode()).get("mcp_servers", {})
@@ -164,6 +166,19 @@ def _directory(variable: str, default: Path) -> Path:
     return value if value.is_absolute() else default
 
 
+def _resolved(path: Path) -> Path:
+    """The canonical spelling of a place the user keeps their configuration.
+
+    A host's directory is often a link into a dotfiles checkout, or its home
+    is. Everything setup writes below it is still walked without following a
+    link. A path that cannot be resolved is left for that walk to refuse.
+    """
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path
+
+
 def _plugins(hosts: list[str]) -> dict[str, str]:
     selected = [
         h for h in skillsync.HOSTS if h.name in hosts and h.name in ("codex", "kimi", "claude")
@@ -182,21 +197,22 @@ def _plugins(hosts: list[str]) -> dict[str, str]:
 
 def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
     home = Path.home()
-    pi = _directory("PI_CODING_AGENT_DIR", home / ".pi/agent")
-    oc = _directory("XDG_CONFIG_HOME", home / ".config") / "opencode"
     skill = (_ASSETS / "entrypoints/chat/SKILL.md").read_bytes()
     roots = {
-        "pi": pi,
-        "omp": home / ".omp/agent",
-        "opencode": oc,
+        "pi": _directory("PI_CODING_AGENT_DIR", home / ".pi/agent"),
+        "omp": omp_source_home(os.environ),
+        "opencode": _directory("XDG_CONFIG_HOME", home / ".config") / "opencode",
         "agy": home / ".gemini/config",
         "codex": _directory("CODEX_HOME", home / ".codex"),
         "claude": _directory("CLAUDE_CONFIG_DIR", home / ".claude"),
         "kimi": _directory("KIMI_CODE_HOME", home / ".kimi-code"),
     }
+    roots = {host: _resolved(path) for host, path in roots.items()}
     files = {host: [(path / "skills/chat/SKILL.md", skill)] for host, path in roots.items()}
-    files["pi"].insert(0, (pi / "extensions/afriend.ts", render("pi", executable)))
-    files["opencode"].insert(0, (oc / "plugins/afriend/index.ts", render("opencode", executable)))
+    files["pi"].insert(0, (roots["pi"] / "extensions/afriend.ts", render("pi", executable)))
+    files["opencode"].insert(
+        0, (roots["opencode"] / "plugins/afriend/index.ts", render("opencode", executable))
+    )
     return files
 
 

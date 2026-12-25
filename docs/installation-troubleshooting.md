@@ -26,6 +26,7 @@ for generated files left behind by removed hosts.
 | You upgraded afriend | Refresh any full plugins with `afriend skills update`, run `afriend chat setup --install`, then reload the hosts. Standalone chat skills appear in chat setup and can be absent from `afriend skills`. |
 | You moved the CLI | Run `afriend chat setup --repair` from the permanent installation. This updates generated paths and a plain Codex registration. |
 | Setup says conflict | Inspect the listed file or `codex mcp get afriend-chat`. Move a custom file aside only if you intend to replace it. Custom MCP settings need manual review. |
+| Setup says unavailable | A linked configuration directory such as `~/.pi` works, but setup never writes through a link below it. Replace a linked `skills` or `extensions` folder with a real one, or manage that file yourself. For Codex, check that `codex mcp list` works. |
 | A tool is missing | Start a new session. Check `afriend doctor --chat`. The Pi and OpenCode extensions require POSIX pipes. Use manual pickup or `chat wait` when tools are unavailable. |
 | Nothing scrolls in the watcher | A room shows broadcasts. For direct messages, open `afriend chat watch --session ID` with your participating ID. Ask the sender to broadcast only if everyone in the room should see the text. |
 | A notice never arrived | Check the intended room, listener window, sender filter and the host's tool permissions. Read the inbox before retrying. A previous notice may already have been delivered. |

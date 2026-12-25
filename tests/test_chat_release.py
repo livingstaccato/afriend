@@ -398,3 +398,76 @@ def test_uninstall_removes_only_the_empty_directories_setup_made(no_hosts):
     assert skill.parent.parent.is_dir() and extension.parent.parent.is_dir()
     assert shared.parent.is_dir()
     assert (kept.parent / "notes.txt").read_text() == "mine"
+
+
+@pytest.mark.posix_only(reason="unprivileged symlinks are not portable on Windows")
+def test_setup_works_through_a_linked_config_directory(no_hosts, tmp_path, monkeypatch):
+    home, run = no_hosts
+    monkeypatch.setattr(setup, "safe_which", lambda host: "/bin/" + host)
+    monkeypatch.setattr(setup, "_plugins", lambda hosts: {})
+    dotfiles = tmp_path / "dotfiles"
+    for link, target in ((".gemini", "gemini"), (".config/opencode", "opencode"), (".pi", "pi")):
+        (dotfiles / target).mkdir(parents=True)
+        (home / link).parent.mkdir(exist_ok=True)
+        (home / link).symlink_to(dotfiles / target, target_is_directory=True)
+    hosts = ("--host", "agy", "--host", "opencode", "--host", "pi")
+
+    code, rows = run("--install", *hosts)
+
+    assert code == 0 and set(rows.values()) == {"installed"}
+    assert (dotfiles / "gemini/config/skills/chat/SKILL.md").is_file()
+    assert (dotfiles / "opencode/plugins/afriend/index.ts").is_file()
+    assert (dotfiles / "pi/agent/extensions/afriend.ts").is_file()
+    code, rows = run("--uninstall", *hosts)
+    assert code == 0 and set(rows.values()) == {"removed"}
+    assert not [path for path in dotfiles.rglob("*") if path.is_file()]
+
+
+@pytest.mark.posix_only(reason="unprivileged symlinks are not portable on Windows")
+def test_setup_never_writes_through_a_link_below_the_config_directory(
+    no_hosts, tmp_path, monkeypatch
+):
+    home, run = no_hosts
+    monkeypatch.setattr(setup, "safe_which", lambda host: "/bin/" + host)
+    monkeypatch.setattr(setup, "_plugins", lambda hosts: {})
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "mine.ts").write_text("mine")
+    agent = home / ".pi/agent"
+    (agent / "extensions").mkdir(parents=True)
+    (agent / "skills").symlink_to(elsewhere, target_is_directory=True)
+    (agent / "extensions/afriend.ts").symlink_to(elsewhere / "mine.ts")
+    # A link that never ends is reported for its host, not raised.
+    (home / ".gemini").symlink_to(home / ".gemini")
+
+    for option in ("--install", "--uninstall"):
+        code, rows = run(option, "--host", "pi", "--host", "agy")
+        assert code == 1 and set(rows.values()) == {"unavailable"}
+    assert [path.name for path in elsewhere.iterdir()] == ["mine.ts"]
+    assert (elsewhere / "mine.ts").read_text() == "mine"
+
+
+@pytest.mark.posix_only(reason="unprivileged symlinks are not portable on Windows")
+@pytest.mark.parametrize(
+    ("config", "status"),
+    [('model = "x"\n', "absent"), ('[mcp_servers.afriend-chat]\ncommand = "x"\n', "unavailable")],
+)
+def test_a_linked_codex_configuration_is_read(no_hosts, tmp_path, config, status):
+    home, run = no_hosts
+    (tmp_path / "codex.toml").write_text(config)
+    (home / ".codex").mkdir()
+    (home / ".codex/config.toml").symlink_to(tmp_path / "codex.toml")
+    code, rows = run("--uninstall", "--host", "codex")
+    assert rows["codex", "MCP"] == status
+    assert code == int(status == "unavailable")
+
+
+def test_setup_puts_the_omp_skill_where_omp_looks(no_hosts, tmp_path, monkeypatch):
+    home, run = no_hosts
+    monkeypatch.setattr(setup, "safe_which", lambda host: "/bin/" + host)
+    agent = tmp_path / "custom"
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent))
+    code, rows = run("--install", "--host", "omp")
+    assert code == 0 and set(rows.values()) == {"installed"}
+    assert (agent / "skills/chat/SKILL.md").is_file()
+    assert not (home / ".omp").exists()
