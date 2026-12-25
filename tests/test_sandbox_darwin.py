@@ -71,6 +71,11 @@ def run(op, arg):
                 server.bind(("127.0.0.1", arg))
                 server.listen()
             return {"ok": True}
+        if op == "unix":
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(5)
+                conn.connect(arg)
+            return {"ok": True}
         if op == "resolve":
             return {"ok": bool(socket.getaddrinfo(arg, 443, type=socket.SOCK_STREAM))}
         if op == "serve":
@@ -418,9 +423,13 @@ def test_a_confined_friend_can_resolve_its_models_hostname(tmp_path, workdir):
     mDNSResponder's UNIX socket, not by a datagram to port 53, so the port
     allows alone leave every confined friend unable to find its provider
     (`getaddrinfo ENOTFOUND`), while a numeric connection would still pass."""
+    policy = _policy(workdir)
+    # Reaching the resolver needs no network, so this half always runs.
+    (reached,) = _probe(tmp_path, policy, [["unix", netpolicy.DARWIN_RESOLVER_SOCKET]])
+    assert reached == {"ok": True}, reached
     try:
         socket.getaddrinfo(_RESOLVABLE_HOST, 443, type=socket.SOCK_STREAM)
     except OSError:
-        pytest.skip("this machine cannot resolve a public name unconfined")
-    (result,) = _probe(tmp_path, _policy(workdir), [["resolve", _RESOLVABLE_HOST]])
+        return  # No public DNS on this machine: a lookup would fail unconfined too.
+    (result,) = _probe(tmp_path, policy, [["resolve", _RESOLVABLE_HOST]], name="lookup")
     assert result == {"ok": True}, result
