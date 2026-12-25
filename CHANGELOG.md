@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Waiting on a long thread stays cheap.** `chat wait --thread` re-read and
+re-parsed every reply to the question on each poll, several times a second,
+for as long as one expected responder stayed silent. It now reads each
+responder's first reply and nothing else.
+
 **A replaced chat listener cannot send a notice twice.** A listener picked an
 item in one step and recorded it only after the host accepted the notice. One
 that stalled past its 20-second lease could then send the same item its

@@ -184,3 +184,28 @@ def test_collecting_replies_does_not_advertise_inbox_listener(tmp_path, monkeypa
     assert call("wait", a, thread=question["thread"])["availability"] == "manual"
     assert call("wait", a)["availability"] == "listening"
     assert call("peers", b, now=1002)["peers"][0]["availability"] == "manual"
+
+
+def test_a_thread_wait_reads_one_reply_per_responder_however_many_arrive(tmp_path, monkeypatch):
+    from chat_support import local
+
+    from afriend.chat import wait
+
+    call = local(tmp_path)
+    asker, chatty, silent = [call("join", room="x", name=n)["session"] for n in "abc"]
+    question = call("send", asker, to=["b", "c"], body="draft")["message"]
+    replies = [
+        call("reply", chatty, message=question, body=f"note {n}", key=f"k{n}")["message"]
+        for n in range(40)
+    ]
+
+    parsed = []
+    loads = wait.json.loads
+    monkeypatch.setattr(wait.json, "loads", lambda text: parsed.append(1) or loads(text))
+    result = call("wait", asker, thread=question, replies=2, timeout=0)
+
+    assert result["state"] == "timeout"
+    assert [item["message"] for item in result["items"]] == replies[:1]
+    assert result["pending_ids"] == [silent]
+    # The question and one reply per responder, not the whole history.
+    assert len(parsed) <= 4

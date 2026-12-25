@@ -49,13 +49,6 @@ def read(ctx: Context) -> Fields:
         (ctx.room, tid, ctx.session),
     ).fetchone()
     parent = question["id"] if question else tid
-    rows = ctx.db.execute(
-        """SELECT e.envelope FROM events e JOIN inbox i ON e.seq=i.event
-        WHERE e.room=? AND e.thread=? AND i.recipient=? AND e.kind='reply'
-        AND e.expires>? AND e.parent=? ORDER BY e.seq""",
-        (ctx.room, tid, ctx.session, ctx.now, parent),
-    )
-
     msg = json.loads((question or root)["envelope"])
     expected = dict(zip(msg["recipients"], msg["recipient_names"], strict=True))
     expected[msg["sender"]] = msg["sender_name"]
@@ -65,13 +58,19 @@ def read(ctx: Context) -> Fields:
         raise ChatError(
             "invalid_target", "Requested more replies than there are peers in this thread."
         )
+    # A poll repeats several times a second. Read each responder's first
+    # reply and nothing else, however long the thread has grown.
+    rows = ctx.db.execute(
+        f"""SELECT e.envelope, MIN(e.seq) FROM events e JOIN inbox i ON e.seq=i.event
+        WHERE e.room=? AND e.thread=? AND i.recipient=? AND e.kind='reply'
+        AND e.expires>? AND e.parent=? AND e.sender IN ({",".join("?" * len(expected))})
+        GROUP BY e.sender ORDER BY MIN(e.seq)""",
+        (ctx.room, tid, ctx.session, ctx.now, parent, *expected),
+    )
     items: Fields = {}
     for row in rows:
         event = json.loads(row[0])
-        if event["sender"] in expected:
-            items.setdefault(event["sender"], event)
-        if len(items) == len(expected):
-            break
+        items[event["sender"]] = event
     return dict(
         state="ready" if len(items) >= required else "waiting",
         items=list(items.values()),
