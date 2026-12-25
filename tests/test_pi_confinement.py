@@ -1,4 +1,4 @@
-"""Pi's configured state directory must match its confined credential grants."""
+"""A confined Pi reads copies of its credentials, taken from its configured state directory."""
 
 import json
 from pathlib import Path
@@ -35,7 +35,9 @@ def _grant(path: Path) -> str:
 )
 def test_pi_confines_credentials_at_the_effective_state_directory(monkeypatch, tmp_path, redirect):
     """A redirected Pi must read its own credentials without gaining settings/history
-    or retaining access to the default profile's credentials.
+    or retaining access to the default profile's credentials. The credentials
+    reach it as copies in a private directory it can lock, never as a grant on
+    the operator's files.
     """
     home = tmp_path / "home"
     launch_dir = tmp_path / "operator"
@@ -83,10 +85,19 @@ def test_pi_confines_credentials_at_the_effective_state_directory(monkeypatch, t
         monkeypatch.setenv("PI_CODING_AGENT_DIR", value)
     monkeypatch.setattr(dispatch.execresolve, "safe_which", lambda _name: sys.executable)
     monkeypatch.setattr(sandbox, "detect", lambda: sandbox.SANDBOX_EXEC)
+    seeds_files = redirect not in {"directory", "symlink-dir"}
+    if seeds_files:
+        expected.mkdir(parents=True, exist_ok=True)
+        for filename in ("auth.json", "models.json"):
+            (expected / filename).write_text(f"operator {filename}", encoding="utf-8")
+    seen: dict[str, object] = {}
 
     def complete(argv, *_args, **_kwargs):
-        if redirect == "relative":
-            assert _kwargs["env"]["PI_CODING_AGENT_DIR"] == str(expected)
+        private = Path(_kwargs["env"]["PI_CODING_AGENT_DIR"])
+        seen["private"] = private
+        seen["copied"] = {
+            child.name: child.read_text(encoding="utf-8") for child in private.iterdir()
+        }
         return SpawnResult(
             argv,
             0,
@@ -109,15 +120,17 @@ def test_pi_confines_credentials_at_the_effective_state_directory(monkeypatch, t
     profile = prompt.with_suffix(".sandbox").read_text()
     if redirect == "relative":
         assert "/../" not in profile and "\\\\..\\\\" not in profile
+    private = seen["private"]
+    assert isinstance(private, Path)
+    assert private.name == "pi-agent" and private.parent.name.endswith(".private")
+    assert not private.exists(), "the credential copy outlived the launch"
+    assert seen["copied"] == (
+        {name: f"operator {name}" for name in ("auth.json", "models.json")} if seeds_files else {}
+    )
     for filename in ("auth.json", "models.json"):
-        credential_grant = _grant(expected / filename)
-        if redirect in {"directory", "symlink-dir"}:
-            assert credential_grant not in profile
-            assert _grant(tmp_path / filename) not in profile
-        else:
-            assert credential_grant in profile
-        if redirect:
-            assert _grant(home / ".pi" / "agent" / filename) not in profile
+        assert _grant(expected / filename) not in profile
+        assert _grant(tmp_path / filename) not in profile
+        assert _grant(home / ".pi" / "agent" / filename) not in profile
     assert _grant(expected) not in profile
     assert _grant(expected / "settings.json") not in profile
     assert _grant(expected / "sessions") not in profile

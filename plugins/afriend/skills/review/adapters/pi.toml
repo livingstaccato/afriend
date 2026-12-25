@@ -220,22 +220,25 @@ provider_error_contains = ['"type":"auth_error"']
 remediation = "authenticate pi (interactive `pi`, then /login; or an apiKey in ~/.pi/agent/models.json); a confined friend sees only auth.json and models.json, so credentials that live in shell environment variables need --pass-env"
 
 # Like codex: pi's flags confine WRITES only; /etc/hostname read
-# through them. Under confinement pi is granted read access to exactly its
-# own state -- the two credential/config files it must read to authenticate,
-# and the managed install tree (a ~/.pi/agent install keeps its runtime in
-# versions/ and its node_modules under install/, which the which/install-root
-# heuristic cannot see because that directory is also the operator's own
-# session state).
+# through them. Under confinement pi is granted read access to its managed
+# install tree only (a ~/.pi/agent install keeps its runtime in versions/ and
+# its node_modules under install/, which the which/install-root heuristic
+# cannot see because that directory is also the operator's own session state).
 #
-# Everything else stays out: settings.json is deliberately NOT granted --
-# with it absent, pi skips the settings lock entirely and a confined friend
-# reads no operator settings (a run that picks up the operator's interactive
-# profile would be a surprise, not a convenience). models.json is read-only
-# and pi's only writes into it happen on flows a print-mode review never
-# reaches (login, catalog refresh); probes under bwrap with this exact read
-# set completed a review answering CONFINED_OK, and a friend that tries to
-# write outside its workspace finds the rest of the operator's home directory
-# does not exist inside the namespace.
+# Its state is NOT granted in place. pi 1.11.0 takes a lock beside each state
+# file it reads (`auth.json.lock`, `trust.json.lock`), by mkdir, so the two
+# read-only file grants pi 1.4.0 accepted killed it before any model call:
+# "EPERM: operation not permitted, mkdir '.../auth.json.lock'". dispatch now
+# seeds a per-run PI_CODING_AGENT_DIR inside the friend's private root with
+# copies of auth.json and models.json alone and deletes it on exit
+# (providerruntime.PiRuntime), as it does for omp. Probed under sandbox-exec
+# on pi 1.11.0: with that private directory pi passes its locks and reaches
+# credential lookup.
+#
+# Everything else stays out: settings.json, trust.json and sessions/ are
+# never copied, so a confined friend reads no operator settings or history (a
+# run that picks up the operator's interactive profile would be a surprise,
+# not a convenience).
 #
 # write = []: nothing a review needs is written to the operator's state; the
 # session file --no-session would keep is discarded as documented above.
@@ -243,8 +246,6 @@ remediation = "authenticate pi (interactive `pi`, then /login; or an apiKey in ~
 os_confine = true
 readonly_workdir = true
 read = [
-  "~/.pi/agent/auth.json",
-  "~/.pi/agent/models.json",
   "~/.pi/agent/install",
   "~/.pi/agent/versions",
 ]

@@ -346,11 +346,15 @@ sandbox problem.
 The exact policy each friend ran under is written next to its prompt as
 `round-N/<friend>.sandbox`, so you can see precisely what it was allowed.
 For a built-in adapter, report the exact denied path and diagnostic rather
-than broadly relaxing the policy. The Codex adapter deliberately allows its
-measured `~/.agents/skills` startup root read-only during a confined review:
-recent Codex CLIs scan that root even with user configuration ignored. Apps,
-plugins, and Codex's built-in browser, computer, and web-search features
-remain disabled, and the rest of `~/.agents` remains unavailable.
+than broadly relaxing the policy. A confined Codex, Kimi Code or Pi does not
+read your home directory at all. Codex and Kimi Code run in a private, empty
+`$HOME`: both look in `~/.agents/skills` as they start, and a denied look
+there cost the review (Codex's scan failed on a link pointing outside the
+directory; Kimi Code 2.11 never reached its model). Your own skills are
+therefore not loaded into a friend. Pi gets copies of `auth.json` and
+`models.json` in a private `PI_CODING_AGENT_DIR`, because Pi 1.11 locks its
+state directory and cannot do that in a read-only one. Apps, plugins, and
+Codex's built-in browser, computer, and web-search features remain disabled.
 Codex's macOS command sandbox cannot nest inside afriend's outer Seatbelt
 profile, so the adapter uses that outer profile to make the isolated review
 directory read-only. Its `danger-full-access` command mode is emitted only

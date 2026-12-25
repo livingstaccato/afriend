@@ -109,7 +109,10 @@ def test_kimi_confined_prepare_seed_and_cleanup(monkeypatch, tmp_path):
     )
     assert setup.adapter_reads == adapter.sandbox_read
     assert setup.seeded_home == private_root / "kimi-code"
-    assert setup.env_overrides == {"KIMI_CODE_HOME": str(private_root / "kimi-code")}
+    assert setup.env_overrides == {
+        "KIMI_CODE_HOME": str(private_root / "kimi-code"),
+        "HOME": str(private_root / "home"),
+    }
     if sys.platform != "win32":
         assert str(node) in setup.extra_reads
     assert not setup.seeded_home.exists()
@@ -120,6 +123,9 @@ def test_kimi_confined_prepare_seed_and_cleanup(monkeypatch, tmp_path):
         'default_model = "kimi"\n'
     )
     assert not (setup.seeded_home / "mcp.json").exists()
+    # kimi 2.11.0 watches `~/.agents/skills` as it starts; the friend's own
+    # empty home has none, so the operator's skills are neither read nor needed.
+    assert list((private_root / "home").iterdir()) == []
 
     assert runtime.cleanup_after_launch(setup) is None
     assert not private_root.exists()
@@ -168,11 +174,17 @@ def test_codex_confined_prepare_seed_and_cleanup(tmp_path):
     assert setup.adapter_reads == adapter.sandbox_read
     assert setup.extra_reads == ()
     assert setup.seeded_home == private_root / "codex"
-    assert setup.env_overrides == {"CODEX_HOME": str(private_root / "codex")}
+    assert setup.env_overrides == {
+        "CODEX_HOME": str(private_root / "codex"),
+        "HOME": str(private_root / "home"),
+    }
     assert not setup.seeded_home.exists()
 
     runtime.seed_before_launch(setup, {"CODEX_HOME": str(source)})
     assert sorted(p.name for p in setup.seeded_home.iterdir()) == ["auth.json"]
+    # codex scans `$HOME/.agents/skills` every turn; in its own empty home
+    # there is nothing to scan, and nothing of the operator's to be denied.
+    assert list((private_root / "home").iterdir()) == []
     assert runtime.cleanup_after_launch(setup) is None
     assert not private_root.exists()
 
@@ -222,9 +234,46 @@ def test_pi_prepare_confined_replaces_default_credentials_and_skips_directories(
     )
     assert "~/.pi/agent/auth.json" not in setup.adapter_reads
     assert "~/.pi/agent/models.json" not in setup.adapter_reads
-    assert setup.env_overrides == {"PI_CODING_AGENT_DIR": str(state.resolve())}
-    assert setup.extra_reads == ("/opt/node", str(state.resolve() / "models.json"))
-    assert setup.seeded_home is None
+    private_root = tmp_path / "work.private"
+    assert setup.env_overrides == {"PI_CODING_AGENT_DIR": str(private_root / "pi-agent")}
+    # Nothing of the operator's state is granted: it is copied instead.
+    assert setup.extra_reads == ("/opt/node",)
+    assert setup.seeded_home == private_root / "pi-agent"
+    assert setup.seed_source == state.resolve()
+
+
+def test_pi_seeds_a_private_agent_dir_it_can_lock_and_cleans_it_up(monkeypatch, tmp_path):
+    """pi 1.11.0 takes a lock beside each state file it reads (`auth.json.lock`,
+    `trust.json.lock`), by mkdir. Granted its two credential files read-only,
+    it died before any model call on `EPERM ... mkdir .../auth.json.lock`. It
+    now gets copies in a directory of its own, where it may lock."""
+    monkeypatch.setattr(providerruntime.managedruntime, "pi_node_reads", lambda *_a: ())
+    state = tmp_path / "operator" / "agent"
+    state.mkdir(parents=True)
+    (state / "auth.json").write_text('{"verda":"k"}', encoding="utf-8")
+    (state / "models.json").write_text('{"providers":{}}', encoding="utf-8")
+    (state / "settings.json").write_text('{"theme":"x"}', encoding="utf-8")
+    (state / "sessions").mkdir()
+
+    private_root = tmp_path / "work.private"
+    runtime = PiRuntime()
+    setup = runtime.prepare_confined(
+        _adapters()["pi"],
+        {"PI_CODING_AGENT_DIR": str(state)},
+        tmp_path / "work",
+        sys.executable,
+        private_root,
+    )
+    assert not setup.seeded_home.exists()
+
+    runtime.seed_before_launch(setup, {})
+    assert sorted(p.name for p in setup.seeded_home.iterdir()) == ["auth.json", "models.json"]
+    assert (setup.seeded_home / "auth.json").read_text(encoding="utf-8") == '{"verda":"k"}'
+    (setup.seeded_home / "auth.json.lock").mkdir()
+
+    assert runtime.cleanup_after_launch(setup) is None
+    assert not private_root.exists()
+    assert (state / "auth.json").exists()
 
 
 # --- OpenCodeRuntime -------------------------------------------------------

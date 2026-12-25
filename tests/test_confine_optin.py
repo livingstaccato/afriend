@@ -42,11 +42,14 @@ def test_codex_opts_in_and_declares_what_it_needs():
     assert all("codex" not in p for p in codex.sandbox_write)
 
 
-def test_codex_confined_startup_reads_only_its_state_and_global_skill_root():
+def test_codex_confined_startup_reads_none_of_the_operators_home():
+    """The operator's skills are not a friend's to read: a link there pointing
+    into `~/.codex` failed the scan and cost codex its whole review. Confined,
+    codex runs in a private empty `$HOME` instead (providerruntime)."""
     codex = _registry()["codex"]
 
     assert "~/.codex" not in codex.sandbox_read
-    assert "~/.agents/skills" in codex.sandbox_read
+    assert all(".agents" not in path for path in codex.sandbox_read)
     assert all(path != "~/.agents" for path in codex.sandbox_read)
     assert all(path != "~" for path in codex.sandbox_read)
 

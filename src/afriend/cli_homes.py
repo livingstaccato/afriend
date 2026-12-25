@@ -47,6 +47,9 @@ AGY_SEED_FILES = (
     "gemini-credentials.json",
     "oauth_creds.json",
 )
+# pi's credentials and provider catalog. Not settings.json, trust.json or
+# sessions/: a confined friend reads no operator settings or history.
+PI_SEED_FILES = ("auth.json", "models.json")
 OMP_SEED_FILES = ("agent.db", "agent.db-wal", "agent.db-shm", "config.yml", "models.yml")
 
 
@@ -70,6 +73,33 @@ def seed_codex_home(private_root: Path, source: Path) -> Path:
     home.mkdir(mode=0o700)
     try:
         for name in CODEX_SEED_FILES:
+            origin = source / name
+            if origin.is_file():
+                shutil.copyfile(origin, home / name)
+                (home / name).chmod(0o600)
+    except BaseException:
+        remove(home)
+        raise
+    return home
+
+
+def seed_pi_home(private_root: Path, source: Path) -> Path:
+    """Seed `<private_root>/pi-agent` with narrow copies from `source`.
+
+    A seed that is a directory (or a link to one) is skipped: a malformed
+    endpoint must never be copied as a tree.
+    """
+    home = private_root / "pi-agent"
+    resolved_source = source.resolve()
+    resolved_home = home.resolve()
+    if resolved_source == resolved_home or resolved_home in resolved_source.parents:
+        raise ValueError(f"pi source home {source} overlaps the friend's private home")
+    if home.exists() or home.is_symlink():
+        remove(home)
+    private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    home.mkdir(mode=0o700)
+    try:
+        for name in PI_SEED_FILES:
             origin = source / name
             if origin.is_file():
                 shutil.copyfile(origin, home / name)

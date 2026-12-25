@@ -175,15 +175,19 @@ remediation = "run `codex login`, or set CODEX_HOME to a directory holding valid
 [sandbox]
 os_confine = true
 readonly_workdir = true
-# Codex 0.150.1 scans this global root during an actual turn even with
-# --ignore-user-config. This narrow, read-only allowance is the measured
-# startup dependency for a confined repository review; it does not grant the
-# rest of ~/.agents. Apps and plugins remain disabled by argv above.
+# Codex scans `$HOME/.agents/skills` during an actual turn even with
+# --ignore-user-config (0.150.1, 0.156.1). That root used to be granted
+# read-only, which held only while nothing in it linked elsewhere: a
+# `superpowers` link into ~/.codex failed the scan and, through the marker
+# below, the review. A confined codex now runs in a private empty $HOME
+# (providerruntime), so there is no operator skill root to scan or to steer
+# the review. Measured on 0.156.1: no scan error, the turn completes, and
+# nothing is written to that home. Apps and plugins remain disabled by argv.
 #
 # ~/.codex itself is NOT mounted into the sandbox: dispatch seeds an ephemeral
 # per-run CODEX_HOME inside the friend's private root and deletes it on exit,
 # keeping host-persistent Codex state and config out of sandbox write reach.
-read = ["~/.agents/skills"]
+read = []
 access_failure_stderr = ["codex_skills_extension::loader::host: failed to scan skill path"]
 write = []
 # On Linux the launcher's seccomp filter refuses UDP and every other non-TCP
