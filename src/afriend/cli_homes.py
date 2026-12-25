@@ -13,7 +13,9 @@ confined agy gets a private `$HOME` holding a narrow `.gemini` copy instead.
 """
 
 from collections.abc import Mapping
+import os
 from pathlib import Path
+import re
 import shutil
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -51,6 +53,11 @@ AGY_SEED_FILES = (
 # sessions/: a confined friend reads no operator settings or history.
 PI_SEED_FILES = ("auth.json", "models.json")
 OMP_SEED_FILES = ("agent.db", "agent.db-wal", "agent.db-shm", "config.yml", "models.yml")
+# What moves omp's agent directory besides PI_CODING_AGENT_DIR.
+OMP_PROFILE_ENV = ("OMP_PROFILE", "PI_PROFILE")
+OMP_CONFIG_DIR_ENV = "PI_CONFIG_DIR"
+_OMP_PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}(?<!\.)")
+_WINDOWS_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?")
 
 
 def codex_source_home(environ: Mapping[str, str]) -> Path:
@@ -110,11 +117,41 @@ def seed_pi_home(private_root: Path, source: Path) -> Path:
     return home
 
 
+def omp_profile(environ: Mapping[str, str]) -> str | None:
+    """The named omp profile in effect, None for the default one.
+
+    `PI_PROFILE` is the older name, read only while `OMP_PROFILE` is unset: an
+    empty `OMP_PROFILE` selects the default profile. Raises ValueError for a
+    name omp itself refuses to start with.
+    """
+    current, older = OMP_PROFILE_ENV
+    name = environ.get(current, environ.get(older, "")).strip()
+    if name in ("", "default"):
+        return None
+    if not _OMP_PROFILE_NAME.fullmatch(name) or _WINDOWS_DEVICE.fullmatch(name):
+        raise ValueError(f"invalid omp profile {name!r}")
+    return name
+
+
 def omp_source_home(environ: Mapping[str, str]) -> Path:
-    """Return the operator's omp agent dir (`PI_CODING_AGENT_DIR` or `~/.omp/agent`)."""
+    """Return the operator's omp agent dir, chosen the way omp chooses it.
+
+    Measured from omp 19.8.14's `pi-utils/src/dirs.ts`: a named profile has its
+    own directory and ignores `PI_CODING_AGENT_DIR`; `PI_CONFIG_DIR` renames
+    `.omp` below the home directory, even when it starts with a slash. A
+    profile name omp refuses counts as the default here, as in omp's loader.
+    """
+    base = environ.get(OMP_CONFIG_DIR_ENV) or ".omp"
+    root = Path(os.path.normpath(f"{Path.home()}/{base}"))
+    try:
+        profile = omp_profile(environ)
+    except ValueError:
+        profile = None
+    if profile is not None:
+        return (root / "profiles" / profile / "agent").absolute()
     raw = environ.get("PI_CODING_AGENT_DIR")
     if not raw:
-        return (Path.home() / ".omp" / "agent").absolute()
+        return (root / "agent").absolute()
     if raw == "~":
         return Path.home().absolute()
     if raw.startswith("~/"):

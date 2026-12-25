@@ -9,6 +9,7 @@ implementations keyed by CLI name rather than inline branches in `_dispatch`.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -436,10 +437,19 @@ class OmpRuntime(ProviderRuntime):
                 env_overrides["GOOGLE_APPLICATION_CREDENTIALS"] = str(gac_path)
             if not gac_path.is_dir():
                 extra_reads.append(str(gac_path))
+        # An active profile makes omp ignore PI_CODING_AGENT_DIR, and with it
+        # the private copy, which is seeded from that profile already. A name
+        # omp refuses is left for omp to report: dropping it would run the
+        # review on the default profile's account instead.
+        env_remove: tuple[str, ...] = ()
+        with contextlib.suppress(ValueError):
+            cli_homes.omp_profile(child_env)
+            env_remove = (*cli_homes.OMP_PROFILE_ENV, cli_homes.OMP_CONFIG_DIR_ENV)
         return ConfinedSetup(
             adapter_reads=adapter.sandbox_read,
             extra_reads=tuple(extra_reads),
             env_overrides=env_overrides,
+            env_remove=env_remove,
             seeded_home=omp_home,
         )
 

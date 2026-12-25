@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**OMP profiles are followed.** With `OMP_PROFILE`, `PI_PROFILE` or
+`PI_CONFIG_DIR` set, `chat setup` and `skills update` used a directory OMP
+was not reading, and an OMP friend ran on the default profile's login and
+settings. All three now use the active profile, so a review uses that
+profile's account. A confined friend still gets a private copy only.
+
 **`chat setup` works when a host's configuration directory is a link.** A
 `~/.pi`, `~/.gemini` or home directory reached through a symlink, as dotfile
 managers create, made every file for that host `unavailable`. The directory

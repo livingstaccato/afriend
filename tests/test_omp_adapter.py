@@ -414,3 +414,59 @@ def test_detect_host_prefers_omp_over_compat_claudecode_but_keeps_claude_session
         == "claude"
     )
     assert readiness.detect_host({"CLAUDECODE": "1"}) == "claude"
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({}, ".omp/agent"),
+        ({"OMP_PROFILE": "work"}, ".omp/profiles/work/agent"),
+        ({"OMP_PROFILE": " work "}, ".omp/profiles/work/agent"),
+        ({"PI_PROFILE": "old"}, ".omp/profiles/old/agent"),
+        ({"OMP_PROFILE": "work", "PI_PROFILE": "old"}, ".omp/profiles/work/agent"),
+        # An empty OMP_PROFILE selects the default profile over PI_PROFILE.
+        ({"OMP_PROFILE": "", "PI_PROFILE": "old"}, ".omp/agent"),
+        ({"OMP_PROFILE": "default", "PI_CODING_AGENT_DIR": "~/mine"}, "mine"),
+        # A profile derives its own directory and ignores the override.
+        ({"OMP_PROFILE": "work", "PI_CODING_AGENT_DIR": "/x"}, ".omp/profiles/work/agent"),
+        ({"PI_CONFIG_DIR": ".foo"}, ".foo/agent"),
+        ({"PI_CONFIG_DIR": "/foo"}, "foo/agent"),
+        ({"PI_CONFIG_DIR": ".foo", "OMP_PROFILE": "work"}, ".foo/profiles/work/agent"),
+        ({"PI_CONFIG_DIR": ".foo", "PI_CODING_AGENT_DIR": "~/mine"}, "mine"),
+        # omp refuses to start with these, so no directory is made from them.
+        ({"OMP_PROFILE": "../../x"}, ".omp/agent"),
+        ({"OMP_PROFILE": "Work"}, ".omp/agent"),
+        ({"OMP_PROFILE": "work."}, ".omp/agent"),
+        ({"OMP_PROFILE": "con.txt"}, ".omp/agent"),
+    ],
+)
+def test_omp_source_home_follows_omps_own_rules(monkeypatch, tmp_path, environ, expected):
+    monkeypatch.setattr(cli_homes.Path, "home", lambda: tmp_path)
+    assert cli_homes.omp_source_home(environ) == tmp_path / expected
+
+
+def test_confined_omp_gets_the_profiles_login_but_not_the_profile(monkeypatch, tmp_path, registry):
+    """omp ignores PI_CODING_AGENT_DIR while a profile is active, so a profile
+    variable in the friend's environment would bypass its private copy."""
+    monkeypatch.setattr(cli_homes.Path, "home", lambda: tmp_path)
+    agent = tmp_path / ".omp/profiles/work/agent"
+    agent.mkdir(parents=True)
+    (agent / "agent.db").write_bytes(b"work-login")
+    host = {"OMP_PROFILE": "work", "PI_PROFILE": "work", "PI_CONFIG_DIR": ".omp"}
+    adapter = registry["omp"]
+    assert set(host) <= set(adapter.env_pass)
+    runtime = providerruntime.runtime_for("omp")
+    private_root = tmp_path / "work.private"
+
+    def confine(child_env):
+        return runtime.prepare_confined(adapter, child_env, tmp_path, "/bin/omp", private_root)
+
+    setup = confine(dict(host))
+    assert set(setup.env_remove) == set(host)
+    runtime.seed_before_launch(setup, host)
+    assert (private_root / "omp-agent/agent.db").read_bytes() == b"work-login"
+    assert runtime.cleanup_after_launch(setup) is None
+
+    # An invalid name reaches omp, which refuses it, rather than the review
+    # quietly running on the default profile's account.
+    assert "OMP_PROFILE" not in confine({"OMP_PROFILE": "../x"}).env_remove

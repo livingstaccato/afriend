@@ -106,6 +106,9 @@ def test_full_receiver_lifecycle_with_isolated_homes(tmp_path, monkeypatch, caps
     monkeypatch.setenv("HOME", str(home))
     for k in (
         "PI_CODING_AGENT_DIR",
+        "OMP_PROFILE",
+        "PI_PROFILE",
+        "PI_CONFIG_DIR",
         "XDG_CONFIG_HOME",
         "CLAUDE_CONFIG_DIR",
         "KIMI_CODE_HOME",
@@ -337,6 +340,9 @@ def no_hosts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(setup.Path, "home", lambda: home)
     for name in (
         "PI_CODING_AGENT_DIR",
+        "OMP_PROFILE",
+        "PI_PROFILE",
+        "PI_CONFIG_DIR",
         "XDG_CONFIG_HOME",
         "CLAUDE_CONFIG_DIR",
         "KIMI_CODE_HOME",
@@ -471,3 +477,7 @@ def test_setup_puts_the_omp_skill_where_omp_looks(no_hosts, tmp_path, monkeypatc
     assert code == 0 and set(rows.values()) == {"installed"}
     assert (agent / "skills/chat/SKILL.md").is_file()
     assert not (home / ".omp").exists()
+    monkeypatch.setenv("OMP_PROFILE", "work")
+    code, _ = run("--install", "--host", "omp")
+    assert code == 0
+    assert (home / ".omp/profiles/work/agent/skills/chat/SKILL.md").is_file()

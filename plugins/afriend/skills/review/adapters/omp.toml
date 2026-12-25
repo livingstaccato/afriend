@@ -232,7 +232,9 @@ write = []
 [env]
 # Proxy configuration, PI_CODING_AGENT_DIR (overridden to the seeded private
 # copy when confined; honored by `afriend providers models omp` and unconfined
-# runs), and Vertex AI ADC location/project context documented in `omp --help`.
+# runs), the variables that pick another agent directory (OMP_PROFILE, its
+# older name PI_PROFILE, and PI_CONFIG_DIR; removed when confined, where omp
+# would otherwise ignore the private copy), and Vertex AI ADC location/project context documented in `omp --help`.
 # Inline provider API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.) are
 # deliberately NOT passed by default; operators using env-var keys pass them
 # explicitly via --pass-env.
@@ -241,6 +243,9 @@ pass = [
   "HTTPS_PROXY",
   "NO_PROXY",
   "PI_CODING_AGENT_DIR",
+  "OMP_PROFILE",
+  "PI_PROFILE",
+  "PI_CONFIG_DIR",
   "GOOGLE_CLOUD_PROJECT",
   "GOOGLE_CLOUD_LOCATION",
   "GOOGLE_VERTEX_LOCATION",
