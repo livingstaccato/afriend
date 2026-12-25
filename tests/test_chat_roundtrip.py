@@ -68,7 +68,12 @@ def test_simultaneous_wait_and_retries(tmp_path):
         assert first == second
         assert [x["message"] for x in waiting.result()["items"]] == [first["message"]]
     assert len(call("inbox", b, now=int(time.time()))["items"]) == 1
-    assert call("peers", a, now=int(time.time()))["peers"][0]["availability"] == "manual"
+    # A wait that found the store busy on exit leaves its presence to expire,
+    # which takes at most two seconds.
+    end = time.monotonic() + 3
+    while call("peers", a, now=int(time.time()))["peers"][0]["availability"] != "manual":
+        assert time.monotonic() < end
+        time.sleep(0.05)
 
 
 def test_repeated_replies_are_one_responder(tmp_path):
@@ -128,8 +133,25 @@ def test_wait_retries_busy_store_and_preserves_answer_when_cleanup_fails(monkeyp
         return {"state": "ready"}
 
     assert wait.wait_for(poll, 1) == {"state": "ready"}
-    assert attempts == [False, False, True]
-    assert clock[0] == 0.25
+    # A busy cleanup is retried for a bounded second, then abandoned: the
+    # lease expires by itself and the collected answer is kept.
+    assert attempts[:2] == [False, False] and all(attempts[2:]) and len(attempts) > 3
+    assert 1.25 <= clock[0] < 1.4
+
+    clock[0] = 0.0
+    attempts.clear()
+    busy_once = [True]
+
+    def recovering(elapsed, close):
+        attempts.append(close)
+        if close and busy_once:
+            busy_once.clear()
+            raise ChatError("busy", "busy", retryable=True)
+        return {} if close else {"state": "ready"}
+
+    assert wait.wait_for(recovering, 1) == {"state": "ready"}
+    assert attempts == [False, True, True]
+    clock[0] = 0.25
 
     def late(elapsed, close):
         if clock[0] == 0.25:

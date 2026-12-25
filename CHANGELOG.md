@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**A finished `chat wait` clears its presence more reliably.** When the store
+was busy at the moment a wait ended, the wait gave up at once and the peer
+kept showing as listening for up to two seconds. It now retries for up to a
+second before leaving the presence to expire.
+
 **Chat works when the state directory sits behind a link.** Every chat
 command failed with a `storage` error when `XDG_STATE_HOME` or the home
 directory was reached through a symlink, which on macOS includes `/tmp` and

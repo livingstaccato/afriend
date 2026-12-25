@@ -1,13 +1,15 @@
 """Bounded synchronous waits. Each poll releases the store before sleeping."""
 
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import replace
 import json
 import time
 
 from . import messages, rooms, tasks
 from .common import ChatError, Context, Fields
+
+# How long a finished wait keeps trying to clear its own presence.
+_CLEANUP_SECONDS = 1.0
 
 
 def read(ctx: Context) -> Fields:
@@ -111,5 +113,14 @@ def wait_for(read: Callable[[int, bool], Fields], seconds: int) -> Fields:
         if seconds:
             # Listening is a lease. A failed cleanup expires by itself and
             # must never replace a collected answer or the original error.
-            with suppress(ChatError):
-                read(0, True)
+            # A busy store usually clears within moments, so try for a
+            # bounded time before leaving the lease to expire.
+            give_up = time.monotonic() + _CLEANUP_SECONDS
+            while True:
+                try:
+                    read(0, True)
+                except ChatError as exc:
+                    if exc.retryable and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                        continue
+                break
