@@ -16,7 +16,12 @@ _CLI_FIELDS = {"command", "home_json", "chat_command", "json", "session", "file"
 
 def _state_home() -> Path:
     configured = Path(os.environ.get("XDG_STATE_HOME", ""))
-    return configured if configured.is_absolute() else Path.home() / ".local" / "state"
+    home = configured if configured.is_absolute() else Path.home() / ".local" / "state"
+    # Pin the operator's own directory to its canonical spelling, as the run
+    # store does. Darwin reaches /tmp and its temp directory through links,
+    # and the chat store refuses any link on the way to its files. Everything
+    # below this directory is still walked without following one.
+    return home.resolve()
 
 
 def _read_body(filename: str | None, limit: int) -> str:

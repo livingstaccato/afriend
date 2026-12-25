@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Chat works when the state directory sits behind a link.** Every chat
+command failed with a `storage` error when `XDG_STATE_HOME` or the home
+directory was reached through a symlink, which on macOS includes `/tmp` and
+the temp directory, so `make eval-chat` could not run there. The state
+directory is now resolved once, as the run store already does. A link below
+it is still refused.
+
 **Waiting on a long thread stays cheap.** `chat wait --thread` re-read and
 re-parsed every reply to the question on each poll, several times a second,
 for as long as one expected responder stayed silent. It now reads each

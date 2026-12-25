@@ -165,3 +165,25 @@ def test_wait_refuses_a_sender_name_two_peers_share(tmp_path):
     # A session ID still names exactly one sender.
     by_id = call("wait", me, timeout=0, sender_filter=trusted)
     assert [item["sender"] for item in by_id["items"]] == [trusted]
+
+
+@pytest.mark.posix_only(reason="creating a symlink needs no privilege on POSIX")
+def test_a_state_home_reached_through_a_link_works_and_a_planted_link_does_not(tmp_path):
+    # macOS spells its temp and /tmp directories through links, so an
+    # operator-chosen state home often has one above it.
+    real = tmp_path / "real"
+    real.mkdir()
+    linked = tmp_path / "linked"
+    linked.symlink_to(real, target_is_directory=True)
+    joined = chat(linked, "join", "--room", "orchard", "--name", "a", cwd=tmp_path)
+    assert joined["session"].startswith("s_")
+    assert (real / "state" / "afriend" / "chat" / "chat.sqlite3").is_file()
+
+    # Below the state home nothing may be a link: that is where another
+    # process could redirect the store.
+    planted = tmp_path / "planted"
+    (planted / "state").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    (planted / "state" / "afriend").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    chat(planted, "join", "--room", "orchard", "--name", "a", cwd=tmp_path, error="storage")
+    assert not any((tmp_path / "elsewhere").iterdir())
