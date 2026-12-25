@@ -30,6 +30,7 @@ for generated files left behind by removed hosts.
 | A tool is missing | Start a new session. Check `afriend doctor --chat`. The Pi and OpenCode extensions require POSIX pipes. Use manual pickup or `chat wait` when tools are unavailable. |
 | Nothing scrolls in the watcher | A room shows broadcasts. For direct messages, open `afriend chat watch --session ID` with your participating ID. Ask the sender to broadcast only if everyone in the room should see the text. |
 | A notice never arrived | Check the intended room, listener window, sender filter and the host's tool permissions. Read the inbox before retrying. A previous notice may already have been delivered. |
+| Delivery says `delivery_unconfirmed` | The host did not answer in time and may still show the notice. It is not sent again, because that could start a second paid turn. Read the inbox, then listen again for later mail. |
 | You want to remove a receiver | Stop the listener, run `afriend chat setup --uninstall --host pi` for example, then reload the host. This preserves plugins, edited files and chat history. Codex needs its CLI to remove the MCP registration. |
 
 The default listener sends at most one notice over two minutes. Each notice

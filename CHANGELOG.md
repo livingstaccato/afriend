@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**A slow host no longer gets the same chat notice twice.** When Codex, Pi,
+OpenCode or Antigravity took longer than 8 seconds to confirm a notice, the
+next `chat listen` sent it again, which could start a second paid turn. The
+listener now stops with `delivery_unconfirmed` and leaves the mail unread. A
+notice the host refuses is still sent by the next listen, and the Pi and
+OpenCode extensions now report a refusal instead of killing the listener.
+Run `afriend chat setup --install` to update them.
+
 **OMP profiles are followed.** With `OMP_PROFILE`, `PI_PROFILE` or
 `PI_CONFIG_DIR` set, `chat setup` and `skills update` used a directory OMP
 was not reading, and an OMP friend ran on the default profile's login and

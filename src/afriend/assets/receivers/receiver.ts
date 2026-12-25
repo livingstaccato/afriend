@@ -57,7 +57,9 @@ function listen(host: string, session: string, input: any, post: (line: string) 
           child.kill()
         }
       } catch {
-        child.kill() // An unaccepted notice remains eligible for redelivery.
+        // Closing the pipe refuses the notice, so the listener hands it back
+        // for the next listen. Killing the listener would lose it.
+        child.stdin.end()
       }
     })
   })

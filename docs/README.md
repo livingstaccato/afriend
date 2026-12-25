@@ -186,9 +186,10 @@ that the worker launched. Check the recipient's acknowledgement separately.
 - Notices leave mail unread. A listener takes an item before it sends the
   notice, so a replacement listener never sends that item again. If the
   listener crashes before the host has the notice, no notice follows for it:
-  the mail stays unread, so check the inbox. A queue error hands the item
-  back for the next listen. A timed-out queue may still have accepted the
-  notice, so deduplicate by message ID. Run `afriend chat checkin --session TESTS`
+  the mail stays unread, so check the inbox. A host that refuses the notice
+  hands the item back for the next listen. A host that does not answer within
+  8 seconds may still have accepted it, so the listener stops with
+  `delivery_unconfirmed` and never repeats that notice. Run `afriend chat checkin --session TESTS`
   to see a delivery failure. Check the inbox before restarting the listener.
 - Stop with `afriend chat unlisten --session TESTS` or leave the room. A
   notice already in flight can still arrive. A crashed listener's presence

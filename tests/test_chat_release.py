@@ -251,7 +251,7 @@ def test_slow_send_renews_lease_and_sends_the_notice_once(tmp_path, monkeypatch)
     assert later.next_notice(int(time.time())) is None
 
 
-def test_queue_timeout_keeps_unread_mail_and_records_error(tmp_path, monkeypatch):
+def test_queue_timeout_keeps_unread_mail_and_never_repeats_the_notice(tmp_path, monkeypatch):
     from afriend.chat import delivery
 
     call = local(tmp_path)
@@ -265,12 +265,15 @@ def test_queue_timeout_keeps_unread_mail_and_records_error(tmp_path, monkeypatch
         raise subprocess.TimeoutExpired("queue", 8)
 
     monkeypatch.setattr(delivery.subprocess, "run", timeout)
-    with pytest.raises(ChatError, match="queue failed"):
+    with pytest.raises(ChatError, match="may still arrive") as failure:
         delivery._pump(worker, ("queue",), time.monotonic() + 15, 1, 100, False, "")
-    assert call("checkin", target, now=now)["delivery_reason"] == "delivery_failed"
+    assert not failure.value.retryable
+    assert call("checkin", target, now=now)["delivery_reason"] == "delivery_unconfirmed"
     assert call("inbox", target, now=now)["items"][0]["message"] == item["message"]
     worker.start(now)
     assert call("checkin", target, now=now)["delivery_reason"] is None
+    # The host may have taken it, so a second notice could be a second paid turn.
+    assert worker.next_notice(now) is None
     worker.close()
 
 

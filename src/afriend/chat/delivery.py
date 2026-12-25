@@ -20,6 +20,9 @@ from .validation import validate
 
 # Cover host acceptance (8s), a store write and retry (2 x 3s), and polling (5s).
 _LEASE = 20
+_ACCEPT_SECONDS = 8
+# A host that stays silent may still have taken the notice.
+_UNCONFIRMED = "delivery_unconfirmed"
 _KINDS = frozenset(
     {
         "message",
@@ -171,6 +174,13 @@ def _target(via: str, thread: str | None = None) -> tuple[str, ...]:
     return binary, "send-message", thread
 
 
+def _unconfirmed() -> ChatError:
+    return ChatError(
+        _UNCONFIRMED,
+        "The host did not confirm the notice in time. It may still arrive. Check your inbox.",
+    )
+
+
 def _send(
     data: Fields, target: tuple[str, ...] | None, machine: bool, schema: str, via: str
 ) -> None:
@@ -182,10 +192,9 @@ def _send(
     if via in ("pi", "opencode"):
         # The extension must confirm admission to the host before suppressing retries.
         print(json.dumps({"notice": line, "message": data["message"]}), flush=True)
-        if (
-            not select.select([sys.stdin], [], [], 8)[0]
-            or sys.stdin.readline(40).strip() != data["message"]
-        ):
+        if not select.select([sys.stdin], [], [], _ACCEPT_SECONDS)[0]:
+            raise _unconfirmed()
+        if sys.stdin.readline(40).strip() != data["message"]:
             raise ChatError(
                 "delivery_failed", "Host did not accept the notice. Mail remains unread."
             )
@@ -197,9 +206,11 @@ def _send(
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=8,
+                timeout=_ACCEPT_SECONDS,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired as exc:
+            raise _unconfirmed() from exc
+        except OSError:
             result = None
         if result is None or result.returncode:
             raise ChatError(
@@ -285,13 +296,14 @@ def _pump(
                 listener.release(notice["message"])
             elif notice:
                 # The notice is already taken. Only a send the host refused
-                # hands it back; a crash here leaves the mail unread instead
-                # of starting a second paid turn.
+                # hands it back; a crash or a host that never answered leaves
+                # the mail unread instead of starting a second paid turn.
                 try:
                     _send(notice, target, machine, schema, listener.via)
-                except ChatError:
-                    with suppress(ChatError):
-                        listener.release(notice["message"])
+                except ChatError as exc:
+                    if exc.code != _UNCONFIRMED:
+                        with suppress(ChatError):
+                            listener.release(notice["message"])
                     raise
                 sent += 1
                 if sent == limit:

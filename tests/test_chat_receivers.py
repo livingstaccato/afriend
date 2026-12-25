@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -165,6 +166,84 @@ def test_extension_confirmation_only_after_acceptance(tmp_path, host):
     worker = delivery.Listener(tmp_path / "state", b, host)
     worker.start(now)
     assert worker.next_notice(now) is None
+    worker.close()
+
+
+@pytest.mark.posix_only(reason="Extension handshake uses POSIX pipes")
+@pytest.mark.parametrize(
+    ("answer", "code", "again"),
+    [(None, "delivery_unconfirmed", False), ("", "delivery_failed", True)],
+)
+def test_only_a_refused_extension_notice_is_sent_again(tmp_path, monkeypatch, answer, code, again):
+    """Silence may hide an accepted notice. A closed pipe is a refusal."""
+    call = local(tmp_path)
+    now = int(time.time())
+    a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("agy", "pi")]
+    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    reader, writer = os.pipe()
+    monkeypatch.setattr(delivery, "_ACCEPT_SECONDS", 0.2)
+    worker = delivery.Listener(tmp_path / "state", b, "pi")
+    worker.start(now)
+    with os.fdopen(reader) as stdin, os.fdopen(writer, "w") as host:
+        monkeypatch.setattr(delivery.sys, "stdin", stdin)
+        real = delivery.json.dumps
+
+        def close_after_notice(value, **options):
+            if answer is not None and "notice" in value:
+                host.close()
+            return real(value, **options)
+
+        monkeypatch.setattr(delivery.json, "dumps", close_after_notice)
+        with pytest.raises(ChatError) as failure:
+            delivery._pump(worker, None, time.monotonic() + 5, 1, 100, True, "")
+        monkeypatch.undo()
+    assert failure.value.code == code
+    worker.start(now)
+    assert worker.next_notice(now) == ({"message": mid, "kind": "message"} if again else None)
+    worker.close()
+
+
+def _node_runs_typescript():
+    node = shutil.which("node")
+    if node is None:
+        return False
+    probe = subprocess.run(
+        [node, "-p", "Boolean(process.features.typescript)"], capture_output=True, text=True
+    )
+    return probe.stdout.strip() == "true"
+
+
+@pytest.mark.posix_only(reason="Extension handshake uses POSIX pipes")
+@pytest.mark.skipif(not _node_runs_typescript(), reason="needs a node that runs TypeScript")
+def test_a_notice_the_host_rejects_is_sent_again_by_the_real_extension(tmp_path):
+    call = local(tmp_path)
+    now = int(time.time())
+    a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("agy", "pi")]
+    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    exe = tmp_path / "afriend"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m afriend "$@"\n')
+    exe.chmod(0o755)
+    source = (setup._ASSETS / "receivers/receiver.ts").read_text(encoding="utf-8")
+    script = tmp_path / "extension.ts"
+    script.write_text(
+        source.replace("__AFRIEND_EXECUTABLE__", json.dumps(str(exe)))
+        + f"""
+const input = {{ session: {json.dumps(b)}, timeout: 20, interval_ms: 100 }}
+const active = new Set<any>()
+await listen("pi", "thread", input, async () => {{ throw Error("Session changed.") }}, active)
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [shutil.which("node"), str(script)],
+        env=dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state")),
+        check=True,
+        timeout=30,
+    )
+    assert call("checkin", b, now=now)["delivery_reason"] == "delivery_failed"
+    worker = delivery.Listener(tmp_path / "state", b, "pi")
+    worker.start(int(time.time()))
+    assert worker.next_notice(int(time.time()))["message"] == mid
     worker.close()
 
 
