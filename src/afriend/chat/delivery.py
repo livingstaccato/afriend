@@ -195,15 +195,20 @@ def _send(
         print(line, flush=True)
 
 
+# Bounds of one listen window, shared with the Codex tool schema.
+WINDOW = {"timeout": (1, 3600), "limit": (1, 100), "interval_ms": (100, 5000)}
+
+
 def check_window(timeout: int, limit: int, interval_ms: int) -> None:
-    if not (
-        all(type(n) is int for n in (timeout, limit, interval_ms))
-        and 1 <= timeout <= 3600
-        and 1 <= limit <= 100
-        and 100 <= interval_ms <= 5000
+    given = {"timeout": timeout, "limit": limit, "interval_ms": interval_ms}
+    if not all(
+        type(value) is int and WINDOW[name][0] <= value <= WINDOW[name][1]
+        for name, value in given.items()
     ):
+        (t0, t1), (n0, n1), (i0, i1) = WINDOW.values()
         raise ChatError(
-            "invalid_field", "Use 1-3600 seconds, 1-100 notices and 100-5000 ms between checks."
+            "invalid_field",
+            f"Use {t0}-{t1} seconds, {n0}-{n1} notices and {i0}-{i1} ms between checks.",
         )
 
 

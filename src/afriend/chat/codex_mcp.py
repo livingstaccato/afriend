@@ -10,9 +10,10 @@ import time
 
 from . import rooms
 from .common import ChatError, Fields
-from .delivery import Listener, _pump, _target, check_window
+from .delivery import WINDOW, Listener, _pump, _target, check_window
 from .service import LocalChat
 from .store import transaction
+from .validation import RANGES
 
 _ACTIONS = {
     "join": "room name role model",
@@ -36,6 +37,20 @@ _ACTIONS = {
     **{op: "request body key" for op in ("progress", "complete", "fail")},
 }
 _STRING = {"type": "string"}
+
+
+def _bounded(low: int, high: int, **extra: str) -> Fields:
+    return {"type": "integer", "minimum": low, "maximum": high, **extra}
+
+
+# One `timeout` input serves two actions with different limits, so the schema
+# takes the widest range and the description states each action's own.
+_WAIT, _LISTEN = RANGES["timeout"], WINDOW["timeout"]
+_TIMEOUT = _bounded(
+    min(_WAIT[0], _LISTEN[0]),
+    max(_WAIT[1], _LISTEN[1]),
+    description=(f"Seconds: wait {_WAIT[0]}-{_WAIT[1]}, listen {_LISTEN[0]}-{_LISTEN[1]}."),
+)
 _TOOL = {
     "name": "afriend_chat",
     "description": (
@@ -52,13 +67,13 @@ _TOOL = {
             **{name: _STRING for args in _ACTIONS.values() for name in args.split()},
             "to": {"type": "array", "items": _STRING},
             "peer": {"type": "array", "items": _STRING},
-            "replies": {"type": "integer", "minimum": 1, "maximum": 50},
-            "deadline": {"type": "integer", "minimum": 1},
+            "replies": _bounded(*RANGES["replies"]),
+            "deadline": _bounded(*RANGES["deadline"]),
             "include_artifact": {"type": "boolean"},
             "broadcast": {"type": "boolean"},
-            "timeout": {"type": "integer", "minimum": 0, "maximum": 3600},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-            "interval_ms": {"type": "integer", "minimum": 100, "maximum": 5000},
+            "timeout": _TIMEOUT,
+            "limit": _bounded(*WINDOW["limit"]),
+            "interval_ms": _bounded(*WINDOW["interval_ms"]),
         },
     },
 }

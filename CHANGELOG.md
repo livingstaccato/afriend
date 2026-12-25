@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**The Codex chat tool states the time limit each action accepts.** Its one
+`timeout` input advertised 0-3600 seconds for every action, while `wait`
+takes 0-120 and `listen` takes 1-3600, so a model following the schema was
+refused. The schema's limits now come from the same values the commands
+check, and the description names each action's range. `deadline` gains its
+30-day maximum.
+
 **Confined friends on macOS can find their provider.** A friend under
 `sandbox-exec` could not resolve any hostname: macOS answers name lookups
 through the system resolver's socket, which the profile did not allow, so

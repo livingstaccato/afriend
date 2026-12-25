@@ -204,3 +204,37 @@ def test_codex_setup_refuses_to_replace_other_server(monkeypatch):
 
     monkeypatch.setattr(setup.subprocess, "run", run)
     assert setup._codex("/bin/codex", Path("/bin/afriend"), True) == "conflict"
+
+
+def test_the_codex_tool_advertises_the_limits_each_action_enforces():
+    from afriend.chat import validation
+
+    props = codex_mcp._TOOL["inputSchema"]["properties"]
+    wait_low, wait_high = validation.RANGES["timeout"]
+    listen_low, listen_high = delivery.WINDOW["timeout"]
+    timeout = props["timeout"]
+    assert (timeout["minimum"], timeout["maximum"]) == (
+        min(wait_low, listen_low),
+        max(wait_high, listen_high),
+    )
+    assert f"wait {wait_low}-{wait_high}" in timeout["description"]
+    assert f"listen {listen_low}-{listen_high}" in timeout["description"]
+    for name in ("limit", "interval_ms"):
+        assert (props[name]["minimum"], props[name]["maximum"]) == delivery.WINDOW[name]
+    for name in ("deadline", "replies"):
+        assert (props[name]["minimum"], props[name]["maximum"]) == validation.RANGES[name]
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        (delivery.WINDOW["timeout"][0] - 1, 1, 500),
+        (delivery.WINDOW["timeout"][1] + 1, 1, 500),
+        (60, delivery.WINDOW["limit"][1] + 1, 500),
+        (60, 1, delivery.WINDOW["interval_ms"][0] - 1),
+    ],
+)
+def test_a_listen_window_outside_the_advertised_limits_is_refused(window):
+    with pytest.raises(ChatError) as caught:
+        delivery.check_window(*window)
+    assert caught.value.code == "invalid_field"

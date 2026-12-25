@@ -37,7 +37,7 @@ _RULES = {
     **{op: ("request body", "key") for op in ("progress", "complete", "fail")},
 }
 MUTATIONS = {name for name, (_, optional) in _RULES.items() if "key" in optional.split()}
-_RANGES = {
+RANGES = {
     "tail": (0, PAGE),
     "deadline": (1, RETENTION),
     "timeout": (0, 120),
@@ -51,8 +51,8 @@ def _text(value: object, size: int) -> bool:
 
 
 def _check(name: str, value: object, op: str) -> bool:
-    if name in _RANGES:
-        low, high = _RANGES[name]
+    if name in RANGES:
+        low, high = RANGES[name]
         if type(value) is not int or not low <= value <= high:
             raise ChatError("invalid_field", f"Choose {name} between {low} and {high}.")
         return True
