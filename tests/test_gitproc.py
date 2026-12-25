@@ -5,10 +5,12 @@ A stuck `git` (a stalled network filesystem, a wedged child) used to block
 nobody was polling and `--max-wall-clock` was never consulted.
 """
 
+import contextlib
 import os
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,6 +38,54 @@ def _hanging_git(tmp_path: Path, monkeypatch) -> Path:
     script.chmod(0o755)
     monkeypatch.setattr(gitproc.execresolve, "git_executable", lambda: str(script))
     return piddir
+
+
+def _hanging(piddir: Path) -> bool:
+    """Whether the fake git has written its last file, `child.pid`."""
+    with contextlib.suppress(OSError):
+        return bool((piddir / "child.pid").read_text().strip())
+    return False
+
+
+# A fixed 0.3s timer used to race the script's own startup. On a loaded
+# runner the kill could land before the script wrote its pids, so the test
+# failed without having checked the reaping. Both helpers below act only once
+# git and its child are running. The cap turns a script that never starts into
+# a failure instead of a hang.
+_START_CAP_S = 30
+
+
+def _abort_once_hanging(piddir: Path, abort: threading.Event) -> list[float]:
+    """Set `abort` once git hangs; the list receives the time it was set."""
+    fired: list[float] = []
+
+    def watch() -> None:
+        deadline = time.monotonic() + _START_CAP_S
+        while time.monotonic() < deadline and not _hanging(piddir):
+            time.sleep(0.02)
+        fired.append(time.monotonic())
+        abort.set()
+
+    threading.Thread(target=watch, daemon=True).start()
+    return fired
+
+
+def _expire_once_hanging(piddir: Path, monkeypatch) -> list[float]:
+    """Move gitproc's clock past any deadline while git hangs.
+
+    The list receives the time of each clock read that did so.
+    """
+    expired: list[float] = []
+
+    def monotonic() -> float:
+        now = time.monotonic()
+        if not _hanging(piddir):
+            return now
+        expired.append(now)
+        return now + 2 * _START_CAP_S
+
+    monkeypatch.setattr(gitproc, "time", SimpleNamespace(monotonic=monotonic))
+    return expired
 
 
 def _wait_for(path: Path) -> int:
@@ -68,28 +118,28 @@ def _assert_no_children(piddir: Path) -> None:
 
 def test_a_hung_git_times_out_and_leaves_no_process(tmp_path, monkeypatch):
     piddir = _hanging_git(tmp_path, monkeypatch)
-    started = time.monotonic()
+    expired = _expire_once_hanging(piddir, monkeypatch)
     with pytest.raises(AfError, match="timed out"):
-        gitproc.run_git(tmp_path, "status", timeout_s=0.5)
-    assert time.monotonic() - started < 5
+        gitproc.run_git(tmp_path, "status", timeout_s=_START_CAP_S)
+    assert time.monotonic() - expired[0] < 5
     _assert_no_children(piddir)
 
 
 def test_a_hung_git_stops_promptly_when_the_run_is_aborted(tmp_path, monkeypatch):
     piddir = _hanging_git(tmp_path, monkeypatch)
     abort = threading.Event()
-    threading.Timer(0.3, abort.set).start()
-    started = time.monotonic()
+    fired = _abort_once_hanging(piddir, abort)
     with pytest.raises(AfError, match="aborted"):
-        gitproc.run_git(tmp_path, "status", timeout_s=60, abort_event=abort)
-    assert time.monotonic() - started < 10
+        gitproc.run_git(tmp_path, "status", timeout_s=2 * _START_CAP_S, abort_event=abort)
+    assert time.monotonic() - fired[0] < 10
     _assert_no_children(piddir)
 
 
 def test_every_isolation_entry_point_goes_through_the_bounded_helper(tmp_path, monkeypatch):
     piddir = _hanging_git(tmp_path, monkeypatch)
-    monkeypatch.setattr(gitproc, "DEFAULT_GIT_TIMEOUT_S", 0.3)
-    monkeypatch.setattr(gitproc, "SETUP_GIT_TIMEOUT_S", 0.3)
+    _expire_once_hanging(piddir, monkeypatch)
+    monkeypatch.setattr(gitproc, "DEFAULT_GIT_TIMEOUT_S", _START_CAP_S)
+    monkeypatch.setattr(gitproc, "SETUP_GIT_TIMEOUT_S", _START_CAP_S)
     calls = [
         lambda: isolation._git(tmp_path, "status"),
         lambda: isolation._require_repo_root(tmp_path),
