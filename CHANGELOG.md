@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**`chat send --file` accepts a path under `/tmp` or the macOS temp
+directory.** Chat input refuses any link on the way to the file, and macOS
+reaches `/tmp` and `/var` through links of its own, so an absolute path there
+failed with `unreadable_file`. A link is now followed where only root could
+have placed it: every directory above it belongs to root and is writable by
+nobody else. A linked file, a linked directory a user owns and a link inside
+a checkout are refused as before.
+
 **A finished `chat wait` clears its presence more reliably.** When the store
 was busy at the moment a wait ended, the wait gave up at once and the peer
 kept showing as listening for up to two seconds. It now retries for up to a

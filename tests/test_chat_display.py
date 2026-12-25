@@ -2,6 +2,7 @@
 
 import io
 import json
+from pathlib import Path
 import re
 
 import pytest
@@ -111,6 +112,49 @@ def test_input_paths_must_be_regular_without_linked_ancestors(pair, tmp_path, ca
         )
         assert result["code"] == "unreadable_file"
     assert _json(capsys, "inbox", "--session", reader)["items"] == []
+
+
+def _system_link() -> "tuple[str, str] | None":
+    """A link only root can place, as (its spelling, where it leads)."""
+    import os
+
+    for name in ("/var", "/tmp", "/bin"):
+        if Path(name).is_symlink():
+            return name, os.path.realpath(name)
+    return None
+
+
+@pytest.mark.posix_only(reason="the rule reads POSIX ownership")
+def test_an_input_path_may_cross_a_link_only_root_could_place(pair, tmp_path, capsys):
+    from afriend.commands.chat import _system_spelling
+
+    found = _system_link()
+    if found is None:
+        pytest.skip("this system reaches no top-level directory through a link")
+    spelled, real = found
+    assert _system_spelling(Path(spelled) / "afriend-absent" / "x") == (
+        Path(real) / "afriend-absent" / "x"
+    )
+    # macOS keeps its temp directory under /var, so the same file has a
+    # spelling through that link. Elsewhere the rule above is the whole check.
+    if not str(tmp_path).startswith(real + "/"):
+        return
+    sender, reader = pair
+    source = tmp_path / "draft"
+    source.write_text("through the system link")
+    through = spelled + str(source)[len(real) :]
+    sent = _json(capsys, "send", "--session", sender, "--to", reader, "--file", through)
+    assert sent["body"] == "through the system link"
+
+
+@pytest.mark.posix_only(reason="unprivileged symlinks are not portable on Windows")
+def test_a_link_a_user_could_place_is_never_followed_for_input(tmp_path):
+    from afriend.commands.chat import _system_spelling
+
+    (tmp_path / "real").mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real", target_is_directory=True)
+    assert _system_spelling(link / "draft") == link / "draft"
 
 
 @pytest.mark.parametrize("width", [48, 80])

@@ -5,6 +5,7 @@ import errno
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 from typing import Any
 
@@ -24,6 +25,46 @@ def _state_home() -> Path:
     return home.resolve()
 
 
+# Links replaced before giving up on one path: a system has a handful.
+_SYSTEM_LINKS = 16
+
+
+def _system_spelling(path: Path) -> Path:
+    """Replace the links in a path that only root could have placed.
+
+    Chat input must not come through a link: a checkout can hold one that
+    names a private file. Darwin, though, reaches /tmp and /var through links
+    of its own. A link is replaced by its target only while every directory
+    above it belongs to root and nobody else may write there, so the link
+    cannot be one a user or a repository supplied. From the first directory
+    anyone else controls, the path is left as given and the read refuses any
+    link in it.
+    """
+    if os.name != "posix":
+        return path
+    for _ in range(_SYSTEM_LINKS):
+        current = Path(path.anchor)
+        parts = path.parts[1:]
+        for index, part in enumerate(parts):
+            try:
+                above = current.lstat()
+                info = (current / part).lstat()
+            except OSError:
+                return path
+            if above.st_uid != 0 or above.st_mode & 0o022:
+                return path
+            if stat.S_ISLNK(info.st_mode):
+                if info.st_uid != 0:
+                    return path
+                target = os.path.normpath(current / (current / part).readlink())
+                path = Path(target).joinpath(*parts[index + 1 :])
+                break
+            current /= part
+        else:
+            return path
+    return path
+
+
 def _read_body(filename: str | None, limit: int) -> str:
     from ..chat.common import ChatError
 
@@ -33,7 +74,7 @@ def _read_body(filename: str | None, limit: int) -> str:
             if len(payload) > limit:
                 raise OSError(errno.EFBIG, "input exceeds byte limit")
         else:
-            path = Path(filename).absolute()
+            path = _system_spelling(Path(filename).absolute())
             # Anchor above every user-selected directory, so the secure walk
             # checks the parent and ancestors as well as the final component.
             payload = secure_read_bytes(path, root=Path(path.anchor), max_bytes=limit)
