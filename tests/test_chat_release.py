@@ -57,9 +57,10 @@ def test_listener_restart_filters_pending_replies_and_keeps_cancellation(tmp_pat
     assert original.next_notice(1000)["message"] == mid
     restarted = Listener(state, target, "stdout", source)
     restarted.start(1020)
+    # The stalled listener already took this notice: its replacement must not
+    # send it a second time, even though nothing recorded a delivery.
+    assert restarted.next_notice(1020) is None
     original.close()
-    assert restarted.next_notice(1020)["message"] == mid
-    restarted.delivered(mid)
     assert restarted.next_notice(1020) is None
     call("unlisten", target, now=1021)
     call("send", source, to=[target], body="later", now=1022)
@@ -224,7 +225,7 @@ def test_extension_binding_survives_stop_and_rejects_another_conversation(tmp_pa
     listen(second, "thread-one")
 
 
-def test_slow_send_renews_lease_and_retries_only_the_receipt(tmp_path, monkeypatch):
+def test_slow_send_renews_lease_and_sends_the_notice_once(tmp_path, monkeypatch):
     from afriend.chat import delivery
 
     call = local(tmp_path)
@@ -235,21 +236,16 @@ def test_slow_send_renews_lease_and_retries_only_the_receipt(tmp_path, monkeypat
     worker.start(now - 8)
     assert worker.next_notice(now)["message"] == item["message"]
     assert call("checkin", target, now=now + 16)["connected"]
-    marks = []
+    worker.release(item["message"])
     sent = []
-    deliver = worker.delivered
-
-    def mark(mid):
-        marks.append(mid)
-        if len(marks) == 1:
-            raise ChatError("busy", "contended", retryable=True)
-        deliver(mid)
-
-    monkeypatch.setattr(worker, "delivered", mark)
     monkeypatch.setattr(delivery, "_send", lambda *a: sent.append(a[0]["message"]))
     delivery._pump(worker, None, time.monotonic() + 15, 1, 100, False, "")
-    assert marks == [item["message"]] * 2
     assert sent == [item["message"]]
+    # Nothing is written after the send, so no bookkeeping failure can
+    # make the next listener repeat it.
+    later = Listener(tmp_path / "state", target, "stdout")
+    later.start(int(time.time()))
+    assert later.next_notice(int(time.time())) is None
 
 
 def test_queue_timeout_keeps_unread_mail_and_records_error(tmp_path, monkeypatch):
@@ -305,3 +301,29 @@ def test_mcp_ping_can_overtake_a_wait(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_mcp, "sys", SimpleNamespace(stdin=SimpleNamespace(buffer=lines())))
     codex_mcp.serve(tmp_path / "state")
     assert ping.is_set() and returned.is_set()
+
+
+def test_a_failed_send_releases_the_notice_for_the_next_listen(tmp_path, monkeypatch):
+    from afriend.chat import delivery
+    from afriend.chat.common import ChatError
+
+    call = local(tmp_path)
+    state = tmp_path / "state"
+    now = int(time.time())
+    source, target = [
+        call("join", room="test", name=n, now=now)["session"] for n in ("source", "target")
+    ]
+    mid = call("send", source, to=[target], body="first", now=now)["message"]
+
+    def refuse(*_args):
+        raise ChatError("delivery_failed", "Host queue failed. Mail remains unread.")
+
+    monkeypatch.setattr(delivery, "_send", refuse)
+    failing = Listener(state, target, "stdout")
+    failing.start(int(time.time()))
+    with pytest.raises(ChatError):
+        delivery._pump(failing, None, time.monotonic() + 5, 1, 100, False, "")
+
+    retry = Listener(state, target, "stdout")
+    retry.start(int(time.time()))
+    assert retry.next_notice(int(time.time()))["message"] == mid

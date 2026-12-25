@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**A replaced chat listener cannot send a notice twice.** A listener picked an
+item in one step and recorded it only after the host accepted the notice. One
+that stalled past its 20-second lease could then send the same item its
+replacement had already sent, starting a second paid turn. A listener now
+takes the item in the step that picks it, and hands it back only when the
+host refuses the notice. A listener that crashes before sending leaves the
+mail unread without a notice, where it used to repeat one.
+
 **`chat wait --from NAME` refuses a name two peers share.** The filter
 accepted mail from any sender carrying that self-chosen name, while `listen
 --from` and `send --to` already refused an ambiguous one, so a second peer

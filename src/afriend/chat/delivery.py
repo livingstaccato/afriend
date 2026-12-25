@@ -97,7 +97,7 @@ class Listener:
                     "lease_expired", "Listener expired. Check your inbox and restart listening."
                 )
             event = db.execute(
-                """SELECT e.id,e.kind FROM inbox i JOIN events e ON i.event=e.seq
+                """SELECT e.id,e.kind,e.seq FROM inbox i JOIN events e ON i.event=e.seq
                    WHERE i.recipient=? AND i.acked IS NULL AND i.notified IS NULL
                    AND e.room=? AND e.expires>? AND (? IS NULL OR e.sender=?)
                    ORDER BY i.event LIMIT 1""",
@@ -113,15 +113,34 @@ class Listener:
                 raise ChatError(
                     "storage", "Unexpected inbox metadata. Inspect your inbox manually."
                 )
+            # Take the notice in the transaction that picked it. A listener
+            # that stalls before sending can then never share it with the one
+            # that replaces it, so one item starts at most one paid turn.
+            db.execute(
+                "UPDATE inbox SET notified=? WHERE recipient=? AND event=?",
+                (now, self.sid, event["seq"]),
+            )
             return {"message": event["id"], "kind": event["kind"]}
 
-    def delivered(self, mid: str) -> None:
+    def _mark(self, mid: str, when: int | None) -> None:
         with transaction(self.home) as db:
             db.execute(
                 """UPDATE inbox SET notified=? WHERE recipient=?
                           AND event=(SELECT seq FROM events WHERE id=?)""",
-                (int(time.time()), self.sid, mid),
+                (when, self.sid, mid),
             )
+
+    def delivered(self, mid: str) -> None:
+        self._mark(mid, int(time.time()))
+
+    def release(self, mid: str) -> None:
+        """Hand an unsent notice back so the next listen can send it."""
+        try:
+            self._mark(mid, None)
+        except ChatError as exc:
+            if not exc.retryable:
+                raise
+            self._mark(mid, None)
 
     def close(self, error: str | None = None) -> None:
         # A concurrent MCP checkin can hold the store between delivery and
@@ -262,16 +281,18 @@ def _pump(
                 notice = None
             if listener.stopped:
                 return
-            if notice and time.monotonic() < deadline:
-                _send(notice, target, machine, schema, listener.via)
-                # A timed-out queue may have accepted the notice. Never
-                # start a second paid turn to retry a local bookkeeping write.
+            if notice and time.monotonic() >= deadline:
+                listener.release(notice["message"])
+            elif notice:
+                # The notice is already taken. Only a send the host refused
+                # hands it back; a crash here leaves the mail unread instead
+                # of starting a second paid turn.
                 try:
-                    listener.delivered(notice["message"])
-                except ChatError as exc:
-                    if not exc.retryable:
-                        raise
-                    listener.delivered(notice["message"])
+                    _send(notice, target, machine, schema, listener.via)
+                except ChatError:
+                    with suppress(ChatError):
+                        listener.release(notice["message"])
+                    raise
                 sent += 1
                 if sent == limit:
                     break
