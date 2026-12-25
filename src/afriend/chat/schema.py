@@ -1,5 +1,7 @@
 """Ordered migrations. The caller holds a write transaction through user_version."""
 
+from collections.abc import Callable
+import json
 import sqlite3
 
 from .common import ChatError
@@ -57,13 +59,59 @@ BINDINGS = (
     "ALTER TABLE members ADD COLUMN delivery_error TEXT",
     "CREATE UNIQUE INDEX host_binding ON members(binding) WHERE binding IS NOT NULL",
 )
-VERSION = 8
+
+
+def _split_identity(db: sqlite3.Connection) -> None:
+    """Give every member a public address apart from the session ID it acts with.
+
+    Before this one ID did both, so anyone who saw a message could act as its
+    sender. Open conversations keep the session ID they hold. `id` becomes the
+    address, everywhere it was stored.
+    """
+    # Rows and the members they name change in separate statements.
+    db.execute("PRAGMA defer_foreign_keys=ON")
+    db.execute("ALTER TABLE members ADD COLUMN handle TEXT")
+    db.execute("UPDATE members SET handle=id")
+    db.execute("CREATE UNIQUE INDEX member_handle ON members(handle)")
+    db.execute("UPDATE members SET id='p_' || lower(hex(randomblob(16)))")
+    for table, column in (
+        ("events", "sender"),
+        ("inbox", "recipient"),
+        ("requests", "sender"),
+        ("requests", "recipient"),
+        ("review_groups", "sender"),
+        ("reviews", "reviewer"),
+        ("retries", "sender"),  # Also holds join keys, which name no member.
+    ):
+        db.execute(
+            f"""UPDATE {table} SET {column}=(SELECT id FROM members WHERE handle={table}.{column})
+                WHERE {column} IN (SELECT handle FROM members)"""
+        )
+    ids = dict(db.execute("SELECT handle,id FROM members").fetchall())
+    for table, column in (("events", "envelope"), ("retries", "response")):
+        for rowid, text in db.execute(f"SELECT rowid,{column} FROM {table}").fetchall():
+            # Only the fields afriend filled in. A body is the peer's own text,
+            # and a join receipt returns the session ID to the one who joined.
+            value = json.loads(text)
+            for name in ("sender", "recipient"):
+                if name in value:
+                    value[name] = ids.get(value[name], value[name])
+            if "recipients" in value:
+                value["recipients"] = [ids.get(sid, sid) for sid in value["recipients"]]
+            db.execute(
+                f"UPDATE {table} SET {column}=? WHERE rowid=?",
+                (json.dumps(value, ensure_ascii=False), rowid),
+            )
+
+
+IDENTITIES = (_split_identity,)
+VERSION = 9
 
 
 def migrate(db: sqlite3.Connection) -> None:
     from . import reviews, tasks
 
-    migrations = (
+    migrations: tuple[tuple[str | Callable[[sqlite3.Connection], None], ...], ...] = (
         ROOMS,
         MESSAGES,
         tasks.SCHEMA,
@@ -72,6 +120,7 @@ def migrate(db: sqlite3.Connection) -> None:
         IDENTITY,
         DELIVERY,
         BINDINGS,
+        IDENTITIES,
     )
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if not 0 <= version <= len(migrations):
@@ -80,5 +129,8 @@ def migrate(db: sqlite3.Connection) -> None:
         )
     for i, statements in enumerate(migrations[version:], version + 1):
         for statement in statements:
-            db.execute(statement)
+            if callable(statement):
+                statement(db)
+            else:
+                db.execute(statement)
         db.execute(f"PRAGMA user_version={i}")

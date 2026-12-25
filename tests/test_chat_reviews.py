@@ -1,7 +1,7 @@
 import hashlib
 import json
 
-from chat_support import chat, local
+from chat_support import address, chat, local
 import pytest
 
 from afriend.chat.common import ChatError
@@ -36,7 +36,7 @@ def test_private_frozen_reviews_and_partial_coverage(tmp_path):
     assert call("result", a, group=group["group"])["state"] == "pending"
     for sid, rid, other in [(b, first, second), (c, second, first)]:
         (msg,) = call("inbox", sid)["items"]
-        assert msg["request"] == rid and msg["recipients"] == [sid]
+        assert msg["request"] == rid and msg["recipients"] == [address(tmp_path, sid)]
         assert "artifact" not in call("status", sid, request=rid)
         view = call("status", sid, request=rid, include_artifact=True)
         assert view["artifact"] == raw and view["revision"] == "rev1"
@@ -73,7 +73,11 @@ def test_private_frozen_reviews_and_partial_coverage(tmp_path):
     assert report["state"] == "partial" and report["answered"] == 1 and report["requested"] == 2
     assert report["outstanding"] == 1 and not report["finished"]
     answered, missing = report["reviews"]
-    assert answered["reviewer"] == b and answered["answer"] == payload and answered["lens"] == "ops"
+    assert (
+        answered["reviewer"] == address(tmp_path, b)
+        and answered["answer"] == payload
+        and answered["lens"] == "ops"
+    )
     assert missing["state"] == "pending" and missing["answer"] is None
     call("accept", c, request=second)
     call("fail", c, request=second, body="no checkout")

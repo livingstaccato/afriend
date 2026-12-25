@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-from chat_support import local
+from chat_support import address, local
 import pytest
 
 from afriend.chat import diagnostics, setup
@@ -29,7 +29,9 @@ def test_parallel_duplicate_names_have_independent_threads_and_retries(tmp_path)
             call("send", owner, to=["worker"], body="draft")
 
         def exchange(worker):
-            mid = call("send", owner, to=[worker], body="question", key=worker)["message"]
+            mid = call("send", owner, to=[address(tmp_path, worker)], body="question", key=worker)[
+                "message"
+            ]
             answer = call("reply", worker, message=mid, body=worker, key="one")["message"]
             call("ack", worker, message=mid)
             return mid, answer
@@ -39,7 +41,7 @@ def test_parallel_duplicate_names_have_independent_threads_and_retries(tmp_path)
     assert len({m for m, _ in pairs}) == 12
     items = call("inbox", owner)["items"]
     assert {(item["sender"], item["parent"], item["message"]) for item in items} == {
-        (w, *pair) for w, pair in zip(workers, pairs, strict=True)
+        (address(tmp_path, w), *pair) for w, pair in zip(workers, pairs, strict=True)
     }
     assert all(not call("inbox", w)["items"] for w in workers)
 
@@ -50,12 +52,12 @@ def test_listener_restart_filters_pending_replies_and_keeps_cancellation(tmp_pat
     source, target, other = [
         call("join", room="test", name=name)["session"] for name in ("source", "target", "other")
     ]
-    original = Listener(state, target, "stdout", source)
+    original = Listener(state, target, "stdout", address(tmp_path, source))
     original.start(1000)
-    call("send", other, to=[target], body="unrelated")
-    mid = call("send", source, to=[target], body="first")["message"]
+    call("send", other, to=[address(tmp_path, target)], body="unrelated")
+    mid = call("send", source, to=[address(tmp_path, target)], body="first")["message"]
     assert original.next_notice(1000)["message"] == mid
-    restarted = Listener(state, target, "stdout", source)
+    restarted = Listener(state, target, "stdout", address(tmp_path, source))
     restarted.start(1020)
     # The stalled listener already took this notice: its replacement must not
     # send it a second time, even though nothing recorded a delivery.
@@ -63,7 +65,7 @@ def test_listener_restart_filters_pending_replies_and_keeps_cancellation(tmp_pat
     original.close()
     assert restarted.next_notice(1020) is None
     call("unlisten", target, now=1021)
-    call("send", source, to=[target], body="later", now=1022)
+    call("send", source, to=[address(tmp_path, target)], body="later", now=1022)
     assert restarted.next_notice(1022) is None and restarted.stopped
     assert len(call("inbox", target, now=1022)["items"]) == 3
 
@@ -193,8 +195,8 @@ def test_mcp_restart_resumes_open_inbox_and_closed_members_can_rejoin(tmp_path):
     call = local(tmp_path)
     now = int(time.time())
     source = call("join", room="one", now=now)["session"]
-    mail = call("send", source, to=[mid], body="preserved", now=now)
-    offer = call("offer", source, to=[mid], body="review it", now=now)
+    mail = call("send", source, to=[address(tmp_path, mid)], body="preserved", now=now)
+    offer = call("offer", source, to=[address(tmp_path, mid)], body="review it", now=now)
     receiver.close()
     receiver = Receiver(state)
     assert request("checkin")["session"] == mid
@@ -234,7 +236,7 @@ def test_slow_send_renews_lease_and_sends_the_notice_once(tmp_path, monkeypatch)
     call = local(tmp_path)
     now = int(time.time())
     source, target = [call("join", room="one", now=now)["session"] for _ in range(2)]
-    item = call("send", source, to=[target], body="test", now=now)
+    item = call("send", source, to=[address(tmp_path, target)], body="test", now=now)
     worker = Listener(tmp_path / "state", target, "stdout")
     worker.start(now - 8)
     assert worker.next_notice(now)["message"] == item["message"]
@@ -257,7 +259,7 @@ def test_queue_timeout_keeps_unread_mail_and_never_repeats_the_notice(tmp_path, 
     call = local(tmp_path)
     now = int(time.time())
     source, target = [call("join", room="one", now=now)["session"] for _ in range(2)]
-    item = call("send", source, to=[target], body="test", now=now)
+    item = call("send", source, to=[address(tmp_path, target)], body="test", now=now)
     worker = Listener(tmp_path / "state", target, "stdout")
     worker.start(now)
 
@@ -319,7 +321,7 @@ def test_a_failed_send_releases_the_notice_for_the_next_listen(tmp_path, monkeyp
     source, target = [
         call("join", room="test", name=n, now=now)["session"] for n in ("source", "target")
     ]
-    mid = call("send", source, to=[target], body="first", now=now)["message"]
+    mid = call("send", source, to=[address(tmp_path, target)], body="first", now=now)["message"]
 
     def refuse(*_args):
         raise ChatError("delivery_failed", "Host queue failed. Mail remains unread.")

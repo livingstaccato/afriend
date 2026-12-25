@@ -205,7 +205,7 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
         width = max(4, max(len(_name(p)) for p in peers))
         compact = width + 60 <= screen.width
         if compact:
-            screen.line(screen.paint("2", f"  {'Peer':<{width}}  Status     Seen     Session"))
+            screen.line(screen.paint("2", f"  {'Peer':<{width}}  Status     Seen     ID"))
         for peer in peers:
             age = _age(now - peer["seen"])
             status = _safe(peer["availability"])
@@ -213,10 +213,10 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
             if compact:
                 role = screen.paint("1", name.ljust(width))
                 mode = screen.paint("32" if status == "listening" else "2", status.ljust(9))
-                screen.line(f"  {role}  {mode}  {age:<7}  " + _safe(peer["session"]))
+                screen.line(f"  {role}  {mode}  {age:<7}  " + _safe(peer["id"]))
             else:
                 screen.note(f"{name}  ·  {status}  ·  seen {age}")
-                screen.note(peer["session"])
+                screen.note(peer["id"])
         return
     action = {
         "join": "Joined",
@@ -227,7 +227,8 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
     screen.title(action, scope)
     screen.field("Name", _name(data))
     screen.field("Room", data["room"])
-    screen.field("Session", data["session"])
+    screen.field("Session", data["session"] + "  ·  private to this conversation")
+    screen.field("Peers see", data["id"])
     if op != "leave":
         screen.field("Delivery", data["effective_delivery"])
         if data.get("delivery_reason"):

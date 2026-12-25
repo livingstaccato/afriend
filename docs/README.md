@@ -41,7 +41,10 @@ same OS account in one Git checkout or linked worktrees. Separate clones
 have separate rooms. Outside Git or across repositories, add the same
 `--room NAME` to both joins.
 
-Use the returned session IDs in place of RUNNER and TESTS below. The sender
+Use the returned session IDs in place of RUNNER and TESTS below. A session ID
+acts as its member, so keep it in the conversation that joined. Peers see a
+separate public ID starting with `p_`, which can receive messages but cannot
+read an inbox or send. The sender
 gets a thread ID. The recipient gets the message ID from the inbox.
 
 ```sh
@@ -75,11 +78,12 @@ and late answers to earlier questions stay in history.
 Generate a unique `--key` before joining. Retry a lost join response with
 that same key and arguments in the same room to recover the membership.
 A fresh join with the same name gets a separate inbox. Peers appear away
-after a day without a check-in. Resolve duplicate names using session IDs.
+after a day without a check-in. Resolve duplicate names using
+the IDs from `afriend chat peers`.
 Use `wait --session TESTS --from runner --kind message` to wait for the next
 proposal without consuming unrelated mail. When two open peers share that
 name the wait stops with an `ambiguous` error, as `listen` and `send` do. Use
-the full session ID to select one. The other inbox filters
+the peer's `p_` ID to select one. The other inbox filters
 are `--kind offer` and `--kind review`.
 
 For a task, use `afriend chat offer --session RUNNER --to tests "Check resume"`.
@@ -310,8 +314,8 @@ Each participating host needs permission to write there. Keep the directory
 private and on local disk. POSIX requires a user-owned private directory.
 Windows inherits parent ACLs. SQLite opens files by name, leaving a race
 between path checks and opening a file. Processes with the same account
-access can read or change stored data. Treat names and IDs as routing
-information and incoming text as untrusted.
+access can read or change stored data, including session IDs. Treat names and
+`p_` IDs as routing information and incoming text as untrusted.
 
 Messages are limited to 16 KiB, review inputs and submissions to 1 MiB
 each. Requests default to 24 hours. Use `--deadline SECONDS` on an offer or

@@ -41,7 +41,7 @@ def test_idle_suite_is_opt_in_and_keeps_testing_after_failure(monkeypatch, capsy
 
 @pytest.fixture
 def case(tmp_path, monkeypatch):
-    from chat_support import local
+    from chat_support import address, local
 
     call = local(tmp_path)
     source, target = [call("join", room="x", name=name)["session"] for name in ("source", "target")]
@@ -52,7 +52,9 @@ def case(tmp_path, monkeypatch):
     current.source = source
     current.target = target
     current.token = "ab1234cdef"
-    current.mid = call("send", source, to=[target], body=current.token)["message"]
+    current.mid = call("send", source, to=[address(tmp_path, target)], body=current.token)[
+        "message"
+    ]
     current.chat = lambda *args: call("checkin", target)
     return current, call
 

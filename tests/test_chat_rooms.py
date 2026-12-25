@@ -1,4 +1,4 @@
-from chat_support import chat
+from chat_support import address, chat
 import pytest
 
 
@@ -69,7 +69,7 @@ def test_repository_scope_follows_linked_worktrees_only(tmp_path):
         "--session",
         a["session"],
         "--to",
-        c["session"],
+        c["id"],
         "hello",
         error="unavailable",
     )
@@ -155,16 +155,16 @@ def test_wait_refuses_a_sender_name_two_peers_share(tmp_path):
 
     # One peer holds the name: the filter is unambiguous.
     ready = call("wait", me, timeout=0, sender_filter="codex")
-    assert [item["sender"] for item in ready["items"]] == [trusted]
+    assert [item["sender"] for item in ready["items"]] == [address(tmp_path, trusted)]
 
     call("join", room="orchard", name="codex")
     with pytest.raises(ChatError) as caught:
         call("wait", me, timeout=0, sender_filter="codex")
     assert caught.value.code == "ambiguous"
 
-    # A session ID still names exactly one sender.
-    by_id = call("wait", me, timeout=0, sender_filter=trusted)
-    assert [item["sender"] for item in by_id["items"]] == [trusted]
+    # A peer's ID still names exactly one sender.
+    by_id = call("wait", me, timeout=0, sender_filter=address(tmp_path, trusted))
+    assert [item["sender"] for item in by_id["items"]] == [address(tmp_path, trusted)]
 
 
 @pytest.mark.posix_only(reason="creating a symlink needs no privilege on POSIX")

@@ -52,18 +52,19 @@ class Listener:
     token: str = field(default_factory=lambda: new_id("listener"))
     stopped: bool = False
     conversation: str | None = None
+    member: str = ""
 
     def start(self, now: int) -> None:
         validate("checkin", self.sid, {})
         if not self.home.is_absolute():
             raise ChatError("storage", "Chat requires an absolute state directory.")
         with transaction(self.home) as db:
-            room = rooms.check_session(db, self.sid, now)
+            self.member, room = rooms.check_session(db, self.sid, now)
             if self.sender is not None:
-                ctx = Context(db, self.sid, room, "listen", {}, now, Path.cwd(), "")
+                ctx = Context(db, self.member, room, "listen", {}, now, Path.cwd(), "")
                 self.sender = rooms.resolve(ctx, self.sender)
             row = db.execute(
-                "SELECT harness,lease,binding FROM members WHERE id=?", (self.sid,)
+                "SELECT harness,lease,binding FROM members WHERE id=?", (self.member,)
             ).fetchone()
             if self.via != "stdout" and row["harness"] != self.via:
                 raise ChatError("unsupported_delivery", "Use a membership for the receiving host.")
@@ -76,21 +77,21 @@ class Listener:
                     raise ChatError(
                         "wrong_session", "Use this conversation's membership or leave it first."
                     )
-                db.execute("UPDATE members SET binding=? WHERE id=?", (key, self.sid))
+                db.execute("UPDATE members SET binding=? WHERE id=?", (key, self.member))
             if row["lease"] > now:
                 raise ChatError(
                     "listener_active", "A listener is already connected. Stop it with unlisten."
                 )
             db.execute(
                 "UPDATE members SET listener=?,lease=?,delivery='live',delivery_error=NULL WHERE id=?",
-                (self.token, now + _LEASE, self.sid),
+                (self.token, now + _LEASE, self.member),
             )
 
     def next_notice(self, now: int) -> Fields | None:
         with transaction(self.home, nonblocking=True) as db:
             row = db.execute(
                 "SELECT room,lease FROM members WHERE id=? AND listener=? AND closed IS NULL",
-                (self.sid, self.token),
+                (self.member, self.token),
             ).fetchone()
             if row is None:
                 self.stopped = True
@@ -104,11 +105,12 @@ class Listener:
                    WHERE i.recipient=? AND i.acked IS NULL AND i.notified IS NULL
                    AND e.room=? AND e.expires>? AND (? IS NULL OR e.sender=?)
                    ORDER BY i.event LIMIT 1""",
-                (self.sid, row["room"], now, self.sender, self.sender),
+                (self.member, row["room"], now, self.sender, self.sender),
             ).fetchone()
             if event or row["lease"] <= now + _LEASE // 2:
                 db.execute(
-                    "UPDATE members SET seen=?,lease=? WHERE id=?", (now, now + _LEASE, self.sid)
+                    "UPDATE members SET seen=?,lease=? WHERE id=?",
+                    (now, now + _LEASE, self.member),
                 )
             if not event:
                 return None
@@ -121,7 +123,7 @@ class Listener:
             # that replaces it, so one item starts at most one paid turn.
             db.execute(
                 "UPDATE inbox SET notified=? WHERE recipient=? AND event=?",
-                (now, self.sid, event["seq"]),
+                (now, self.member, event["seq"]),
             )
             return {"message": event["id"], "kind": event["kind"]}
 
@@ -130,7 +132,7 @@ class Listener:
             db.execute(
                 """UPDATE inbox SET notified=? WHERE recipient=?
                           AND event=(SELECT seq FROM events WHERE id=?)""",
-                (when, self.sid, mid),
+                (when, self.member, mid),
             )
 
     def delivered(self, mid: str) -> None:
@@ -151,7 +153,7 @@ class Listener:
         with transaction(self.home) as db:
             db.execute(
                 "UPDATE members SET lease=0,listener=NULL,delivery='manual',delivery_error=? WHERE id=? AND listener=?",
-                (error, self.sid, self.token),
+                (error, self.member, self.token),
             )
 
 
@@ -325,7 +327,7 @@ def _detach(listener: Listener, args: argparse.Namespace, deadline: float, schem
     config = json.dumps(
         [
             str(listener.home),
-            listener.sid,
+            listener.member,
             listener.via,
             listener.token,
             listener.sender,
@@ -360,10 +362,10 @@ def _detach(listener: Listener, args: argparse.Namespace, deadline: float, schem
 
 
 if __name__ == "__main__":
-    home, sid, via, token, sender, deadline, limit, interval_ms = json.loads(
+    home, member, via, token, sender, deadline, limit, interval_ms = json.loads(
         os.environ.pop("AFRIEND_LISTENER")
     )
-    worker = Listener(Path(home), sid, via, sender, token)
+    worker = Listener(Path(home), "", via, sender, token, member=member)
     target_thread = _target(via)
     sys.stdout.buffer.write(b"ready\n")
     sys.stdout.buffer.close()

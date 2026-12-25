@@ -53,8 +53,7 @@ def _once(ctx: Context) -> Fields:
             raise ChatError("key_conflict", "Retry key already used for different input.")
         receipt: Fields = json.loads(prior["response"])
         if ctx.op == "join":
-            sid = receipt["session"]
-            rooms.check_session(ctx.db, sid, ctx.now)
+            sid, _ = rooms.check_session(ctx.db, receipt["session"], ctx.now)
             return {**rooms.member(ctx, sid, ctx.room), "key": ctx.key}
         if "state" in receipt and "request" in receipt:
             from . import tasks
@@ -88,16 +87,16 @@ class LocalChat:
         validate(operation, session, fields)
         if not self.state_home.is_absolute():
             raise ChatError("storage", "Chat requires an absolute state directory.")
-        sid = session or ""
         if operation == "wait":
-            return self._wait(sid, fields, cwd, now)
+            return self._wait(session or "", fields, cwd, now)
         scope = rooms.scope(cwd, fields) if operation == "join" else ""
         with transaction(self.state_home) as db:
             # Measure deadlines after acquiring the write lock. Tests supply
             # explicit integer seconds, CLI requests use the current clock.
             if now is None:
                 now = int(time.time())
-            room = rooms.check_session(db, sid, now) if sid else scope
+            # The private ID stops here. Operations only see the public one.
+            sid, room = rooms.check_session(db, session, now) if session else ("", scope)
             ctx = Context(
                 db, sid, room, operation, fields, now, cwd, fields.get("key") or new_id("key")
             )
@@ -105,7 +104,7 @@ class LocalChat:
                 return rooms.join(ctx, scope, binding)
             return _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
 
-    def _wait(self, sid: str, fields: Fields, cwd: Path, now: int | None) -> Fields:
+    def _wait(self, handle: str, fields: Fields, cwd: Path, now: int | None) -> Fields:
         seconds = fields.get("timeout", 30)
         listening = seconds and not ({"thread", "request"} & fields.keys())
         deadline = (now if now is not None else int(time.time())) + seconds
@@ -118,11 +117,12 @@ class LocalChat:
             with transaction(self.state_home, nonblocking=True) as db:
                 if close:
                     db.execute(
-                        "UPDATE members SET listening=0 WHERE id=? AND listening=?", (sid, until)
+                        "UPDATE members SET listening=0 WHERE handle=? AND listening=?",
+                        (handle, until),
                     )
                     return {}
                 current = int(time.time()) if now is None else now + elapsed
-                room = rooms.check_session(db, sid, current)
+                sid, room = rooms.check_session(db, handle, current)
                 if listening:
                     # Renew on each poll so even a crash or a busy store at
                     # cleanup leaves at most two seconds of stale presence.

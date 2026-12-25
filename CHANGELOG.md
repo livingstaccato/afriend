@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**A chat member can no longer act as another member with the ID it was
+shown.** One session ID served as both a member's address and its only proof
+of identity, and `peers` and every message showed it. Anyone in a room could
+read another member's inbox, reply as it or close its membership. Peers now
+have a public `p_` ID for `--to`, `--from` and `--peer`. The `s_` session ID
+goes only to the conversation that joined, and is refused as an address.
+Processes under the same account can still read the local store directly.
+
+- **JSON output changed:** `peers` lists `id` instead of `session`, and
+  `sender`, `recipient`, `recipients`, `reviewer` and `pending_ids` hold
+  public IDs. Your own `join` and `checkin` return both.
+- The store is upgraded on first use. Open conversations keep their session
+  IDs, and stored messages show public ones. An older afriend cannot open an
+  upgraded store, so update every installation and reload open hosts.
+- Session IDs that peers saw before the upgrade still work. Leave and join
+  again to replace yours.
+
 **A slow host no longer gets the same chat notice twice.** When Codex, Pi,
 OpenCode or Antigravity took longer than 8 seconds to confirm a notice, the
 next `chat listen` sent it again, which could start a second paid turn. The

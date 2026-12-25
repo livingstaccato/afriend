@@ -1,6 +1,8 @@
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 
@@ -41,3 +43,9 @@ def local(root):
         return service.call(op, session=session, now=now, cwd=root, fields=fields)
 
     return call
+
+
+def address(root, session):
+    """The public ID other members use for the member acting as `session`."""
+    with closing(sqlite3.connect(root / "state/afriend/chat/chat.sqlite3")) as db:
+        return db.execute("SELECT id FROM members WHERE handle=?", (session,)).fetchone()[0]

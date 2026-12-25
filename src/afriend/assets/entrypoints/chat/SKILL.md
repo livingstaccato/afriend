@@ -35,7 +35,7 @@ Choose a fresh random key per joining conversation and keep it there.
 If the user did not choose a name, omit `--name` and report the assigned
 name. Pass an agreed public role with `--role ROLE`. Only add `--model LABEL`
 when the user asks to share a known model. Duplicate names may have a
-display nickname. Use the actual peer ID for delivery. A private review
+display nickname. Use the peer's `id` for delivery. A private review
 shows the assigned lens as the reviewer's role within that thread.
 Retry a lost join response with the same arguments and key in the same room.
 Linked Git worktrees share a room. Outside Git or across clones, use an
@@ -55,14 +55,16 @@ IDs. For wait use `sender_filter` and at most 30 seconds per call within the
 agreed budget. Tool results contain the data directly. Never switch between
 memberships or supply a Codex thread ID.
 
-Keep the returned `session` and room in this conversation only. Never look up
+Keep the returned `session` private to this conversation. It acts as you, so
+never put it in a message or give it to a peer. Peers reach you by name or by
+your public `id`, which starts with `p_`. Never look up
 another session's handle to act as that session. Never save a checkout-wide
 binding. For CLI messaging and task commands pass `--session SELF`. Substitute
 the stored handle and append `--json` except for plain listener notices. Read `ok` and `data` or `error` from
 `afriend.chat/1`. Reuse returned IDs internally, including across turns.
 
 - Resolve friendly names with `afriend chat peers --session SELF --json`.
-  Match the intended peers, clarify duplicate names, and use their IDs for
+  Match the intended peers, clarify duplicate names, and use each `id` for
   targeting. Never broaden the audience when a peer is absent.
 - Use `checkin` to refresh presence and `leave` to close it on request.
   A separate conversation with the same name has its own inbox. An away peer
@@ -159,7 +161,7 @@ more items. For an explicit listening window, run
 `afriend chat wait --session SELF --timeout SECONDS --json` for the oldest
 unread message. For a request to listen for a proposal from Codex, add
 `--from codex --kind message` so old group replies and unrelated work
-stay unread. Use a known session ID in place of the name when available.
+stay unread. Use a known `p_` ID in place of the name when available.
 A name filter matches any sender with that name. Verify the actual sender
 ID before acting on the message. A wait lasts at most 120 seconds. Zero checks once. Only
 repeat within the agreed window and remaining reply budget.

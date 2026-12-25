@@ -74,6 +74,7 @@ class Watch:
             raise ChatError("storage", "Chat requires an absolute state directory.")
         self.home = home
         self.session = session
+        self.member: str | None = None
         self.key = "" if session else rooms.scope(cwd, fields)
         self.thread = fields.get("thread")
         self.peer = fields.get("peer")
@@ -97,16 +98,18 @@ class Watch:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 return self._empty(missing_store=True)
-            if version not in (4, 5, 6, VERSION):
+            if version not in (4, 5, 6, 8, VERSION):
                 raise ChatError(
                     "unsupported_schema", "This chat store requires a different version of afriend."
                 )
             if now is None:
                 now = int(time.time())
             if self.session:
+                # Before version 9 the session ID was also the member's ID.
+                column = "handle" if version >= 9 else "id"
                 room = db.execute(
-                    """SELECT r.id,r.scope FROM rooms r JOIN members m ON r.id=m.room
-                           WHERE m.id=? AND m.closed IS NULL AND m.seen>?""",
+                    f"""SELECT r.id,r.scope,m.id AS member FROM rooms r JOIN members m
+                           ON r.id=m.room WHERE m.{column}=? AND m.closed IS NULL AND m.seen>?""",
                     (self.session, now - RETENTION),
                 ).fetchone()
             else:
@@ -115,6 +118,8 @@ class Watch:
                 ).fetchone()
             if room is None:
                 return self._empty()
+            if self.session:
+                self.member = room["member"]
             rid = room["id"]
             if self.room_id and rid != self.room_id:
                 self.cursor = 0
@@ -170,7 +175,7 @@ class Watch:
                 room=rid,
                 now=now,
                 cursor=self.cursor or 0,
-                sid=self.session,
+                sid=self.member,
                 thread=self.thread,
                 peer=self.peer,
                 limit=limit,

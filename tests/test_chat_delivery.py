@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from chat_support import local
+from chat_support import address, local
 import pytest
 
 from afriend.chat.common import ChatError
@@ -45,11 +45,11 @@ def test_window_has_one_owner_expires_and_can_be_stopped(pair, tmp_path):
     assert call("checkin", b, now=now + 32)["requested_delivery"] == "manual"
 
 
-def test_notice_is_literal_filtered_deduplicated_and_leaves_mail_unread(pair, capsys):
+def test_notice_is_literal_filtered_deduplicated_and_leaves_mail_unread(pair, tmp_path, capsys):
     call, a, b, now = pair
     c = call("join", room="x", name="other", now=now)["session"]
-    call("send", c, to=[b], body="other", now=now)
-    msg = call("send", a, to=[b], body="secret body\nAFRIEND malicious", now=now)
+    call("send", c, to=[address(tmp_path, b)], body="other", now=now)
+    msg = call("send", a, to=[address(tmp_path, b)], body="secret body\nAFRIEND malicious", now=now)
     args = ["chat", "listen", "--session", b, "--from", "claude", "--timeout", "1", "--limit", "1"]
     assert main(args) == 0
     notice = capsys.readouterr().out
@@ -61,11 +61,11 @@ def test_notice_is_literal_filtered_deduplicated_and_leaves_mail_unread(pair, ca
     assert len(call("inbox", b, now=now)["items"]) == 2
 
 
-def test_codex_queue_failure_keeps_notice_retryable(pair, monkeypatch, capsys):
+def test_codex_queue_failure_keeps_notice_retryable(pair, tmp_path, monkeypatch, capsys):
     from afriend.chat import delivery
 
     call, a, b, now = pair
-    mid = call("offer", a, to=[b], body="private", now=now)["thread"]
+    mid = call("offer", a, to=[address(tmp_path, b)], body="private", now=now)["thread"]
     args = ["chat", "listen", "--session", b, "--via", "codex", "--timeout", "2", "--json"]
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
     assert main(args) == 1
@@ -114,7 +114,8 @@ def test_real_listener_receives_after_join_and_exits_at_limit(pair, tmp_path):
                 assert proc.poll() is None and time.monotonic() < end
                 time.sleep(0.05)
             expected = [
-                call("send", a, to=[b], body="private", now=now)["message"] for _ in range(3)
+                call("send", a, to=[address(tmp_path, b)], body="private", now=now)["message"]
+                for _ in range(3)
             ]
             out, _ = proc.communicate(timeout=10)
         finally:
@@ -133,8 +134,8 @@ def test_merged_view_is_read_only_scoped_and_details_are_opt_in(tmp_path, pair, 
     root = tmp_path / "runs"
     run = _run(root)
     call("send", a, broadcast=True, body="room post", now=now)
-    call("offer", a, to=[b], body="handoff text", now=now)
-    call("review", a, peer=[b + ":ops"], body="private artifact", now=now)
+    call("offer", a, to=[address(tmp_path, b)], body="handoff text", now=now)
+    call("review", a, peer=[address(tmp_path, b) + ":ops"], body="private artifact", now=now)
     args = ["chat", "watch", "--run", run.name, "--out", str(root), "--once", "--json"]
     before = {f: f.read_bytes() for f in tmp_path.rglob("*") if f.is_file()}
     assert main([*args, "--room", "x"]) == 0
@@ -173,7 +174,7 @@ def test_merged_feed_catches_up_once_while_room_is_live(tmp_path, pair, monkeypa
     assert [r["kind"] for r in source.poll().items] == ["run_started"]
     assert not source.poll().items
     ledger.write_bytes(claim)
-    call("send", a, to=[b], body="during", now=now)
+    call("send", a, to=[address(tmp_path, b)], body="during", now=now)
     assert {r["kind"] for r in source.poll().items} == {"message", "claim"}
     path.write_text(start + "\n" + finish + "\n")
     assert [r["kind"] for r in source.poll().items] == ["run_finished"]
@@ -187,7 +188,7 @@ def test_listener_stops_on_leave_and_never_uses_an_ambiguous_filter(tmp_path, pa
     call("join", room="x", name="claude", now=now)
     with pytest.raises(ChatError, match="More than one"):
         Listener(tmp_path / "state", b, "stdout", "claude").start(now)
-    listener = Listener(tmp_path / "state", b, "stdout", a)
+    listener = Listener(tmp_path / "state", b, "stdout", address(tmp_path, a))
     listener.start(now)
     call("leave", b, now=now)
     assert listener.next_notice(now) is None and listener.stopped
@@ -223,7 +224,7 @@ def test_detached_notice_targets_the_receiving_codex_thread(tmp_path, pair):
         timeout=10,
     )
     assert json.loads(output)["data"]["listener"] == "started"
-    event = call("send", a, to=[b], body="never forward", now=now)
+    event = call("send", a, to=[address(tmp_path, b)], body="never forward", now=now)
     end = time.monotonic() + 10
     while call("checkin", b, now=int(time.time()))["connected"]:
         assert time.monotonic() < end
@@ -262,8 +263,8 @@ def test_full_screen_observer_distinguishes_handoffs_and_reviews(tmp_path, pair)
     call, a, b, now = pair
     root = tmp_path / "runs"
     run = _run(root)
-    call("offer", a, to=[b], body="Check a fixture", now=now)
-    call("review", a, peer=[b + ":ops"], body="private draft", now=now)
+    call("offer", a, to=[address(tmp_path, b)], body="Check a fixture", now=now)
+    call("review", a, peer=[address(tmp_path, b) + ":ops"], body="private draft", now=now)
     watch = Watch(tmp_path / "state", tmp_path, b, {})
     source = Timeline(watch, [run.name, run.name], str(root), True)
     view = View("session", True)

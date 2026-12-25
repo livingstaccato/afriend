@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from chat_support import address
 import pytest
 
 from afriend.cli import main
@@ -82,7 +83,7 @@ def test_send_exact_file_and_bound_stdin(pair, tmp_path, capsys, monkeypatch):
     path = tmp_path / "draft"
     raw = b"\xce\xbb\r\n" * 4096
     path.write_bytes(raw)
-    send = ("send", "--session", sender, "--to", reader)
+    send = ("send", "--session", sender, "--to", address(tmp_path, reader))
     assert _json(capsys, *send, "--file", str(path))["body"].encode() == raw
     path.write_bytes(raw + b"x")
     assert _json(capsys, *send, "--file", str(path), exit_code=1)["code"] == "too_large"
@@ -108,7 +109,15 @@ def test_input_paths_must_be_regular_without_linked_ancestors(pair, tmp_path, ca
     directory.symlink_to(tmp_path, target_is_directory=True)
     for target in (tmp_path, link, directory / "draft"):
         result = _json(
-            capsys, "send", "--session", sender, "--to", reader, "--file", str(target), exit_code=1
+            capsys,
+            "send",
+            "--session",
+            sender,
+            "--to",
+            address(tmp_path, reader),
+            "--file",
+            str(target),
+            exit_code=1,
         )
         assert result["code"] == "unreadable_file"
     assert _json(capsys, "inbox", "--session", reader)["items"] == []
@@ -143,7 +152,9 @@ def test_an_input_path_may_cross_a_link_only_root_could_place(pair, tmp_path, ca
     source = tmp_path / "draft"
     source.write_text("through the system link")
     through = spelled + str(source)[len(real) :]
-    sent = _json(capsys, "send", "--session", sender, "--to", reader, "--file", through)
+    sent = _json(
+        capsys, "send", "--session", sender, "--to", address(tmp_path, reader), "--file", through
+    )
     assert sent["body"] == "through the system link"
 
 
@@ -158,13 +169,16 @@ def test_a_link_a_user_could_place_is_never_followed_for_input(tmp_path):
 
 
 @pytest.mark.parametrize("width", [48, 80])
-def test_peer_layout_keeps_full_ids_and_avoids_duplicate_names(pair, capsys, monkeypatch, width):
+def test_peer_layout_keeps_full_ids_and_avoids_duplicate_names(
+    pair, tmp_path, capsys, monkeypatch, width
+):
     sender, reader = pair
     monkeypatch.setenv("COLUMNS", str(width))
     assert main(["chat", "peers", "--session", reader]) == 0
     view = capsys.readouterr().out
     assert view.count("codex") == 1
-    assert sender in view and reader not in view
+    assert address(tmp_path, sender) in view and address(tmp_path, reader) not in view
+    assert sender not in view
     assert "manual" in view
     assert all(len(line) <= width for line in view.splitlines())
 
@@ -192,9 +206,11 @@ def test_usage_errors_hide_extra_text_even_with_global_flags(capsys):
         assert "SECRET" not in capsys.readouterr().err
 
 
-def test_truncated_preview_and_ascii_fallback(pair, capsys, monkeypatch):
+def test_truncated_preview_and_ascii_fallback(pair, tmp_path, capsys, monkeypatch):
     sender, reader = pair
-    event = _json(capsys, "send", "--session", sender, "--to", reader, "λ\n" * 300)
+    event = _json(
+        capsys, "send", "--session", sender, "--to", address(tmp_path, reader), "λ\n" * 300
+    )
     raw = io.BytesIO()
     out = io.TextIOWrapper(raw, encoding="ascii", write_through=True)
     monkeypatch.setattr("sys.stdout", out)
@@ -205,14 +221,18 @@ def test_truncated_preview_and_ascii_fallback(pair, capsys, monkeypatch):
     assert event["message"] in view
 
 
-def test_partial_replies_and_task_wait_show_unfinished_work(pair, capsys):
+def test_partial_replies_and_task_wait_show_unfinished_work(pair, tmp_path, capsys):
     sender, reader = pair
-    sent = _json(capsys, "send", "--session", sender, "--to", reader, "How are the tests?")
+    sent = _json(
+        capsys, "send", "--session", sender, "--to", address(tmp_path, reader), "How are the tests?"
+    )
     wait = ["chat", "wait", "--session", sender, "--timeout", "0"]
     assert main([*wait, "--thread", sent["thread"]]) == 0
     text = capsys.readouterr().out
     assert "Wait timed out" in text and "Pending" in text and "claude" in text
-    task = _json(capsys, "offer", "--session", sender, "--to", reader, "Run the suite")
+    task = _json(
+        capsys, "offer", "--session", sender, "--to", address(tmp_path, reader), "Run the suite"
+    )
     assert main([*wait, "--request", task["request"]]) == 0
     text = capsys.readouterr().out
     assert "remains open" in text and task["request"] in text and "pending" in text

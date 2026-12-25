@@ -81,7 +81,7 @@ def _check(name: str, value: object, op: str) -> bool:
         return bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/+-]{0,95}", value))
     if name in ("name", "room", "harness", "role"):
         return bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", value)) and not re.fullmatch(
-            r"s_[a-f0-9]{32}", value
+            r"[ps]_[a-f0-9]{32}", value
         )
     return _text(value, 256) and value.isprintable()
 

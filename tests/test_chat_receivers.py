@@ -9,7 +9,7 @@ import sys
 import time
 from uuid import uuid4
 
-from chat_support import local
+from chat_support import address, local
 import pytest
 
 from afriend.chat import codex_mcp, delivery, setup
@@ -83,9 +83,9 @@ def test_mcp_binds_each_thread_and_queues_only_metadata(tmp_path, monkeypatch):
         ]:
             with pytest.raises(ChatError):
                 call(first, "listen", **bad)
-        call(first, "listen", **{"from": b}, interval_ms=100, timeout=30)
+        call(first, "listen", **{"from": address(tmp_path, b)}, interval_ms=100, timeout=30)
         assert call(first, "checkin")["connected"]
-        msg = call(second, "send", to=[a], body="secret text")["message"]
+        msg = call(second, "send", to=[address(tmp_path, a)], body="secret text")["message"]
         end = time.monotonic() + 25
         while call(first, "checkin")["connected"]:
             assert time.monotonic() < end
@@ -106,7 +106,7 @@ def test_agy_requires_host_id_and_correct_membership(tmp_path, monkeypatch, caps
     now = int(time.time())
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("codex", "agy")]
-    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    mid = call("send", a, to=[address(tmp_path, b)], body="private", now=now)["message"]
     monkeypatch.setattr(delivery, "safe_which", lambda name: "/bin/" + name)
     args = ["chat", "listen", "--via", "agy", "--json", "--session"]
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "mistake")
@@ -131,7 +131,7 @@ def test_extension_confirmation_only_after_acceptance(tmp_path, host):
     call = local(tmp_path)
     now = int(time.time())
     a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("agy", host)]
-    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    mid = call("send", a, to=[address(tmp_path, b)], body="private", now=now)["message"]
     for valid in (False, True):
         with subprocess.Popen(
             [
@@ -179,7 +179,7 @@ def test_only_a_refused_extension_notice_is_sent_again(tmp_path, monkeypatch, an
     call = local(tmp_path)
     now = int(time.time())
     a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("agy", "pi")]
-    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    mid = call("send", a, to=[address(tmp_path, b)], body="private", now=now)["message"]
     reader, writer = os.pipe()
     monkeypatch.setattr(delivery, "_ACCEPT_SECONDS", 0.2)
     worker = delivery.Listener(tmp_path / "state", b, "pi")
@@ -219,7 +219,7 @@ def test_a_notice_the_host_rejects_is_sent_again_by_the_real_extension(tmp_path)
     call = local(tmp_path)
     now = int(time.time())
     a, b = [call("join", room="test", harness=h, now=now)["session"] for h in ("agy", "pi")]
-    mid = call("send", a, to=[b], body="private", now=now)["message"]
+    mid = call("send", a, to=[address(tmp_path, b)], body="private", now=now)["message"]
     exe = tmp_path / "afriend"
     exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m afriend "$@"\n')
     exe.chmod(0o755)

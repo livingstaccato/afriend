@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 
@@ -54,8 +55,9 @@ def identity(row: sqlite3.Row) -> Fields:
 
 
 def _view(row: sqlite3.Row, key: str, now: int) -> Fields:
+    """A member as its peers may see it. Never add the session ID here."""
     return dict(
-        session=row["id"],
+        id=row["id"],
         room=row["room"],
         scope=label(key),
         **identity(row),
@@ -118,7 +120,7 @@ def bound_session(db: sqlite3.Connection, binding: str, now: int) -> str | None:
         "UPDATE members SET binding=NULL WHERE binding=? AND (closed IS NOT NULL OR seen<=?)",
         (binding, now - RETENTION),
     )
-    row = db.execute("SELECT id FROM members WHERE binding=?", (binding,)).fetchone()
+    row = db.execute("SELECT handle FROM members WHERE binding=?", (binding,)).fetchone()
     return str(row[0]) if row else None
 
 
@@ -126,8 +128,8 @@ def join(ctx: Context, key: str, binding: str | None = None) -> Fields:
     if binding:
         existing = bound_session(ctx.db, binding, ctx.now)
         if existing:
-            room = check_session(ctx.db, existing, ctx.now)
-            current = member(ctx, existing, key)
+            sid, room = check_session(ctx.db, existing, ctx.now)
+            current = member(ctx, sid, key)
             if ctx.db.execute("SELECT scope FROM rooms WHERE id=?", (room,)).fetchone()[
                 0
             ] != key or any(current.get(k) != v for k, v in ctx.fields.items() if k != "room"):
@@ -137,16 +139,17 @@ def join(ctx: Context, key: str, binding: str | None = None) -> Fields:
             return current
     ctx.db.execute("INSERT OR IGNORE INTO rooms VALUES(?,?)", (new_id("room"), key))
     room = ctx.db.execute("SELECT id FROM rooms WHERE scope=?", (key,)).fetchone()[0]
-    sid = new_id("s")
+    sid = new_id("p")
     rows = ctx.db.execute("SELECT name,nickname FROM members WHERE room=?", (room,))
     taken = {value for row in rows for value in row if value}
     name = ctx.fields.get("name") or _unused(taken)
     nickname = _unused(taken) if name in taken else None
     ctx.db.execute(
-        """INSERT INTO members(id,room,name,harness,delivery,joined,seen,role,model,nickname,binding)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO members(id,handle,room,name,harness,delivery,joined,seen,role,model,nickname,binding)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             sid,
+            new_id("s"),
             room,
             name,
             ctx.fields.get("harness", "unknown"),
@@ -163,20 +166,23 @@ def join(ctx: Context, key: str, binding: str | None = None) -> Fields:
 
 
 def member(ctx: Context, sid: str, key: str) -> Fields:
+    """A member as it sees itself, with the session ID it acts with."""
     row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
-    return _view(row, key, ctx.now)
+    return dict(session=row["handle"], **_view(row, key, ctx.now))
 
 
-def check_session(db: sqlite3.Connection, sid: str, now: int) -> str:
+def check_session(db: sqlite3.Connection, handle: str, now: int) -> tuple[str, str]:
+    """The member a private session ID acts as, and its room."""
     row = db.execute(
-        "SELECT room FROM members WHERE id=? AND closed IS NULL AND seen>?", (sid, now - RETENTION)
+        "SELECT id,room FROM members WHERE handle=? AND closed IS NULL AND seen>?",
+        (handle, now - RETENTION),
     ).fetchone()
     if row is None:
         raise ChatError(
             "unavailable", "Unknown, closed or expired session. Join again to get a new ID."
         )
-    db.execute("UPDATE members SET seen=? WHERE id=? AND seen<?", (now, sid, now))
-    return str(row[0])
+    db.execute("UPDATE members SET seen=? WHERE id=? AND seen<?", (now, row["id"], now))
+    return str(row["id"]), str(row["room"])
 
 
 def handle(ctx: Context) -> Fields:
@@ -206,13 +212,20 @@ def handle(ctx: Context) -> Fields:
 
 def named(ctx: Context, name: str) -> list[str]:
     """Open peers answering to a name or ID. Refuses a name two of them share."""
+    if re.fullmatch(r"s_[a-f0-9]{32}", name):
+        raise ChatError(
+            "private_id",
+            "A session ID is private to its own conversation. Use the peer's name or its p_ ID from chat peers.",
+        )
     rows = ctx.db.execute(
         """SELECT id FROM members WHERE room=? AND closed IS NULL AND seen>?
                            AND (name=? OR id=?) LIMIT 2""",
         (ctx.room, ctx.now - RETENTION, name, name),
     ).fetchall()
     if len(rows) > 1:
-        raise ChatError("ambiguous", "More than one peer has that name. Use the full session ID.")
+        raise ChatError(
+            "ambiguous", "More than one peer has that name. Use its ID from chat peers."
+        )
     return [str(row[0]) for row in rows]
 
 

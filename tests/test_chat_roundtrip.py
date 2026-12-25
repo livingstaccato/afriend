@@ -1,4 +1,4 @@
-from chat_support import chat
+from chat_support import address, chat
 import pytest
 
 
@@ -87,7 +87,7 @@ def test_repeated_replies_are_one_responder(tmp_path):
     call("reply", b, message=msg["message"], body="second")
     partial = call("wait", a, thread=msg["thread"], replies=2, timeout=0)
     assert partial["pending"] == ["c"]
-    assert partial["pending_ids"] == [c]
+    assert partial["pending_ids"] == [address(tmp_path, c)]
     assert partial["state"] == "timeout"
     assert [item["body"] for item in partial["items"]] == ["first"]
 
@@ -179,7 +179,10 @@ def test_followup_skips_old_replies_and_other_senders(tmp_path):
     call("reply", c, message=question, body="opinion")
     call("send", c, to=["b"], body="unrelated")
     call("offer", a, to=["b"], body="unrelated task")
-    assert call("wait", b, timeout=0, sender_filter=a, kind="message")["state"] == "timeout"
+    assert (
+        call("wait", b, timeout=0, sender_filter=address(tmp_path, a), kind="message")["state"]
+        == "timeout"
+    )
     follow = call("send", a, to=["b"], body="revised draft", key="revision")
     next_msg = chat(
         tmp_path, "wait", "--session", b, "--from", "a", "--kind", "message", "--timeout", "0"
@@ -228,6 +231,6 @@ def test_a_thread_wait_reads_one_reply_per_responder_however_many_arrive(tmp_pat
 
     assert result["state"] == "timeout"
     assert [item["message"] for item in result["items"]] == replies[:1]
-    assert result["pending_ids"] == [silent]
+    assert result["pending_ids"] == [address(tmp_path, silent)]
     # The question and one reply per responder, not the whole history.
     assert len(parsed) <= 4
