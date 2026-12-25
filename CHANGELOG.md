@@ -14,6 +14,22 @@ link, so the package it launches was never granted and codex died at once
 with "Cannot read package config". Such a CLI now gets the one `node_modules`
 directory its shim launches from.
 
+**Find out whether a friend really runs.** `afriend doctor --probe` sends one
+small test review through every friend a run would dispatch, confined as a
+run confines it, and says which answered and why the others did not. Plain
+`afriend doctor` reports readiness, which is only a lookup: five providers
+once read `ready` and all five failed when launched. The probe makes real
+model calls on your own logins, so it is opt-in. Pass `--pass-env VAR` for a
+key your provider reads from the environment.
+
+**A friend no longer reads your home directory.** Confined Codex and Kimi
+Code run in a private, empty home. Both look in `~/.agents/skills` as they
+start: Codex lost its whole review when a link there pointed elsewhere, and
+Kimi Code 2.11 never reached its model. Your own skills are no longer loaded
+into a reviewer that is meant to be independent. Pi 1.11 locks its state
+directory, which a read-only grant cannot allow, so a confined Pi now gets
+private copies of `auth.json` and `models.json` instead.
+
 ## 0.16.0
 
 **Chat with agents you already have open.** Send a question to one agent,

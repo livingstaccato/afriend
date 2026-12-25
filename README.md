@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4663-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4669-brightgreen)](tests/)
 
 Use **chat** when another session already has the context you need.
 Use **run** for an independent review. You get a ranked report and an
@@ -64,7 +64,11 @@ A plain `afriend run FILE` here would use:
 
 For the full detail, `afriend doctor` reports each provider's effective readiness (`ready`,
 `reachable-unconfigured`, `unavailable`, `disabled`, `host-excluded`,
-`policy-blocked`) and what controls it can genuinely enforce.
+`policy-blocked`) and what controls it can genuinely enforce. `ready` is a
+lookup; `afriend doctor --probe` goes further and runs one small test review
+through each friend, confined as a real run confines it, so a CLI that cannot
+start under the sandbox shows up in seconds rather than a review round later.
+The probe makes real model calls on your own logins.
 
 **Upgrading.** The CLI and the skills a host harness loads are installed
 separately. After `uv tool upgrade afriend`, bring every host that already has
@@ -262,7 +266,7 @@ refused (use `accepted-risk` when verification is intentionally unavailable).
 | `claude` | exec | self-confines writes | denied by default | enforced | native | reported | Read-unconfined (macOS Keychain); `--tools Read,Grep,Glob` enforces writes. |
 | `codex` | exec | `bwrap` / `sandbox-exec` | denied by default | enforced | native | reported | Ephemeral per-run `CODEX_HOME` wiped on exit; outer OS policy provides read-only workdir. |
 | `omp` | exec | `bwrap` / `sandbox-exec` | denied by default | enforced | native | reported | oh-my-pi CLI; native `--output-schema`, `--tools read,grep,glob`, `models --json`, ephemeral `PI_CODING_AGENT_DIR`, auto-detected via `OMPCODE`. |
-| `pi` | exec | `bwrap` / `sandbox-exec` | denied by default | prompt-only | reported | reported | Write allowlist (`--tools read,grep,find,ls`); OS sandbox guards reads (`auth.json`/`models.json`, excludes `settings.json`). Effort is checked against the level pi says it ran at. |
+| `pi` | exec | `bwrap` / `sandbox-exec` | denied by default | prompt-only | reported | reported | Write allowlist (`--tools read,grep,find,ls`); OS sandbox guards reads (private copies of `auth.json`/`models.json`, excludes `settings.json`). Effort is checked against the level pi says it ran at. |
 | `agy` | exec | `bwrap` / `sandbox-exec` | `uncontrolled` *(opt-in)* | enforced | native | reported | Google Antigravity; staged `afriend-reviewer` harness; needs an external-tools grant (`--allow-external-tools=agy` or a standing grant); auto-detected via `ANTIGRAVITY_CONVERSATION_ID`. |
 | `opencode` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | prompt-only | native, explicit only | reported | No built-in read-only mode; runs on a private seeded `OPENCODE_CONFIG_DIR` with project config disabled; effort is the model variant (`--model provider/model --effort high` sends `provider/model#high`). |
 | `kimi` | exec | `bwrap` / `sandbox-exec` | denied by default (private config) | prompt-only | none | reported | Moonshot Kimi Code; staged reviewer + ephemeral `KIMI_CODE_HOME` with hooks stripped and the workspace untrusted; usage read from its session log. |

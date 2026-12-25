@@ -469,6 +469,22 @@ exits with the code that run would -- `0` when it would dispatch, `3` when no
 usable friend remains, `2` when it would refuse a usage or authority error. A
 `run:` line (`run_check` in `--json`) names the friends or the refusal.
 
+`ready` means the executable was found and policy admits it. It does not mean
+the CLI works once it is confined. To find that out before a real review,
+ask for the launch itself:
+
+```bash
+afriend doctor --probe
+afriend doctor --probe --pass-env VERDA_API_KEY
+```
+
+`--probe` runs one small test review through every friend that run would
+dispatch, confined exactly as a run confines it, and prints a `probe:` line
+per friend: answered, or failed with the reason. It exits `1` when a friend
+did not answer. It makes real model calls on the user's own logins, so run it
+only when the user asks for it or agrees to it, and say so when you do. It
+leaves no run behind.
+
 To inspect a named run without dispatching or changing anything, use:
 
 ```bash

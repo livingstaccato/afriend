@@ -17,6 +17,7 @@ from .ceilings import (
 )
 from .chatargs import configure_chat
 from .commandhelp import _command
+from .doctorargs import configure_doctor_parser
 from .errors import UsageError
 from .ids import validate_friend_name
 from .presets import PRESETS
@@ -484,37 +485,6 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
     )
 
 
-def _configure_doctor_parser(doctor_p: argparse.ArgumentParser) -> None:
-    doctor_p.add_argument(
-        "--chat",
-        action="store_true",
-        help="inspect receiver setup, listener counts and last live checks",
-    )
-    doctor_p.add_argument("--json", action="store_true", help="machine-readable output")
-    doctor_p.add_argument(
-        "--gc",
-        action="store_true",
-        help=(
-            "remove run directories left by abandoned runs and release the git "
-            "worktrees runs left registered (including --keep ones of finished runs)"
-        ),
-    )
-    doctor_p.add_argument("--out", default=None, help="run root, if not the default")
-    # The run doctor answers for: `afriend run --profile NAME --mode MODE`.
-    doctor_p.add_argument(
-        "--profile",
-        default=None,
-        metavar="NAME",
-        help="answer for a run with this review profile (default: your default profile)",
-    )
-    doctor_p.add_argument(
-        "--mode",
-        default=None,
-        choices=list(RUN_MODES),
-        help="answer for a run in this mode (default: the profile's mode)",
-    )
-
-
 def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
     status_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
     status_p.add_argument("--out", default=None, help="run root, if not the default")
@@ -708,7 +678,7 @@ def build_parser() -> argparse.ArgumentParser:
     configure_chat(_command(sub, "chat"))
     _configure_resolve_parser(_command(sub, "resolve"))
     _configure_init_parser(_command(sub, "init"))
-    _configure_doctor_parser(_command(sub, "doctor"))
+    configure_doctor_parser(_command(sub, "doctor"), RUN_MODES)
     _configure_status_parser(_command(sub, "status"))
     _configure_plan_parser(_command(sub, "plan"))
     _configure_export_parser(_command(sub, "export"))

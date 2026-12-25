@@ -45,6 +45,7 @@ from ..readiness import (
     effective_host_inclusion,
 )
 from ..runstore import default_root
+from . import doctorprobe
 from .friends import roster_for_run
 from .runmeta import _resolve_fresh_profile
 
@@ -471,10 +472,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         receivers = inspect(_state_home(), chat_hosts)
         chat_info["receivers"] = receivers
 
+    probed: dict[str, Any] | None = None
+    if getattr(args, "probe", False):
+        probed = doctorprobe.probe(
+            profile=getattr(args, "profile", None),
+            timeout=getattr(args, "probe_timeout", doctorprobe.DEFAULT_TIMEOUT_S),
+            pass_env=list(getattr(args, "pass_env", None) or []),
+        )
+
     if getattr(args, "json", False):
         print(
             json.dumps(
                 {
+                    "probe": probed,
                     "friends": rows,
                     "collected": collected,
                     "gc_residue": residue,
@@ -539,6 +549,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print(f"run: {command} here would refuse ({where}): {run_check['refusal']}")
         if run_check.get("token_budget"):
             print(f"budget: {run_check['token_budget']['summary']}")
+        if probed is not None:
+            for line in doctorprobe.lines(probed):
+                print(line)
         skills_line = skillsync.behind_line(skills_behind or [])
         if skills_line:
             print(skills_line)
@@ -548,4 +561,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print(f"worktree not released (kept for a later --gc): {item}", file=sys.stderr)
 
     # The readiness table is per provider; the exit status is the run's own.
-    return int(run_check["exit_code"])
+    code = int(run_check["exit_code"])
+    if code == 0 and probed is not None and doctorprobe.failed(probed):
+        # The run would start, and a friend in it would not answer.
+        return 1
+    return code
