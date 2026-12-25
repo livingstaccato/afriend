@@ -141,3 +141,27 @@ def test_private_state_and_side_files(tmp_path):
     with pytest.raises(ChatError):
         call("join", room="r", name="b")
     assert target.read_bytes() == b"untouched"
+
+
+def test_wait_refuses_a_sender_name_two_peers_share(tmp_path):
+    from chat_support import local
+
+    from afriend.chat.common import ChatError
+
+    call = local(tmp_path)
+    me = call("join", room="orchard", name="me")["session"]
+    trusted = call("join", room="orchard", name="codex")["session"]
+    call("send", trusted, to=["me"], body="from the first codex")
+
+    # One peer holds the name: the filter is unambiguous.
+    ready = call("wait", me, timeout=0, sender_filter="codex")
+    assert [item["sender"] for item in ready["items"]] == [trusted]
+
+    call("join", room="orchard", name="codex")
+    with pytest.raises(ChatError) as caught:
+        call("wait", me, timeout=0, sender_filter="codex")
+    assert caught.value.code == "ambiguous"
+
+    # A session ID still names exactly one sender.
+    by_id = call("wait", me, timeout=0, sender_filter=trusted)
+    assert [item["sender"] for item in by_id["items"]] == [trusted]

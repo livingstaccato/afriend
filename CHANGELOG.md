@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**`chat wait --from NAME` refuses a name two peers share.** The filter
+accepted mail from any sender carrying that self-chosen name, while `listen
+--from` and `send --to` already refused an ambiguous one, so a second peer
+joining under a trusted name could answer a wait meant for the first. `wait`
+now stops with the same `ambiguous` error; a session ID still selects one
+sender.
+
 **The Codex chat tool states the time limit each action accepts.** Its one
 `timeout` input advertised 0-3600 seconds for every action, while `wait`
 takes 0-120 and `listen` takes 1-3600, so a model following the schema was

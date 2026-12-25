@@ -77,8 +77,9 @@ that same key and arguments in the same room to recover the membership.
 A fresh join with the same name gets a separate inbox. Peers appear away
 after a day without a check-in. Resolve duplicate names using session IDs.
 Use `wait --session TESTS --from runner --kind message` to wait for the next
-proposal without consuming unrelated mail. A name filter matches every sender
-with that name. Use the full session ID to select one. The other inbox filters
+proposal without consuming unrelated mail. When two open peers share that
+name the wait stops with an `ambiguous` error, as `listen` and `send` do. Use
+the full session ID to select one. The other inbox filters
 are `--kind offer` and `--kind review`.
 
 For a task, use `afriend chat offer --session RUNNER --to tests "Check resume"`.

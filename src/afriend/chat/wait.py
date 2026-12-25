@@ -6,7 +6,7 @@ from dataclasses import replace
 import json
 import time
 
-from . import messages, tasks
+from . import messages, rooms, tasks
 from .common import ChatError, Context, Fields
 
 
@@ -18,6 +18,10 @@ def read(ctx: Context) -> Fields:
         # Select before limiting. A previous group reply must not block a
         # listener expecting a new proposal, even beyond the first inbox page.
         sender = ctx.fields.get("sender_filter")
+        if sender is not None:
+            # A display name is self-chosen. Two peers sharing it must not
+            # both satisfy the filter; a sender who has left still matches.
+            rooms.named(ctx, sender)
         kind = ctx.fields.get("kind")
         row = ctx.db.execute(
             """SELECT e.envelope FROM inbox i JOIN events e ON i.event=e.seq

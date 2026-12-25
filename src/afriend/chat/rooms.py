@@ -204,16 +204,22 @@ def handle(ctx: Context) -> Fields:
     return member(ctx, ctx.session, key)
 
 
-def resolve(ctx: Context, name: str) -> str:
+def named(ctx: Context, name: str) -> list[str]:
+    """Open peers answering to a name or ID. Refuses a name two of them share."""
     rows = ctx.db.execute(
         """SELECT id FROM members WHERE room=? AND closed IS NULL AND seen>?
                            AND (name=? OR id=?) LIMIT 2""",
         (ctx.room, ctx.now - RETENTION, name, name),
     ).fetchall()
-    if not rows:
-        raise ChatError("unavailable", "Peer unavailable in this room. Check the peer list.")
     if len(rows) > 1:
         raise ChatError("ambiguous", "More than one peer has that name. Use the full session ID.")
-    if rows[0][0] == ctx.session:
+    return [str(row[0]) for row in rows]
+
+
+def resolve(ctx: Context, name: str) -> str:
+    rows = named(ctx, name)
+    if not rows:
+        raise ChatError("unavailable", "Peer unavailable in this room. Check the peer list.")
+    if rows[0] == ctx.session:
         raise ChatError("self_target", "Choose a peer other than the sending session.")
-    return str(rows[0][0])
+    return rows[0]
