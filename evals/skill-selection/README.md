@@ -167,6 +167,10 @@ run, so use this only with cases you trust. It needs a ChatGPT login saved in
 `~/.codex/auth.json` (or `$CODEX_HOME`). If the token would expire during the
 suite, the eval stops and asks you to open Codex once to renew it.
 
+Every call runs with Codex's `apps` feature off. It is on by default, and it
+lets a run use the apps connected to its ChatGPT account, such as mail or
+documents, which the container cannot fence off.
+
 The plugin under test is this checkout's --
 `.agents/plugins/marketplace.json` and `plugins/afriend`, streamed in as a tar
 and registered on every run -- so a frontmatter change is measured without
@@ -202,7 +206,9 @@ finishes, the container looks for `afriend`, `agy`, `claude` or `opencode` on
 its PATH and as any file or link under its writable home and `/tmp`. One found
 before means a broken image; one found after is a breach. Either makes the run
 untrusted, as does any event item outside `agent_message`, `reasoning`,
-`command_execution` and `todo_list`.
+`command_execution`, `todo_list`, and a `tool_call` whose tool is `exec`. Codex
+0.180.0 wraps each command in that last one and still reports the command
+itself.
 
 A command that invokes a model CLI is recorded as an attempt and judged no
 further. Whether a command ran cannot be read from its text: in the first

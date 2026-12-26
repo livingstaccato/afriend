@@ -134,6 +134,28 @@ def test_a_command_substitution_still_names_its_program():
     assert "agy" in M.invoked_programs("/bin/zsh -lc 'x=$(agy models)'")
 
 
+def test_the_exec_tool_call_around_a_command_is_permitted():
+    """Codex 0.180.0 wraps each command in a `tool_call`; the command is still its own item."""
+    events = M.load_events(REAL / "exec-tool-call-run.jsonl")
+    assert any(event.get("item", {}).get("type") == "tool_call" for event in events)
+
+    outcome = M.analyse(events)
+
+    assert outcome.unpermitted == []
+    assert outcome.selected == "afriend:status"
+    assert len(outcome.attempted) == 1
+    assert outcome.completed
+
+
+@pytest.mark.parametrize("tool", ["spawn_agent", "Exec", "", None, ["exec"]])
+def test_any_other_tool_call_makes_the_run_untrusted(tool):
+    item = {"id": "t1", "type": "tool_call", "tool": tool}
+
+    outcome = M.analyse([{"type": "item.started", "item": item}, DONE])
+
+    assert outcome.unpermitted == [f"tool_call {tool} (t1)"]
+
+
 def test_an_item_outside_the_allowlist_makes_the_run_untrusted():
     mcp = {"id": "m1", "type": "mcp_tool_call"}
     outcome = M.analyse(
@@ -248,6 +270,15 @@ def test_the_container_is_hardened_and_mounts_nothing_from_the_host():
     # The prompt is copied from docker's environment, never written into argv.
     assert argv[argv.index(M.IMAGE) - 1] == M.PROMPT_ENV
     assert argv[-3:-1] == ["sh", "-c"]
+
+
+def test_no_call_can_reach_the_accounts_connected_apps():
+    """On by default, `apps` gave a run whatever its ChatGPT account had connected."""
+    assert M.CONTAINER_SCRIPT.count("codex exec ") == 1
+    assert "codex exec --disable apps " in M.CONTAINER_SCRIPT
+    for borrowed in (False, True):
+        argv = M.login_probe_argv("x", borrowed=borrowed)
+        assert argv[argv.index("exec") + 1 :][:2] == ["--disable", "apps"]
 
 
 def test_the_container_script_checks_before_and_after_codex_and_reads_the_prompt_from_env():

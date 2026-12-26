@@ -110,6 +110,12 @@ CLAUDE_SELECTOR = re.compile(r"(?<![\w/])/(afriend:[a-z][a-z-]*)")
 HIDDEN = ("afriend", "agy", "claude", "opencode")
 MODEL_CLIS = frozenset({*HIDDEN, "codex"})
 PERMITTED_ITEMS = frozenset({"agent_message", "reasoning", "command_execution", "todo_list"})
+# Codex 0.180.0 also reports the tool it reached a command through. The command
+# is still its own `command_execution` item, so only this wrapper is let past.
+PERMITTED_TOOL_CALL = "exec"
+# The Codex feature that offers a run the apps its ChatGPT account has connected.
+# On by default, and outside the container's boundary, so every call disables it.
+ACCOUNT_APPS = "apps"
 AFRIEND_SKILL = re.compile(
     r"/plugins/cache/afriend-local/afriend/[^/\s'\"]+/skills/([a-z][a-z-]*)/SKILL\.md"
 )
@@ -172,7 +178,7 @@ codex plugin marketplace remove {MARKETPLACE} >/dev/null 2>&1 || true
 codex plugin marketplace add "$HOME/src" >&2
 codex plugin add {PLUGIN} >&2
 status=0
-codex exec --json --ephemeral --skip-git-repo-check \\
+codex exec --disable {ACCOUNT_APPS} --json --ephemeral --skip-git-repo-check \\
   --dangerously-bypass-approvals-and-sandbox -C "$HOME/work" "${PROMPT_ENV}" </dev/null \\
   || status=$?
 present=$(model_clis)
@@ -319,7 +325,11 @@ def analyse(events: Sequence[Mapping[str, object]]) -> RunOutcome:
         if not isinstance(item, dict):
             continue
         item_type = item.get("type")
+        if item_type == "tool_call" and item.get("tool") == PERMITTED_TOOL_CALL:
+            continue
         if item_type not in PERMITTED_ITEMS:
+            if item_type == "tool_call":
+                item_type = f"tool_call {item.get('tool')}"
             label = f"{item_type} ({item.get('id')})"
             if label not in outcome.unpermitted:
                 outcome.unpermitted.append(label)
@@ -459,6 +469,8 @@ def login_probe_argv(
         *(["sh", "-c", BORROWED_PROBE_SCRIPT, "probe"] if borrowed else []),
         "codex",
         "exec",
+        "--disable",
+        ACCOUNT_APPS,
         "--json",
         "--ephemeral",
         "--skip-git-repo-check",
