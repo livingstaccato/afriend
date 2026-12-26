@@ -11,6 +11,8 @@ import contextlib
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import multiprocessing
+from multiprocessing.process import BaseProcess
+import os
 from pathlib import Path
 import threading
 import time
@@ -141,6 +143,40 @@ def test_successful_response_is_unwrapped_and_normalized(stub, tmp_path):
     assert result.result.succeeded
     assert result.result.payload["findings"][0]["claim"] == "the guard is missing"
     assert result.orphans_suspected is False
+
+
+def test_an_answer_sent_just_before_the_helper_exits_is_kept(stub, tmp_path, monkeypatch):
+    """The helper can answer and exit between two looks at it. Holding every
+    liveness check until it has exited forces that order."""
+    _Stub.status = 200
+    _Stub.body = json.dumps({"response": json.dumps(GOOD_PAYLOAD), "done": True})
+    is_alive = BaseProcess.is_alive
+
+    def after_exit(self):
+        self.join(10)
+        return is_alive(self)
+
+    monkeypatch.setattr(BaseProcess, "is_alive", after_exit)
+    result = http_transport.run_request(
+        _adapter(_endpoint(stub)), _spec(), _prompt(tmp_path), timeout_s=30
+    )
+    assert result.failure_reason is None, result.stderr
+    assert result.result.payload["findings"][0]["claim"] == "the guard is missing"
+
+
+def _die_without_answering(*_args):
+    os._exit(3)
+
+
+def test_a_helper_that_dies_without_answering_is_a_failure(stub, tmp_path, monkeypatch):
+    monkeypatch.setattr(http_transport, "_request_worker", _die_without_answering)
+    started = time.monotonic()
+    result = http_transport.run_request(
+        _adapter(_endpoint(stub)), _spec(), _prompt(tmp_path), timeout_s=60
+    )
+    assert result.failure_reason == "endpoint unreachable"
+    assert "without a result" in result.stderr
+    assert time.monotonic() - started < 30
 
 
 def test_request_asks_for_a_non_streaming_reply(stub, tmp_path):

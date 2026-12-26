@@ -289,14 +289,19 @@ def _run_worker(
                 orphans = _stop_worker(worker)
                 result = ("timeout", None, "timeout", orphans)
                 break
-            if receive.poll(min(_ABORT_POLL_S, remaining)):
-                try:
+            # Check for exit before looking for an answer. In the other order
+            # a helper that answered and exited in between lost its answer.
+            exited = not worker.is_alive()
+            try:
+                if receive.poll(0 if exited else min(_ABORT_POLL_S, remaining)):
                     kind, status, data = cast(tuple[str, int | None, bytes | str], receive.recv())
                     result = (kind, status, data, False)
-                except EOFError:
-                    result = ("unreachable", None, "HTTP helper closed without a result", False)
+                    break
+            except (EOFError, OSError):
+                # Windows reports a closed pipe from poll() as an OSError.
+                result = ("unreachable", None, "HTTP helper closed without a result", False)
                 break
-            if not worker.is_alive():
+            if exited:
                 result = ("unreachable", None, "HTTP helper exited without a result", False)
                 break
     finally:

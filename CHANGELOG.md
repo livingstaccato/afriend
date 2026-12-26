@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**An HTTP friend's answer is no longer lost on a busy machine.** If the
+helper process delivered its answer and exited at the wrong moment, the
+friend was reported as `endpoint unreachable` and its answer was dropped.
+
 **A chat member can no longer act as another member with the ID it was
 shown.** One session ID served as both a member's address and its only proof
 of identity, and `peers` and every message showed it. Anyone in a room could
