@@ -470,3 +470,68 @@ def test_confined_omp_gets_the_profiles_login_but_not_the_profile(monkeypatch, t
     # An invalid name reaches omp, which refuses it, rather than the review
     # quietly running on the default profile's account.
     assert "OMP_PROFILE" not in confine({"OMP_PROFILE": "../x"}).env_remove
+
+
+def _omp_tree(root, *logins):
+    """An omp home whose agent.db at each given place holds that place's name."""
+    for agent in (".omp/agent", ".omp/profiles/work/agent", "mine"):
+        (root / agent).mkdir(parents=True)
+        (root / agent / "models.yml").write_text(agent)
+    for place in logins:
+        (root / place).mkdir(parents=True, exist_ok=True)
+        (root / place / "agent.db").write_text(place)
+
+
+@pytest.mark.posix_only(reason="omp ignores XDG on Windows")
+@pytest.mark.parametrize(
+    ("environ", "logins", "login", "settings"),
+    [
+        # Measured with omp 19.8.14 against a local stub provider.
+        ({}, [".omp/agent"], ".omp/agent", ".omp/agent"),
+        ({}, ["data/omp"], "data/omp", ".omp/agent"),
+        # A login left behind by `omp config init-xdg` is one omp no longer uses.
+        ({}, [".omp/agent", "data/omp"], "data/omp", ".omp/agent"),
+        (
+            {"OMP_PROFILE": "work"},
+            ["data/omp/profiles/work"],
+            "data/omp/profiles/work",
+            ".omp/profiles/work/agent",
+        ),
+        # A profile moves only once its own XDG directory exists.
+        (
+            {"OMP_PROFILE": "work"},
+            [".omp/profiles/work/agent", "data/omp"],
+            ".omp/profiles/work/agent",
+            ".omp/profiles/work/agent",
+        ),
+        # omp ignores XDG for an agent directory other than the default one.
+        ({"PI_CODING_AGENT_DIR": "~/mine"}, ["mine", "data/omp"], "mine", "mine"),
+        ({"PI_CODING_AGENT_DIR": "~/.omp/agent"}, ["data/omp"], "data/omp", ".omp/agent"),
+        ({"XDG_DATA_HOME": ""}, [".omp/agent", "data/omp"], ".omp/agent", ".omp/agent"),
+    ],
+)
+def test_confined_omp_gets_the_login_omp_itself_would_use(
+    monkeypatch, tmp_path, environ, logins, login, settings
+):
+    monkeypatch.setattr(cli_homes.Path, "home", lambda: tmp_path)
+    _omp_tree(tmp_path, *logins)
+    host = {"XDG_DATA_HOME": str(tmp_path / "data"), **environ}
+    home = tmp_path / "x.private/omp-agent"
+    setup = providerruntime.ConfinedSetup(adapter_reads=(), seeded_home=home)
+    providerruntime.runtime_for("omp").seed_before_launch(setup, host)
+    assert (home / "agent.db").read_text() == login
+    assert (home / "models.yml").read_text() == settings
+
+
+@pytest.mark.posix_only(reason="omp ignores XDG on Windows")
+def test_an_xdg_omp_without_a_login_gets_none(monkeypatch, tmp_path):
+    """Falling back would run the review on an account omp no longer uses."""
+    monkeypatch.setattr(cli_homes.Path, "home", lambda: tmp_path)
+    _omp_tree(tmp_path, ".omp/agent")
+    (tmp_path / "data/omp").mkdir(parents=True)
+    home = tmp_path / "x.private/omp-agent"
+    setup = providerruntime.ConfinedSetup(adapter_reads=(), seeded_home=home)
+    host = {"XDG_DATA_HOME": str(tmp_path / "data")}
+    providerruntime.runtime_for("omp").seed_before_launch(setup, host)
+    assert not (home / "agent.db").exists()
+    assert (home / "models.yml").is_file()

@@ -220,7 +220,8 @@ remediation = "authenticate omp (interactive `omp`, then /login; or configure ~/
 # for future unconfined launches. Instead, OmpRuntime (providerruntime.py)
 # seeds an ephemeral per-run PI_CODING_AGENT_DIR inside the friend's private
 # root with narrow copies of agent.db (+ WAL/SHM), config.yml, and models.yml
-# (excluding mcp.json, sessions, history, skills, and extensions) and deletes
+# (excluding mcp.json, sessions, history, skills, and extensions; agent.db
+# comes from $XDG_DATA_HOME/omp when omp keeps it there) and deletes
 # it on exit. When GOOGLE_APPLICATION_CREDENTIALS names a regular file,
 # OmpRuntime grants read-only access to that single file.
 [sandbox]

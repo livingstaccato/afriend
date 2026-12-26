@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
@@ -52,7 +53,9 @@ AGY_SEED_FILES = (
 # pi's credentials and provider catalog. Not settings.json, trust.json or
 # sessions/: a confined friend reads no operator settings or history.
 PI_SEED_FILES = ("auth.json", "models.json")
-OMP_SEED_FILES = ("agent.db", "agent.db-wal", "agent.db-shm", "config.yml", "models.yml")
+# omp keeps its login database apart from its settings when XDG is in use.
+OMP_LOGIN_FILES = ("agent.db", "agent.db-wal", "agent.db-shm")
+OMP_SETTINGS_FILES = ("config.yml", "models.yml")
 # What moves omp's agent directory besides PI_CODING_AGENT_DIR.
 OMP_PROFILE_ENV = ("OMP_PROFILE", "PI_PROFILE")
 OMP_CONFIG_DIR_ENV = "PI_CONFIG_DIR"
@@ -133,6 +136,37 @@ def omp_profile(environ: Mapping[str, str]) -> str | None:
     return name
 
 
+def _omp_root(environ: Mapping[str, str]) -> tuple[Path, str | None]:
+    """omp's configuration root and the named profile it holds, if any."""
+    base = environ.get(OMP_CONFIG_DIR_ENV) or ".omp"
+    root = Path(os.path.normpath(f"{Path.home()}/{base}"))
+    try:
+        profile = omp_profile(environ)
+    except ValueError:
+        profile = None
+    return (root / "profiles" / profile if profile else root), profile
+
+
+def omp_login_home(environ: Mapping[str, str]) -> Path:
+    """Return the directory that holds the `agent.db` omp itself would open.
+
+    Read from omp 19.8.14's `dirs.ts` and measured on macOS: once
+    `$XDG_DATA_HOME/omp` exists (for a named profile, its own directory below
+    that), the database lives there and one left in the agent directory is
+    ignored. An agent directory other than the default one turns this off, and
+    omp does not do it on Windows.
+    """
+    agent = omp_source_home(environ)
+    data = environ.get("XDG_DATA_HOME")
+    root, profile = _omp_root(environ)
+    if not data or sys.platform == "win32" or agent != (root / "agent").absolute():
+        return agent
+    store = Path(data) / "omp"
+    if profile:
+        store = store / "profiles" / profile
+    return store.absolute() if store.exists() else agent
+
+
 def omp_source_home(environ: Mapping[str, str]) -> Path:
     """Return the operator's omp agent dir, chosen the way omp chooses it.
 
@@ -141,14 +175,9 @@ def omp_source_home(environ: Mapping[str, str]) -> Path:
     `.omp` below the home directory, even when it starts with a slash. A
     profile name omp refuses counts as the default here, as in omp's loader.
     """
-    base = environ.get(OMP_CONFIG_DIR_ENV) or ".omp"
-    root = Path(os.path.normpath(f"{Path.home()}/{base}"))
-    try:
-        profile = omp_profile(environ)
-    except ValueError:
-        profile = None
+    root, profile = _omp_root(environ)
     if profile is not None:
-        return (root / "profiles" / profile / "agent").absolute()
+        return (root / "agent").absolute()
     raw = environ.get("PI_CODING_AGENT_DIR")
     if not raw:
         return (root / "agent").absolute()
@@ -164,23 +193,30 @@ def omp_source_home(environ: Mapping[str, str]) -> Path:
     return path.absolute()
 
 
-def seed_omp_home(private_root: Path, source: Path) -> Path:
-    """Seed `<private_root>/omp-agent` with narrow copies from `source`."""
+def seed_omp_home(private_root: Path, source: Path, login: Path) -> Path:
+    """Seed `<private_root>/omp-agent` with narrow copies.
+
+    Settings come from `source` and the login database from `login`, usually
+    the same directory. A missing database is not looked for in `source`: omp
+    would not use one there, and it may be another account's.
+    """
     home = private_root / "omp-agent"
-    resolved_source = source.resolve()
     resolved_home = home.resolve()
-    if resolved_source == resolved_home or resolved_home in resolved_source.parents:
-        raise ValueError(f"omp source home {source} overlaps the friend's private home")
+    for origin in (source, login):
+        resolved = origin.resolve()
+        if resolved == resolved_home or resolved_home in resolved.parents:
+            raise ValueError(f"omp source home {origin} overlaps the friend's private home")
     if home.exists() or home.is_symlink():
         remove(home)
     private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     home.mkdir(mode=0o700)
     try:
-        for name in OMP_SEED_FILES:
-            origin = source / name
+        seeds = [login / name for name in OMP_LOGIN_FILES]
+        seeds += [source / name for name in OMP_SETTINGS_FILES]
+        for origin in seeds:
             if origin.is_file():
-                shutil.copyfile(origin, home / name)
-                (home / name).chmod(0o600)
+                shutil.copyfile(origin, home / origin.name)
+                (home / origin.name).chmod(0o600)
     except BaseException:
         remove(home)
         raise

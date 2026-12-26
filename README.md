@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4729-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4738-brightgreen)](tests/)
 
 Use **chat** when another session already has the context you need.
 Use **run** for an independent review. You get a ranked report and an
@@ -341,7 +341,8 @@ on macOS, not on Windows, where `--host-provider kimi` is still needed). Never p
 
 **oh-my-pi (`omp`):** Under OS confinement, `afriend` seeds a per-run
 `PI_CODING_AGENT_DIR` copy (`agent.db*`, `config.yml`, `models.yml`, excluding
-`mcp.json` and `sessions/`) and wipes it on exit even with `--keep`. `afriend`
+`mcp.json` and `sessions/`) and wipes it on exit even with `--keep`. The login
+(`agent.db*`) comes from `$XDG_DATA_HOME/omp` when omp keeps it there. `afriend`
 auto-detects `omp` sessions via `OMPCODE` (ahead of `omp`'s compatibility
 `CLAUDECODE` marker), so `omp` is excluded as the host while `claude` remains
 available as an independent reviewer.

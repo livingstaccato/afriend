@@ -462,6 +462,7 @@ class OmpRuntime(ProviderRuntime):
             cli_homes.seed_omp_home(
                 setup.seeded_home.parent,
                 cli_homes.omp_source_home(host_env),
+                cli_homes.omp_login_home(host_env),
             )
 
     def cleanup_after_launch(self, setup: ConfinedSetup) -> str | None:

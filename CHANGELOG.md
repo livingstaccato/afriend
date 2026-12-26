@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**A confined OMP friend uses the login OMP uses.** Once
+`$XDG_DATA_HOME/omp` exists, OMP keeps its login database there, but the
+friend was given the one in `~/.omp/agent`. It then failed with
+`No API key found`, or ran on an old login left behind there. Named profiles
+had the same problem. Settings still come from the agent directory.
+
 **An HTTP friend's answer is no longer lost on a busy machine.** If the
 helper process delivered its answer and exited at the wrong moment, the
 friend was reported as `endpoint unreachable` and its answer was dropped.
