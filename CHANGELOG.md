@@ -1,6 +1,87 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
+
+Breaking: chat JSON shows public IDs in place of session IDs, the chat store
+is upgraded and older versions cannot open it, `chat join --key` refuses short
+keys, and `--require-friends` exits `12` when nobody answers. The JSON still
+says `afriend.chat/1`, so check scripts that read it.
+
+### Breaking changes
+
+**A chat member can no longer act as another member with the ID it was
+shown.** One session ID served as both a member's address and its only proof
+of identity, and `peers` and every message showed it. Anyone in a room could
+read another member's inbox, reply as it or close its membership. Peers now
+have a public `p_` ID for `--to`, `--from` and `--peer`. The `s_` session ID
+goes only to the conversation that joined, and is refused as an address.
+Processes under the same account can still read the local store directly.
+
+- **JSON output:** `peers` lists `id` instead of `session`, and `sender`,
+  `recipient`, `recipients`, `reviewer` and `pending_ids` hold public IDs.
+  Your own `join` and `checkin` return both.
+- **Store:** it is upgraded on first use. Open conversations keep their
+  session IDs, and stored messages show public ones. An older afriend cannot
+  open an upgraded store, so update every installation and reload open hosts.
+- Session IDs that peers saw before the upgrade still work. Leave and join
+  again to replace yours.
+
+**A chat join key must be hard to guess.** Repeating a join with the same key
+and arguments returns the member's session ID, so a lost reply can be
+recovered. The documented example used `author-1`, which any peer could
+repeat to read that member's mail. `chat join --key` now refuses keys under 16
+characters with `weak_key` and suggests a random one. Scripts that join with a
+short key must change it. Retry keys for messages, tasks and reviews are
+unaffected.
+
+**`--require-friends N` exits `12` when nobody answers.** That run exited
+`1`, although the help promises `12` for fewer than N answers. Without the
+flag it still exits `1`. A run that hits a limit still exits `11`, but its
+message now also says when too few required friends answered.
+
+### New
+
+**Find out whether a friend really runs.** `afriend doctor --probe` sends one
+small test review through every friend a run would dispatch, confined as a
+run confines it, and says which answered and why the others did not. Plain
+`afriend doctor` reports readiness, which is only a lookup: five providers
+once read `ready` and all five failed when launched. The probe makes real
+model calls on your own logins, so it is opt-in. Pass `--pass-env VAR` for a
+key your provider reads from the environment.
+
+**OMP profiles are followed.** With `OMP_PROFILE`, `PI_PROFILE` or
+`PI_CONFIG_DIR` set, `chat setup` and `skills update` used a directory OMP
+was not reading, and an OMP friend ran on the default profile's login and
+settings. All three now use the active profile, so a review uses that
+profile's account. A confined friend still gets a private copy only.
+
+### Reviews
+
+**A friend no longer reads your home directory.** Confined Codex and Kimi
+Code run in a private, empty home. Both look in `~/.agents/skills` as they
+start: Codex lost its whole review when a link there pointed elsewhere, and
+Kimi Code 2.11 never reached its model. Your own skills are no longer loaded
+into a reviewer that is meant to be independent. Pi 1.11 locks its state
+directory, which a read-only grant cannot allow, so a confined Pi now gets
+private copies of `auth.json` and `models.json` instead.
+
+**Confined friends on macOS can find their provider.** A friend under
+`sandbox-exec` could not resolve any hostname: macOS answers name lookups
+through the system resolver's socket, which the profile did not allow, so
+every OS-confined friend failed with `getaddrinfo ENOTFOUND`. The profile now
+allows that socket. It adds no reach beyond the DNS port already allowed.
+
+**A CLI installed as a `.bin` shim script can read itself.** mise's npm
+backend and pnpm write `node_modules/.bin/<cli>` as a script rather than a
+link, so the package it launches was never granted and Codex died at once
+with "Cannot read package config". Such a CLI now gets the one `node_modules`
+directory its shim launches from.
+
+**A confined OMP friend uses the login OMP uses.** Once
+`$XDG_DATA_HOME/omp` exists, OMP keeps its login database there, but the
+friend was given the one in `~/.omp/agent`. It then failed with
+`No API key found`, or ran on an old login left behind there. Settings still
+come from the agent directory.
 
 **A CLI that starts slowly is no longer refused.** Before using Claude,
 Codex, OMP or Pi, afriend runs its `--help` to check that external tools can
@@ -15,172 +96,83 @@ refuses if something stays. The cleanup after a friend run had the same
 fault, which could mark a clean run `[orphans suspected]`; it now waits up to
 5 seconds.
 
-**A confined OMP friend uses the login OMP uses.** Once
-`$XDG_DATA_HOME/omp` exists, OMP keeps its login database there, but the
-friend was given the one in `~/.omp/agent`. It then failed with
-`No API key found`, or ran on an old login left behind there. Named profiles
-had the same problem. Settings still come from the agent directory.
-
 **An HTTP friend's answer is no longer lost on a busy machine.** If the
 helper process delivered its answer and exited at the wrong moment, the
 friend was reported as `endpoint unreachable` and its answer was dropped.
 
-**A chat member can no longer act as another member with the ID it was
-shown.** One session ID served as both a member's address and its only proof
-of identity, and `peers` and every message showed it. Anyone in a room could
-read another member's inbox, reply as it or close its membership. Peers now
-have a public `p_` ID for `--to`, `--from` and `--peer`. The `s_` session ID
-goes only to the conversation that joined, and is refused as an address.
-Processes under the same account can still read the local store directly.
+### Chat
 
-- **JSON output changed:** `peers` lists `id` instead of `session`, and
-  `sender`, `recipient`, `recipients`, `reviewer` and `pending_ids` hold
-  public IDs. Your own `join` and `checkin` return both.
-- The store is upgraded on first use. Open conversations keep their session
-  IDs, and stored messages show public ones. An older afriend cannot open an
-  upgraded store, so update every installation and reload open hosts.
-- Session IDs that peers saw before the upgrade still work. Leave and join
-  again to replace yours.
+**A host no longer gets the same notice twice.** Each repeat could start a
+second paid turn. There were two causes:
 
-**Chat setup follows a relative host folder.** With `CODEX_HOME`,
-`CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`, `PI_CODING_AGENT_DIR` or
-`XDG_CONFIG_HOME` set to a relative path, `chat setup` reported `installed`
-but wrote to the default folder, where the host does not look. Codex's chat
-tool went to a third place. Setup now reads the path from the directory you
-run it in, as the hosts do. Files it put in the default folder before stay
-there: run `chat setup --uninstall` with the variable unset to remove them.
-Codex's misplaced entry is in `config.toml` under the same relative path
-below your home directory, and has to be deleted there.
+- Codex, Pi, OpenCode or Antigravity took longer than 8 seconds to confirm a
+  notice, and the next `chat listen` sent it again. The listener now stops
+  with `delivery_unconfirmed` and leaves the mail unread.
+- A listener that stalled past its 20-second lease could send an item its
+  replacement had already sent. A listener now takes the item when it picks
+  it. If it crashes before sending, the mail stays unread without a notice.
 
-**`chat setup --uninstall` says how to finish without Codex.** When `codex`
-is not on `PATH`, its registration stays in `config.toml`. Setup now reports
-`left behind` instead of `unavailable`, with the file and the command to run.
-It still exits `1`.
+A notice the host refuses is still sent by the next listen, and the Pi and
+OpenCode extensions now report a refusal instead of killing the listener. Run
+`afriend chat setup --install` to update them.
+
+**`chat setup` writes where each host looks.** It could report `installed`
+after writing to a folder the host was not reading:
+
+- With `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`,
+  `PI_CODING_AGENT_DIR` or `XDG_CONFIG_HOME` set to a relative path, setup now
+  reads it from the directory you run it in, as the hosts do. Files it put in
+  the default folder before stay there: run `chat setup --uninstall` with the
+  variable unset to remove them. Codex's misplaced entry is in `config.toml`
+  under the same relative path below your home directory, and has to be
+  deleted there.
+- `PI_CODING_AGENT_DIR` is now followed for the OMP skill too.
+- A configuration directory reached through a symlink, such as a `~/.pi` that
+  a dotfile manager created, made every file for that host `unavailable`. It
+  is now resolved once, and Codex's `config.toml` may itself be a link. A link
+  below the directory is still never written through.
+
+**`chat setup --uninstall` works without the `codex` command.** It exited `1`
+whenever `codex` was missing, even with nothing to remove. It now reads
+Codex's configuration. When an `afriend-chat` entry remains, it reports
+`left behind` with the file and the command to run, and exits `1`. Uninstall
+also removes the empty directory each receiver file sat in, which a later
+install could mistake for a separately installed skill.
 
 **`doctor --chat` lists every chat host on `PATH`.** It left out a host that
 reviews may not use, such as Antigravity without an external-tools grant or a
 disabled provider, although chat works with it. Plain `afriend doctor` still
 does not look for those, and now says `hosts found` instead of `hosts on PATH`.
 
-**`--require-friends N` exits `12` when nobody answers.** That run exited
-`1`, although the help promises `12` for fewer than N answers. Without the
-flag it still exits `1`. A run that hits a limit still exits `11`, but its
-message now also says when too few required friends answered.
-
-**A chat join key must be hard to guess.** Repeating a join with the same key
-and arguments returns the member's session ID, so a lost reply can be
-recovered. The documented example used `author-1`, which any peer could
-repeat to read that member's mail, or two agents could copy and silently
-share one membership. `chat join --key` now refuses keys under 16 characters
-with `weak_key` and suggests a random one. Scripts that join with a short key
-must change it. Retry keys for messages, tasks and reviews are unaffected.
-
-**A slow host no longer gets the same chat notice twice.** When Codex, Pi,
-OpenCode or Antigravity took longer than 8 seconds to confirm a notice, the
-next `chat listen` sent it again, which could start a second paid turn. The
-listener now stops with `delivery_unconfirmed` and leaves the mail unread. A
-notice the host refuses is still sent by the next listen, and the Pi and
-OpenCode extensions now report a refusal instead of killing the listener.
-Run `afriend chat setup --install` to update them.
-
-**OMP profiles are followed.** With `OMP_PROFILE`, `PI_PROFILE` or
-`PI_CONFIG_DIR` set, `chat setup` and `skills update` used a directory OMP
-was not reading, and an OMP friend ran on the default profile's login and
-settings. All three now use the active profile, so a review uses that
-profile's account. A confined friend still gets a private copy only.
-
-**`chat setup` works when a host's configuration directory is a link.** A
-`~/.pi`, `~/.gemini` or home directory reached through a symlink, as dotfile
-managers create, made every file for that host `unavailable`. The directory
-is now resolved once, and Codex's `config.toml` may itself be a link. A link
-below the directory, such as a linked `skills` folder or extension file, is
-still never written through.
-
-**`chat setup` installs the OMP skill where OMP looks.** It ignored
-`PI_CODING_AGENT_DIR`, so with that set it reported `installed` after writing
-to `~/.omp/agent`, which OMP was not reading.
-
-**`chat setup --uninstall` succeeds on a machine without Codex.** It reported
-Codex as `unavailable` and exited 1 whenever the `codex` command was missing,
-even with nothing of afriend's to remove. It now reads Codex's configuration
-and fails only when an `afriend-chat` entry remains or the file cannot be
-read. Uninstall also removes the empty directory each receiver file sat in,
-which a later install could mistake for a separately installed skill.
-
-**`chat send --file` accepts a path under `/tmp` or the macOS temp
-directory.** Chat input refuses any link on the way to the file, and macOS
-reaches `/tmp` and `/var` through links of its own, so an absolute path there
-failed with `unreadable_file`. A link is now followed where only root could
-have placed it: every directory above it belongs to root and is writable by
-nobody else. A linked file, a linked directory a user owns and a link inside
-a checkout are refused as before.
-
-**A finished `chat wait` clears its presence more reliably.** When the store
-was busy at the moment a wait ended, the wait gave up at once and the peer
-kept showing as listening for up to two seconds. It now retries for up to a
-second before leaving the presence to expire.
-
-**Chat works when the state directory sits behind a link.** Every chat
-command failed with a `storage` error when `XDG_STATE_HOME` or the home
-directory was reached through a symlink, which on macOS includes `/tmp` and
-the temp directory, so `make eval-chat` could not run there. The state
-directory is now resolved once, as the run store already does. A link below
-it is still refused.
-
-**Waiting on a long thread stays cheap.** `chat wait --thread` re-read and
-re-parsed every reply to the question on each poll, several times a second,
-for as long as one expected responder stayed silent. It now reads each
-responder's first reply and nothing else.
-
-**A replaced chat listener cannot send a notice twice.** A listener picked an
-item in one step and recorded it only after the host accepted the notice. One
-that stalled past its 20-second lease could then send the same item its
-replacement had already sent, starting a second paid turn. A listener now
-takes the item in the step that picks it, and hands it back only when the
-host refuses the notice. A listener that crashes before sending leaves the
-mail unread without a notice, where it used to repeat one.
-
-**`chat wait --from NAME` refuses a name two peers share.** The filter
-accepted mail from any sender carrying that self-chosen name, while `listen
---from` and `send --to` already refused an ambiguous one, so a second peer
+**`chat wait --from NAME` refuses a name two peers share.** A second peer
 joining under a trusted name could answer a wait meant for the first. `wait`
-now stops with the same `ambiguous` error; a session ID still selects one
-sender.
+now stops with an `ambiguous` error, as `listen --from` and `send --to`
+already did. Use the peer's `p_` ID to select one.
+
+**Chat works through directories that are links.** Every chat command failed
+with a `storage` error when `XDG_STATE_HOME` or the home directory was reached
+through a symlink, which on macOS includes `/tmp`. The state directory is now
+resolved once, and a link below it is still refused. `chat send --file` failed
+for the same reason with `unreadable_file`. It now follows a link only where
+every directory above it belongs to root and is writable by nobody else.
 
 **The Codex chat tool states the time limit each action accepts.** Its one
 `timeout` input advertised 0-3600 seconds for every action, while `wait`
 takes 0-120 and `listen` takes 1-3600, so a model following the schema was
 refused. The schema's limits now come from the same values the commands
-check, and the description names each action's range. `deadline` gains its
-30-day maximum.
+check. `deadline` gains its 30-day maximum.
 
-**Confined friends on macOS can find their provider.** A friend under
-`sandbox-exec` could not resolve any hostname: macOS answers name lookups
-through the system resolver's socket, which the profile did not allow, so
-every OS-confined friend failed with `getaddrinfo ENOTFOUND`. The profile now
-allows that socket. It adds no reach beyond the DNS port already allowed.
+**Waiting is cheaper and cleans up better.** `chat wait --thread` re-read
+every reply on each poll, and now reads only each responder's first reply. A
+wait that ended while the store was busy left the peer showing as listening
+for up to two seconds. It now retries for up to a second.
 
-**A CLI installed as a `.bin` shim script can read itself.** mise's npm
-backend and pnpm write `node_modules/.bin/<cli>` as a script rather than a
-link, so the package it launches was never granted and codex died at once
-with "Cannot read package config". Such a CLI now gets the one `node_modules`
-directory its shim launches from.
+### Documentation
 
-**Find out whether a friend really runs.** `afriend doctor --probe` sends one
-small test review through every friend a run would dispatch, confined as a
-run confines it, and says which answered and why the others did not. Plain
-`afriend doctor` reports readiness, which is only a lookup: five providers
-once read `ready` and all five failed when launched. The probe makes real
-model calls on your own logins, so it is opt-in. Pass `--pass-env VAR` for a
-key your provider reads from the environment.
-
-**A friend no longer reads your home directory.** Confined Codex and Kimi
-Code run in a private, empty home. Both look in `~/.agents/skills` as they
-start: Codex lost its whole review when a link there pointed elsewhere, and
-Kimi Code 2.11 never reached its model. Your own skills are no longer loaded
-into a reviewer that is meant to be independent. Pi 1.11 locks its state
-directory, which a read-only grant cannot allow, so a confined Pi now gets
-private copies of `auth.json` and `models.json` instead.
+**Each topic is explained in one place.** The README is about half as long
+and links to the reference for each subject. The rewrite also corrected
+statements about `afriend doctor` exit codes, token usage, profiles, exit code
+`11` and why Antigravity needs a grant.
 
 ## 0.16.0
 
