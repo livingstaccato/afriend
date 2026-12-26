@@ -418,6 +418,19 @@ def test_deny_argv_probe_fails_when_an_escaped_descendant_holds_its_output_open(
     assert time.monotonic() - started < 10.0
 
 
+@pytest.mark.slow
+@pytest.mark.posix_only(
+    reason="starts a #!/bin/sh script as the executable, which Windows cannot run"
+)
+def test_deny_argv_probe_waits_for_a_cli_that_starts_slowly(tmp_path, registry):
+    """OMP's `--help` took 1.3-7s on a busy machine and was refused at 2s."""
+    slow = _shim(tmp_path / "slow", 'sleep 2.5; printf "%s\\n" "--deny"')
+
+    result = probe_deny_argv(_probe_adapter(registry), str(slow))
+
+    assert result.supported, result.reason
+
+
 def _refuse_killpg(monkeypatch, times):
     """Make the first `times` group signals fail with EPERM; None means all."""
     real = os.killpg

@@ -46,7 +46,9 @@ HOST_ENV_MARKERS: dict[str, str] = {
     "ANTIGRAVITY_TRAJECTORY_ID": "agy",
 }
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
-DENY_PROBE_TIMEOUT_S = 2.0
+# Only a CLI that hangs waits this long. OMP needs 1.3-7s to print its help on
+# a busy machine, and a limit it can miss refuses a working friend.
+DENY_PROBE_TIMEOUT_S = 15.0
 DENY_PROBE_OUTPUT_BYTES = 64 * 1024
 # Bound for a killed probe's group to empty (POSIX), and for both the
 # taskkill_tree fallback and the final process.wait() (Windows). Its own small fixed budget, not

@@ -2,9 +2,15 @@
 
 ## Unreleased
 
-**Claude is no longer refused at random on macOS.** The check that
-external tools can be turned off sometimes reported `left a descendant
-running` because a helper Claude had started was still exiting. afriend now waits up to 3 seconds for it to go, and still
+**A CLI that starts slowly is no longer refused.** Before using Claude,
+Codex, OMP or Pi, afriend runs its `--help` to check that external tools can
+be turned off. It gave up after 2 seconds, which OMP often misses on a busy
+machine, and reported `capability probe timed out`. The limit is now 15
+seconds. Only a CLI that hangs takes longer to report.
+
+**Claude is no longer refused at random on macOS.** The same check sometimes
+reported `left a descendant running` because a helper Claude had started was
+still exiting. afriend now waits up to 3 seconds for it to go, and still
 refuses if something stays.
 
 **A confined OMP friend uses the login OMP uses.** Once
