@@ -71,9 +71,12 @@ def _abort_once_hanging(piddir: Path, abort: threading.Event) -> list[float]:
 
 
 def _expire_once_hanging(piddir: Path, monkeypatch) -> list[float]:
-    """Move gitproc's clock past any deadline while git hangs.
+    """Make gitproc's clock pass any deadline while git hangs.
 
-    The list receives the time of each clock read that did so.
+    Every read jumps further than the last. git can already be hanging when
+    `run_git` computes its deadline, and a fixed jump would move that deadline
+    too, leaving the full limit to pass in real time. The list receives the
+    real time of each such read.
     """
     expired: list[float] = []
 
@@ -82,7 +85,7 @@ def _expire_once_hanging(piddir: Path, monkeypatch) -> list[float]:
         if not _hanging(piddir):
             return now
         expired.append(now)
-        return now + 2 * _START_CAP_S
+        return now + 2 * _START_CAP_S * len(expired)
 
     monkeypatch.setattr(gitproc, "time", SimpleNamespace(monotonic=monotonic))
     return expired
