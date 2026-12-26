@@ -17,6 +17,7 @@ Codex runs in a container built from evals/skill-selection/codex/Dockerfile:
     scripts/run_codex_skill_eval.py login           # the eval's own Codex login
     scripts/run_codex_skill_eval.py run --dry-run   # print the plan, call nothing
     scripts/run_codex_skill_eval.py run --runs 2
+    scripts/run_codex_skill_eval.py run --host-login   # borrow your own Codex login
 
 Why a container. The prompts ask for real work -- `afriend resume run-123` --
 and on the first full run, on the host, a `configure` case found the installed
@@ -24,8 +25,10 @@ and on the first full run, on the host, a `configure` case found the installed
 from PATH and HOME cannot stop that. In the container there is nothing to find:
 no afriend, agy, claude or opencode, no host directory mounted, a read-only root
 filesystem, no capabilities, and a Codex login of its own kept in a Docker
-volume, so the eval never reads or refreshes the host's credential. The plugin
-under test is this checkout's, streamed in as a tar rather than mounted.
+volume, so by default the eval never reads the host's credential. `--host-login`
+is the opt-in exception: it hands each container the host login's access token,
+in memory only, and never the refresh token, whose use could sign the host out.
+The plugin under test is this checkout's, streamed in as a tar rather than mounted.
 
 Codex's own sandbox cannot start in a container (bwrap needs user namespaces),
 so it runs with that sandbox off and the container as the boundary. Before Codex
@@ -62,6 +65,13 @@ import tarfile
 import tempfile
 from types import FrameType
 import uuid
+
+from codex_host_login import (
+    BORROWED_PROBE_SCRIPT,
+    BorrowedLogin,
+    HostLoginError,
+    borrow_login,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 SUITE = REPO / "evals" / "skill-selection"
@@ -107,7 +117,7 @@ SEPARATORS = frozenset({";", "&", "&&", "|", "||", "|&", "(", ")", ";;"})
 PREFIX_COMMANDS = frozenset({"command", "env", "exec", "nohup", "sudo", "time", "xargs"})
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
-CONTAINER = (
+HARDENING = (
     "--read-only",
     "--cap-drop",
     "ALL",
@@ -119,13 +129,15 @@ CONTAINER = (
     "/tmp",
     "--tmpfs",
     f"{CONTAINER_HOME}:uid={CONTAINER_UID},gid={CONTAINER_UID}",
-    "-v",
-    f"{VOLUME}:{CONTAINER_CODEX_HOME}",
     "-e",
     f"HOME={CONTAINER_HOME}",
     "-e",
     f"CODEX_HOME={CONTAINER_CODEX_HOME}",
 )
+CONTAINER = (*HARDENING, "-v", f"{VOLUME}:{CONTAINER_CODEX_HOME}")
+# Where a borrowed login travels in the archive, before the script moves it into
+# CODEX_HOME. With no volume mounted, that is the container's own tmpfs.
+BORROWED_LOGIN = ".borrowed-login.json"
 
 _MODEL_CLI_NAMES = " -o ".join(f"-name {name}" for name in HIDDEN)
 
@@ -151,6 +163,10 @@ if [ -n "$present" ]; then
 fi
 mkdir -p "$HOME/src" "$HOME/work"
 tar -x -C "$HOME/src"
+if [ -f "$HOME/src/{BORROWED_LOGIN}" ]; then
+  mkdir -p "$CODEX_HOME"
+  mv "$HOME/src/{BORROWED_LOGIN}" "$CODEX_HOME/auth.json"
+fi
 codex plugin remove {PLUGIN} >/dev/null 2>&1 || true
 codex plugin marketplace remove {MARKETPLACE} >/dev/null 2>&1 || true
 codex plugin marketplace add "$HOME/src" >&2
@@ -361,7 +377,7 @@ def _ship(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
     return member
 
 
-def plugin_archive(repo: Path = REPO) -> bytes:
+def plugin_archive(repo: Path = REPO, login: BorrowedLogin | None = None) -> bytes:
     """This checkout's marketplace and plugin, as the tar the container unpacks."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as archive:
@@ -369,6 +385,12 @@ def plugin_archive(repo: Path = REPO) -> bytes:
             if not (repo / relative).exists():
                 raise Unreadable(f"{relative} is missing from {repo}")
             archive.add(repo / relative, arcname=relative, filter=_ship)
+        if login is not None:
+            member = tarfile.TarInfo(BORROWED_LOGIN)
+            member.size = len(login.auth_json)
+            member.mode = 0o600
+            member.uid = member.gid = CONTAINER_UID
+            archive.addfile(member, io.BytesIO(login.auth_json))
     return buffer.getvalue()
 
 
@@ -422,15 +444,19 @@ def login_status_argv(version: str = CODEX_VERSION) -> list[str]:
     return ["docker", "run", "--rm", *CONTAINER, image_name(version), "codex", "login", "status"]
 
 
-def login_probe_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
+def login_probe_argv(
+    container: str, version: str = CODEX_VERSION, borrowed: bool = False
+) -> list[str]:
     return [
         "docker",
         "run",
         "--rm",
+        *(["-i"] if borrowed else []),
         "--name",
         container,
-        *CONTAINER,
+        *(HARDENING if borrowed else CONTAINER),
         image_name(version),
+        *(["sh", "-c", BORROWED_PROBE_SCRIPT, "probe"] if borrowed else []),
         "codex",
         "exec",
         "--json",
@@ -443,7 +469,7 @@ def login_probe_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
     ]
 
 
-def run_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
+def run_argv(container: str, version: str = CODEX_VERSION, borrowed: bool = False) -> list[str]:
     # `-e NAME` with no value: docker copies it from its own environment, which
     # is where the prompt goes.
     return [
@@ -453,7 +479,7 @@ def run_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
         "-i",
         "--name",
         container,
-        *CONTAINER,
+        *(HARDENING if borrowed else CONTAINER),
         "-e",
         PROMPT_ENV,
         image_name(version),
@@ -463,7 +489,9 @@ def run_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
     ]
 
 
-def probe_login(env: Mapping[str, str], version: str = CODEX_VERSION) -> None:
+def probe_login(
+    env: Mapping[str, str], version: str = CODEX_VERSION, login: BorrowedLogin | None = None
+) -> None:
     """Make one small real call, because `codex login status` cannot tell a stale login.
 
     It reports that a login is saved. One left unused until its refresh token
@@ -473,12 +501,10 @@ def probe_login(env: Mapping[str, str], version: str = CODEX_VERSION) -> None:
     reason = ""
     try:
         probe = subprocess.run(
-            login_probe_argv(container, version),
+            login_probe_argv(container, version, borrowed=login is not None),
             env=dict(env),
-            stdin=subprocess.DEVNULL,
+            input=login.auth_json if login else b"",
             capture_output=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=PROBE_TIMEOUT_S,
             check=False,
         )
@@ -489,7 +515,11 @@ def probe_login(env: Mapping[str, str], version: str = CODEX_VERSION) -> None:
         )
         reason = f"it timed out after {PROBE_TIMEOUT_S}s"
     else:
-        events = parse_events(probe.stdout)
+        stdout, stderr_text = (
+            (login.redact(raw) if login else raw).decode("utf-8", errors="replace")
+            for raw in (probe.stdout, probe.stderr)
+        )
+        events = parse_events(stdout)
         completed = any(event.get("type") == "turn.completed" for event in events)
         # Codex reports a dropped connection it recovered from as an error too.
         if not completed or probe.returncode != 0:
@@ -498,7 +528,7 @@ def probe_login(env: Mapping[str, str], version: str = CODEX_VERSION) -> None:
                 for event in events
                 if event.get("type") == "error" and isinstance(event.get("message"), str)
             ]
-            stderr = probe.stderr.strip().splitlines()
+            stderr = stderr_text.strip().splitlines()
             if messages:
                 reason = str(messages[-1]).rstrip(".")
             elif probe.returncode != 0:
@@ -508,14 +538,20 @@ def probe_login(env: Mapping[str, str], version: str = CODEX_VERSION) -> None:
             else:
                 reason = "no turn.completed event"
     if reason:
+        remedy = (
+            "If your own Codex login has expired, open Codex on this machine once to renew it"
+            if login
+            else f"If the login in volume {VOLUME} has expired, run "
+            f"`{Path(__file__).name} login --codex-version {version}`, or use `run --host-login`"
+        )
         raise Unreadable(
-            f"Codex could not answer a test prompt, so the suite was not started: {reason}. "
-            f"If the login in volume {VOLUME} has expired, run "
-            f"`{Path(__file__).name} login --codex-version {version}`"
+            f"Codex could not answer a test prompt, so the suite was not started: {reason}. {remedy}"
         )
 
 
-def preflight(env: Mapping[str, str], version: str = CODEX_VERSION) -> str:
+def preflight(
+    env: Mapping[str, str], version: str = CODEX_VERSION, login: BorrowedLogin | None = None
+) -> str:
     """Refuse before the suite unless the image exists and its login can answer."""
     selected_image = image_name(version)
     image = subprocess.run(
@@ -528,22 +564,23 @@ def preflight(env: Mapping[str, str], version: str = CODEX_VERSION) -> str:
         raise Unreadable(
             f"there is no {selected_image} image; run `{Path(__file__).name} build --codex-version {version}` first"
         )
-    status = subprocess.run(
-        login_status_argv(version),
-        env=dict(env),
-        capture_output=True,
-        text=True,
-        timeout=PREFLIGHT_TIMEOUT_S,
-        check=False,
-    )
-    if status.returncode != 0:
-        raise Unreadable(
-            f"the eval's Codex login in volume {VOLUME} is missing or expired; run "
-            f"`{Path(__file__).name} login --codex-version {version}`"
+    if login is None:
+        status = subprocess.run(
+            login_status_argv(version),
+            env=dict(env),
+            capture_output=True,
+            text=True,
+            timeout=PREFLIGHT_TIMEOUT_S,
+            check=False,
         )
+        if status.returncode != 0:
+            raise Unreadable(
+                f"the eval's Codex login in volume {VOLUME} is missing or expired; run "
+                f"`{Path(__file__).name} login --codex-version {version}`, or use `run --host-login`"
+            )
 
     installed = subprocess.run(
-        ["docker", "run", "--rm", *CONTAINER, selected_image, "codex", "--version"],
+        ["docker", "run", "--rm", *HARDENING, selected_image, "codex", "--version"],
         env=dict(env),
         capture_output=True,
         text=True,
@@ -552,12 +589,17 @@ def preflight(env: Mapping[str, str], version: str = CODEX_VERSION) -> str:
     )
     if installed.returncode != 0 or not installed.stdout.strip():
         raise Unreadable("cannot read the eval image's installed Codex version")
-    probe_login(env, version)
+    probe_login(env, version, login)
     return installed.stdout.strip()
 
 
 def run_once(
-    case: Case, run_dir: Path, archive: bytes, env: Mapping[str, str], version: str = CODEX_VERSION
+    case: Case,
+    run_dir: Path,
+    archive: bytes,
+    env: Mapping[str, str],
+    version: str = CODEX_VERSION,
+    login: BorrowedLogin | None = None,
 ) -> RunOutcome:
     run_dir.mkdir(parents=True)
     events = run_dir / "events.jsonl"
@@ -565,7 +607,7 @@ def run_once(
     timed_out = False
     with events.open("wb") as out, (run_dir / "stderr.txt").open("wb") as err:
         proc = subprocess.Popen(
-            run_argv(container, version),
+            run_argv(container, version, borrowed=login is not None),
             env={**env, PROMPT_ENV: case.prompt},
             stdin=subprocess.PIPE,
             stdout=out,
@@ -582,6 +624,10 @@ def run_once(
                     ["docker", "kill", container], env=dict(env), capture_output=True, check=False
                 )
                 proc.wait()
+            if login is not None:
+                # The model can read the login it runs on, so it can also print it.
+                for path in (events, run_dir / "stderr.txt"):
+                    path.write_bytes(login.redact(path.read_bytes()))
     outcome = analyse(load_events(events))
     if timed_out:
         outcome.errors.append(f"timed out after {RUN_TIMEOUT_S}s")
@@ -618,13 +664,22 @@ def _run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
     if args.dry_run:
         if args.codex_version == "latest":
             print(shlex.join(build_argv(args.codex_version)))
-        print(shlex.join(run_argv(f"{CONTAINER_PREFIX}<id>", args.codex_version)))
+        print(
+            shlex.join(
+                run_argv(f"{CONTAINER_PREFIX}<id>", args.codex_version, borrowed=args.host_login)
+            )
+        )
         for case in cases:
             print(f"{case.name} -> {case.expected or 'no afriend skill'}: {case.prompt}")
         return 0
-    archive = plugin_archive()
+    login = (
+        borrow_login(env, needed_s=len(cases) * args.runs * RUN_TIMEOUT_S)
+        if args.host_login
+        else None
+    )
+    archive = plugin_archive(login=login)
     refresh_latest(args.codex_version, env)
-    installed_version = preflight(env, args.codex_version)
+    installed_version = preflight(env, args.codex_version, login)
 
     out = args.out or Path(tempfile.mkdtemp(prefix=OUT_PREFIX))
     out.mkdir(parents=True, exist_ok=True)
@@ -636,7 +691,12 @@ def _run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
             for case in cases:
                 for index in range(1, args.runs + 1):
                     outcome = run_once(
-                        case, out / case.name / f"run-{index}", archive, env, args.codex_version
+                        case,
+                        out / case.name / f"run-{index}",
+                        archive,
+                        env,
+                        args.codex_version,
+                        login,
                     )
                     status, reason = judge(case, outcome)
                     label = f"{case.name} run {index} of {args.runs}"
@@ -657,6 +717,7 @@ def _run(args: argparse.Namespace, env: Mapping[str, str]) -> int:
             "image": image_name(args.codex_version),
             "requested_codex_version": args.codex_version,
             "installed_codex_version": installed_version,
+            "login": "host" if login else "volume",
             "runs": args.runs,
             "results": records,
         }
@@ -701,6 +762,11 @@ def main(argv: Sequence[str], base_env: Mapping[str, str] | None = None) -> int:
     run.add_argument("--tag", action="append", default=[], help="repeatable")
     run.add_argument("--out", type=Path, help="results directory (default: a new temp dir)")
     run.add_argument("--dry-run", action="store_true", help="print the plan; call nothing")
+    run.add_argument(
+        "--host-login",
+        action="store_true",
+        help="borrow this machine's Codex access token instead of the eval's own login",
+    )
     for command in (build, login, run):
         command.add_argument(
             "--codex-version",
@@ -724,7 +790,7 @@ def main(argv: Sequence[str], base_env: Mapping[str, str] | None = None) -> int:
             f"error: {exc.filename or 'docker'} is not installed or not on PATH.", file=sys.stderr
         )
         return 2
-    except Unreadable as exc:
+    except (Unreadable, HostLoginError) as exc:
         print(f"error: {exc}.", file=sys.stderr)
         return 2
 

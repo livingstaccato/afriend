@@ -103,7 +103,8 @@ eval-claude: ## Live eval: which skill Claude Code selects, asserted per run
 	python3 scripts/check_eval_skill_selection.py evals/skill-selection/results/claude
 
 # Codex runs in a container holding no other model CLI, logged in to its own
-# account: build, log in, then run eval-codex. Log in again if it expires.
+# account: build, log in, then run eval-codex. Log in again if it expires,
+# or set HOST_LOGIN=1 to borrow your own Codex login's access token for the run.
 eval-codex-build: ## Build the Codex eval image (once per Codex version)
 	python3 scripts/run_codex_skill_eval.py build
 
@@ -111,7 +112,7 @@ eval-codex-login: ## Log the Codex eval's own account in
 	python3 scripts/run_codex_skill_eval.py login
 
 eval-codex: ## Live eval: which skill Codex selects, in its container
-	python3 scripts/run_codex_skill_eval.py run --runs $(EVAL_RUNS)
+	python3 scripts/run_codex_skill_eval.py run --runs $(EVAL_RUNS) $(if $(filter 1,$(HOST_LOGIN)),--host-login)
 
 # See evals/friends/README.md. afriend exits 1 when a crossexam leaves claims
 # undecided, which make reports as an error; the run can still be scored.

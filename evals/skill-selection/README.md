@@ -130,6 +130,7 @@ scripts/run_codex_skill_eval.py login              # the eval's own Codex login
 scripts/run_codex_skill_eval.py run --dry-run      # print the plan, call nothing
 scripts/run_codex_skill_eval.py run --runs 2       # all 18 cases, twice each
 scripts/run_codex_skill_eval.py run --tag narrow --runs 1
+scripts/run_codex_skill_eval.py run --host-login   # borrow your own Codex login
 ```
 
 `build`, `login`, and `run` default to the latest published Codex. `login`
@@ -154,8 +155,19 @@ change the Codex model.
 
 Each run is a real Codex call on the account `login` signed in. That login is
 separate from yours on the host and lives in the Docker volume
-`afriend-codex-eval-home`, so the eval never reads or refreshes your
-credential. The plugin under test is this checkout's --
+`afriend-codex-eval-home`, so by default the eval never reads your
+credential.
+
+`run --host-login`, or `make eval-codex HOST_LOGIN=1`, skips that separate
+login. Each container gets your Codex access token and account ID in memory,
+with no volume mounted. Your refresh token stays on the host, because a
+container that used it could sign your own sessions out. The token is removed
+from saved results if a run prints it. The model can still read it during a
+run, so use this only with cases you trust. It needs a ChatGPT login saved in
+`~/.codex/auth.json` (or `$CODEX_HOME`). If the token would expire during the
+suite, the eval stops and asks you to open Codex once to renew it.
+
+The plugin under test is this checkout's --
 `.agents/plugins/marketplace.json` and `plugins/afriend`, streamed in as a tar
 and registered on every run -- so a frontmatter change is measured without
 reinstalling anything.

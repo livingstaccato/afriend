@@ -13,6 +13,7 @@ paths redacted and long command output truncated. In both, the model tried
 `afriend status` and the shell reported it not found.
 """
 
+import base64
 import importlib.util
 import io
 import json
@@ -21,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 
 import pytest
 
@@ -40,6 +42,9 @@ def _module():
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolves string annotations through sys.modules.
     sys.modules[spec.name] = module
+    # Run as a script, its own directory is where it finds `codex_host_login`.
+    if str(path.parent) not in sys.path:
+        sys.path.insert(0, str(path.parent))
     spec.loader.exec_module(module)
     return module
 
@@ -392,8 +397,9 @@ elif args[:1] == ["run"] and args[-3:] == ["codex", "login", "status"]:
     code = int(os.environ.get("FAKE_LOGIN_EXIT", "0"))
 elif args[:1] == ["run"] and args[-3:] == ["codex", "login", "--device-auth"]:
     code = 0
-elif args[:1] == ["run"] and "exec" in args and args[-1] == os.environ["FAKE_PROBE_PROMPT"]:
+elif args[:1] == ["run"] and args[-1] == os.environ["FAKE_PROBE_PROMPT"]:
     record["probe"] = True
+    record["probe_stdin"] = sys.stdin.read()
     if "FAKE_PROBE_SLEEP" in os.environ:
         import time
         time.sleep(float(os.environ["FAKE_PROBE_SLEEP"]))
@@ -403,10 +409,17 @@ elif args[:1] == ["run"] and "exec" in args and args[-1] == os.environ["FAKE_PRO
 elif args[:1] == ["run"]:
     data = sys.stdin.buffer.read()
     record["prompt"] = os.environ.get("EVAL_PROMPT")
-    record["members"] = tarfile.open(fileobj=io.BytesIO(data)).getnames()
+    archive = tarfile.open(fileobj=io.BytesIO(data))
+    record["members"] = archive.getnames()
+    if ".borrowed-login.json" in record["members"]:
+        borrowed = archive.getmember(".borrowed-login.json")
+        record["borrowed_mode"] = borrowed.mode
+        record["borrowed"] = json.load(archive.extractfile(borrowed))
     code = int(os.environ.get("FAKE_RUN_EXIT", "0"))
     if code == 0:
         sys.stdout.write(open(os.environ["FAKE_EVENTS"]).read())
+        sys.stdout.write(os.environ.get("FAKE_RUN_EXTRA", ""))
+        sys.stderr.write(os.environ.get("FAKE_RUN_EXTRA", ""))
 else:
     code = 0
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
@@ -677,3 +690,131 @@ def test_the_login_probe_shares_the_containers_hardening():
     argv = M.login_probe_argv("probe-1")
     assert set(M.CONTAINER) <= set(argv)
     assert argv[argv.index("--name") + 1] == "probe-1"
+
+
+def _jwt(expires_in):
+    claims = json.dumps({"exp": time.time() + expires_in}).encode()
+    return f"header.{base64.urlsafe_b64encode(claims).decode().rstrip('=')}.signature"
+
+
+def _host_login(tmp_path, expires_in=10 * 86400, **changes):
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    token = _jwt(expires_in)
+    saved = {
+        "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": None,
+        "tokens": {
+            "id_token": "host-id-token",
+            "access_token": token,
+            "refresh_token": "host-refresh-token",
+            "account_id": "account-1",
+        },
+    } | changes
+    (home / "auth.json").write_text(json.dumps(saved))
+    return str(home), token
+
+
+@pytest.mark.posix_only(
+    reason="fakes docker with a shell script on PATH, which Windows cannot execute"
+)
+def test_a_borrowed_login_hands_over_only_the_access_token(tmp_path):
+    home, token = _host_login(tmp_path)
+    before = (Path(home) / "auth.json").read_bytes()
+    env, log = _docker(tmp_path, CODEX_HOME=home)
+
+    assert _run(tmp_path, env, "--case", RESUME, "--host-login") == 0
+
+    calls = _calls(log)
+    [run] = [call for call in calls if "prompt" in call]
+    assert run["borrowed"]["tokens"] == {
+        "id_token": token,
+        "access_token": token,
+        "refresh_token": "",
+        "account_id": "account-1",
+    }
+    assert run["borrowed_mode"] == 0o600
+    [probe] = [call for call in calls if call.get("probe")]
+    assert json.loads(probe["probe_stdin"]) == run["borrowed"]
+    assert "host-refresh-token" not in log.read_text()
+    assert "host-id-token" not in log.read_text()
+    # Never on a command line, where any local process could read it, and never
+    # with the volume that would keep it.
+    for call in calls:
+        assert not any(token in arg for arg in call["argv"])
+        assert not any(M.VOLUME in arg for arg in call["argv"])
+        assert call["argv"][-3:] != ["codex", "login", "status"]
+    assert (Path(home) / "auth.json").read_bytes() == before
+    assert json.loads((tmp_path / "out" / "summary.json").read_text())["login"] == "host"
+
+
+@pytest.mark.posix_only(
+    reason="fakes docker with a shell script on PATH, which Windows cannot execute"
+)
+def test_a_borrowed_token_the_model_prints_is_not_kept(tmp_path):
+    home, token = _host_login(tmp_path)
+    env, _ = _docker(tmp_path, CODEX_HOME=home, FAKE_RUN_EXTRA=f"leak {token}\n")
+
+    _run(tmp_path, env, "--case", RESUME, "--host-login")
+
+    kept = [path for path in (tmp_path / "out").rglob("*") if path.is_file()]
+    assert sum(b"leak [access token]" in path.read_bytes() for path in kept) == 2
+    assert not any(token.encode() in path.read_bytes() for path in kept)
+
+
+@pytest.mark.posix_only(
+    reason="fakes docker with a shell script on PATH, which Windows cannot execute"
+)
+def test_a_failed_probe_with_a_borrowed_login_hides_the_token(tmp_path, capsys):
+    home, token = _host_login(tmp_path)
+    event = {"type": "error", "message": f"rejected {token}"}
+    env, _ = _docker(
+        tmp_path, CODEX_HOME=home, FAKE_PROBE_EVENTS=json.dumps(event), FAKE_PROBE_EXIT="1"
+    )
+
+    assert _run(tmp_path, env, "--case", RESUME, "--host-login") == 2
+
+    err = capsys.readouterr().err
+    assert "rejected [access token]" in err and token not in err
+    assert "open Codex on this machine once" in err
+
+
+@pytest.mark.parametrize(
+    ("changes", "expires_in", "message"),
+    [
+        ({}, 60, "expires too soon"),
+        ({"OPENAI_API_KEY": "sk-host-key", "tokens": None}, 86400, "needs a ChatGPT login"),
+        ({"tokens": {"access_token": "not-a-token"}}, 86400, "needs a ChatGPT login"),
+    ],
+)
+def test_an_unusable_host_login_is_refused_before_docker(
+    tmp_path, capsys, changes, expires_in, message
+):
+    home, token = _host_login(tmp_path, expires_in, **changes)
+    env, log = _docker(tmp_path, CODEX_HOME=home)
+
+    assert _run(tmp_path, env, "--case", RESUME, "--host-login") == 2
+
+    err = capsys.readouterr().err
+    assert message in err
+    assert token not in err and "sk-host-key" not in err
+    assert _calls(log) == []
+
+
+def test_a_missing_host_login_is_refused_before_docker(tmp_path, capsys):
+    env, log = _docker(tmp_path, HOME=str(tmp_path / "nobody"))
+
+    assert _run(tmp_path, env, "--case", RESUME, "--host-login") == 2
+    assert "cannot read" in capsys.readouterr().err
+    assert _calls(log) == []
+
+
+def test_a_borrowed_login_keeps_the_hardening_and_drops_the_volume():
+    for argv in (M.run_argv("x", borrowed=True), M.login_probe_argv("x", borrowed=True)):
+        assert set(M.HARDENING) <= set(argv)
+        assert "-v" not in argv
+
+
+def test_a_login_is_not_kept_in_its_repr():
+    login = M.BorrowedLogin(b'{"secret": 1}', "secret-token")
+    assert "secret" not in repr(login)
