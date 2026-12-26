@@ -95,7 +95,8 @@ def test_signal_group_distinguishes_gone_from_denied(monkeypatch, dead_process):
     assert procgroup._signal_group(dead_process.pid, signal.SIGTERM) == procgroup.DENIED
 
 
-@pytest.mark.parametrize("denied_signal", [signal.SIGTERM, signal.SIGKILL])
+# Named, not looked up: Windows imports this module and has no SIGKILL.
+@pytest.mark.parametrize("denied_signal", ["SIGTERM", "SIGKILL"])
 def test_a_denied_group_that_then_empties_is_not_an_orphan(
     monkeypatch, dead_process, denied_signal
 ):
@@ -111,7 +112,7 @@ def test_a_denied_group_that_then_empties_is_not_an_orphan(
             if len(answers_after_denial) > 3:
                 raise ProcessLookupError(3, "No such process")
             raise PermissionError(1, "Operation not permitted")
-        if sig == denied_signal:
+        if sig == getattr(signal, denied_signal):
             answers_after_denial.append("denied")
             raise PermissionError(1, "Operation not permitted")
 
