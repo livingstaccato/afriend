@@ -271,7 +271,7 @@ def test_full_screen_observer_distinguishes_handoffs_and_reviews(tmp_path, pair)
     view.receive(source.poll(), 0)
     frame = view.render(125, 48, 0)
     assert all(
-        word in frame for word in ("◆ Claim", "◆ Review", "↗ Handoff", "◇ Peer review", "38;2;")
+        word in frame for word in ("▲ High", "◆ Review", "↗ Handoff", "◇ Peer review", "38;2;")
     )
     assert not view.activity and "private draft" not in frame
     assert len(view.items) == 5

@@ -24,6 +24,18 @@ _LANES = {
     "peer_review": ("◇ Peer review", _MINT),
     "run": ("◆ Review", 0xC0AAFF),
 }
+_CLAIM_BADGES: dict[str, tuple[str, int]] = {
+    "high": ("▲ High", _PINK),
+    "medium": ("◆ Medium", 0xFFB084),
+    "low": ("◇ Low", _BLUE),
+}
+_VERDICT_LABELS: dict[str, str] = {
+    "upheld": "Upheld",
+    "refuted": "Refuted",
+    "amended": "Amended",
+    "unproven": "Unproven",
+    "out-of-scope": "Out of scope",
+}
 _DURATION = 1.35
 _SGR = re.compile(r"\033\[[0-9;]*m")
 _MOUSE = re.compile(r"\033\[<0;(\d+);(\d+)([Mm])")
@@ -78,10 +90,79 @@ def _wrap(body: str, width: int, limit: int) -> list[str]:
     return lines
 
 
+def _run_effect(item: Fields) -> str:
+    kind = item.get("kind")
+    if kind == "claim":
+        if item.get("advisory"):
+            return "gentle"
+        severity = item.get("severity")
+        if severity == "high":
+            return "slam"
+        if severity == "medium":
+            return "spotlight"
+        if severity == "low":
+            return "gentle"
+        return "none"
+    if kind == "verdict":
+        if item.get("alignment") == "split":
+            return "slam"
+        verdict = item.get("verdict")
+        if verdict == "upheld":
+            return "slam" if item.get("severity") == "high" else "spotlight"
+        if verdict == "refuted":
+            return "confetti" if item.get("alignment") == "agree" else "gentle"
+        if verdict == "amended":
+            return "spotlight"
+        if verdict in {"unproven", "out-of-scope"}:
+            return "gentle"
+        return "none"
+    if kind == "run_finished":
+        status = item.get("status")
+        if status == "completed" and item.get("next_action") in {"done", "inspect_report"}:
+            return "confetti"
+        if status in {"failed", "halted", "error"}:
+            return "slam"
+        return "none"
+    if kind == "interrupted":
+        return "slam"
+    return "none"
+
+
+def _run_badge(item: Fields, default: tuple[str, int]) -> tuple[str, int]:
+    kind = item.get("kind")
+    if kind == "claim":
+        severity = item.get("severity")
+        if isinstance(severity, str) and severity in _CLAIM_BADGES:
+            return _CLAIM_BADGES[severity]
+        return ("◆ Claim", 0xFFB084)
+    if kind == "verdict":
+        verdict = item.get("verdict")
+        if not isinstance(verdict, str) or verdict not in _VERDICT_LABELS:
+            return ("✓ Verdict", _MINT)
+        label = _VERDICT_LABELS[verdict]
+        alignment = item.get("alignment")
+        if alignment == "split":
+            return (f"⚡ Split · {label}", _PINK)
+        agreed = alignment == "agree"
+        if verdict == "upheld":
+            color = _PINK if item.get("severity") == "high" else 0xFFB084
+            return ("▲ Agreed · Upheld" if agreed else "▲ Upheld", color)
+        if verdict == "refuted":
+            return ("✓ Agreed · Refuted" if agreed else "✓ Refuted", _MINT)
+        if verdict == "amended":
+            return ("✎ Agreed · Amended" if agreed else "✎ Amended", 0xFFDC76)
+        if verdict == "unproven":
+            return ("? Unproven", _MUTED)
+        return ("○ Out of scope", _MUTED)
+    return default
+
+
 def effect(item: Fields) -> str:
     chosen = item.get("effect", "auto")
     if chosen != "auto":
         return str(chosen)
+    if item.get("category") == "run":
+        return _run_effect(item)
     text = item["body"]
     for name, tokens in (
         ("confetti", ("🎉", "🥳", "🎊")),
@@ -255,10 +336,7 @@ class View:
             badge_text, color = _LANES[lane]
             if lane == "run":
                 right = False
-                badge_text = {"claim": "◆ Claim", "verdict": "✓ Verdict"}.get(
-                    item["kind"], badge_text
-                )
-                color = {"claim": 0xFFB084, "verdict": _MINT}.get(item["kind"], color)
+                badge_text, color = _run_badge(item, (badge_text, color))
                 suffix = _safe(item["run_id"][-8:])
                 label = _clip(f"{badge_text} · {suffix} · {sender}", maximum - 16)
             else:
