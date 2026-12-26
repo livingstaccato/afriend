@@ -469,6 +469,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         from ..chat.diagnostics import display, inspect
         from .chat import _state_home
 
+        # Chat does not depend on what reviews may use, so look for every host,
+        # including the ones the survey skipped. This finds files, runs none.
+        chat_hosts = [name for name in NOTICE_HOSTS if execresolve.safe_which(name)]
+        chat_info["hosts_on_path"] = chat_hosts
         receivers = inspect(_state_home(), chat_hosts)
         chat_info["receivers"] = receivers
 
@@ -519,8 +523,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         non_tcp = f" non_tcp={network['non_tcp']}" if network["non_tcp"] else ""
         print(f"network: egress={network['egress']}{non_tcp} ports={ports}{extra}")
         if chat_sqlite:
+            label = "on PATH" if getattr(args, "chat", False) else "found"
             print(
-                f"chat: SQLite detected, hosts on PATH: {', '.join(chat_hosts) or 'none'}"
+                f"chat: SQLite detected, hosts {label}: {', '.join(chat_hosts) or 'none'}"
                 " | inspect with afriend doctor --chat"
                 " | check delivery with afriend chat checkin --session ID"
             )

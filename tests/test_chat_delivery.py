@@ -330,6 +330,20 @@ def test_doctor_checks_chat_without_loading_or_creating_the_store(monkeypatch, c
     assert not (tmp_path / "state/afriend/chat").exists()
 
 
+def test_doctor_chat_lists_a_host_the_review_policy_blocks(monkeypatch, capsys, tmp_path):
+    """Chat works with agy whatever reviews may use. Finding it runs nothing."""
+    from test_host_neutral import _doctor
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    _, payload = _doctor(monkeypatch, capsys, "codex", also_ready=("agy",), chat=True)
+    assert payload["chat"]["hosts_on_path"] == ["codex", "agy"]
+    assert [row["host"] for row in payload["chat"]["receivers"]] == ["codex", "agy"]
+    (agy,) = [row for row in payload["friends"] if row["name"] == "agy"]
+    assert agy["state"] == "policy-blocked"
+    _, brief = _doctor(monkeypatch, capsys, "codex", also_ready=("agy",), json_output=False)
+    assert "hosts found: codex |" in brief and "hosts on PATH" not in brief
+
+
 def test_chat_eval_defaults_to_a_saved_transcript(tmp_path):
     root = Path(__file__).resolve().parents[1] / "evals/chat"
     env = dict(os.environ, PATH="", XDG_STATE_HOME=str(tmp_path), PYTHONIOENCODING="utf-8")

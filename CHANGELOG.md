@@ -57,6 +57,11 @@ is not on `PATH`, its registration stays in `config.toml`. Setup now reports
 `left behind` instead of `unavailable`, with the file and the command to run.
 It still exits `1`.
 
+**`doctor --chat` lists every chat host on `PATH`.** It left out a host that
+reviews may not use, such as Antigravity without an external-tools grant or a
+disabled provider, although chat works with it. Plain `afriend doctor` still
+does not look for those, and now says `hosts found` instead of `hosts on PATH`.
+
 **`--require-friends N` exits `12` when nobody answers.** That run exited
 `1`, although the help promises `12` for fewer than N answers. Without the
 flag it still exits `1`. A run that hits a limit still exits `11`, but its
