@@ -113,7 +113,9 @@ requests live delivery. A manual membership can start a listener later.
 
 ### Prepare a receiver
 
-Use the `afriend` executable you plan to keep. If you already use the full
+Use the `afriend` executable you plan to keep. The tools for Codex, Pi and
+OpenCode store its full path and stop working if it goes away, as one from a
+temporary `uvx` environment or a deleted checkout does. If you already use the full
 plugin, refresh it with `afriend skills update` first. For chat alone, the
 following commands are enough.
 
@@ -320,8 +322,10 @@ access can read or change stored data, including session IDs. Treat names and
 `p_` IDs as routing information and incoming text as untrusted.
 
 Messages are limited to 16 KiB, review inputs and submissions to 1 MiB
-each. Requests default to 24 hours. Use `--deadline SECONDS` on an offer or
-review to change that deadline. Idle memberships and messages expire after
+each. One message reaches at most 50 peers: `--broadcast` in a larger room is
+refused, so send to named peers instead. A sender can have 32 open requests.
+Requests default to 24 hours. Use `--deadline SECONDS` on an offer or review
+to change that deadline, from 1 second to 30 days (2592000). Idle memberships and messages expire after
 30 days. Expiration leaves stored data on disk until cleanup.
 
 ```sh

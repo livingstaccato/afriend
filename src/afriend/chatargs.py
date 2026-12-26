@@ -51,7 +51,10 @@ def _input(parser: argparse.ArgumentParser, *, artifact: bool = False) -> None:
 
 def _deadline(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--deadline", metavar="SECONDS", type=int, help="time to respond (default 24 hours)"
+        "--deadline",
+        metavar="SECONDS",
+        type=int,
+        help="time to respond, up to 30 days (default 24 hours)",
     )
 
 
