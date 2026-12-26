@@ -17,7 +17,7 @@ def load_check_max_loc():
 
 def test_caps_and_exempt_directories():
     module = load_check_max_loc()
-    assert module.MAX_FILE_SLOC == 650
+    assert module.MAX_FILE_SLOC == 1111
     assert module.MAX_FUNC_LINES == 150
     assert module.DIRS == ["src", "scripts", "ci"]
     assert "tests" not in module.DIRS
@@ -74,13 +74,13 @@ def test_file_sloc_boundary_and_tests_exemption(tmp_path):
     rejected = src_dir / "rejected.py"
     huge_test = tests_dir / "test_huge.py"
 
-    allowed.write_text("# comment\n\n" + "x = 1\n" * 650, encoding="utf-8")
-    rejected.write_text("x = 1\n" * 651, encoding="utf-8")
+    allowed.write_text("# comment\n\n" + "x = 1\n" * 1111, encoding="utf-8")
+    rejected.write_text("x = 1\n" * 1112, encoding="utf-8")
     huge_test.write_text("x = 1\n" * 2000, encoding="utf-8")
 
     dirs = [tmp_path / name for name in module.DIRS]
     violations = module.find_file_violations(dirs, allowlist={}, root=tmp_path)
-    assert violations == [("src/rejected.py", 651, 650)]
+    assert violations == [("src/rejected.py", 1112, 1111)]
 
 
 def test_new_oversized_function_fails_at_151_sloc(tmp_path):

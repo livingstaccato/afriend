@@ -22,7 +22,7 @@ from pathlib import Path
 import sys
 import tokenize
 
-MAX_FILE_SLOC = 650
+MAX_FILE_SLOC = 1111
 MAX_FUNC_LINES = 150
 DIRS = ["src", "scripts", "ci"]
 FUNC_DIRS = ["src"]

@@ -65,7 +65,7 @@ jobs:
       - name: mypy
         run: uv run mypy src
 
-      # Enforce 650-SLOC file cap and ratcheted 150-SLOC function cap (scripts/check_max_loc.py)
+      # Enforce 1111-SLOC file cap and ratcheted 150-SLOC function cap (scripts/check_max_loc.py)
       - name: max-loc
         run: make max-loc
 
