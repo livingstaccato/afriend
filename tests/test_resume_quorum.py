@@ -62,7 +62,7 @@ def test_a_zero_success_extraction_checkpoint_does_not_fail_open(tmp_path):
 
     resumed = _resume(tmp_path)
 
-    assert resumed.returncode == 1, resumed.stderr
+    assert resumed.returncode == 12, resumed.stderr
     assert _run_json(tmp_path)["successful_friend_ids"] == []
 
 

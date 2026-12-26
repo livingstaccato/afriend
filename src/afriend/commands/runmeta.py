@@ -461,13 +461,17 @@ def finish_run(
 
     detail = runtime_error or auth_abort
     advice = stopadvice.for_run(meta) if outcome.ceiling_hit is not None else None
+    shortfall = (
+        f"only {succeeded_friends} of {args.require_friends} required friends "
+        "produced a usable answer"
+    )
     if detail is None and advice is not None:
         detail = f"{outcome.ceiling_hit} -- {advice[0].lower()}{advice[1:]}"
+        if quorum_failed:
+            # A higher limit does not bring back a friend that failed.
+            detail += f"; {shortfall}"
     elif quorum_failed and outcome.exit_code == 12:
-        detail = (
-            f"only {succeeded_friends} of {args.require_friends} required friends "
-            "produced a usable answer"
-        )
+        detail = shortfall
     elif (
         detail is None
         and outcome.ceiling_hit is None

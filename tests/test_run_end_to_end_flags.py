@@ -550,6 +550,41 @@ def test_require_friends_fails_a_run_below_quorum(tmp_path):
     assert "only 1 of 2 required friends" in result.stderr
 
 
+def test_require_friends_fails_a_run_nobody_answered(tmp_path):
+    """Zero is fewer than N too: this exited 1, so a wrapper watching for the
+    documented 12 missed the worst shortfall."""
+    friends = ("--friend", "fake:crash", "--friend", "fake:crash")
+
+    result = run_af(tmp_path, _artifact(tmp_path), *friends, "--require-friends", "2")
+    assert result.returncode == 12, result.stderr
+    assert "only 0 of 2 required friends" in result.stderr
+
+
+def test_a_run_nobody_answered_is_incomplete_without_a_required_count(tmp_path):
+    result = run_af(tmp_path, _artifact(tmp_path), "--friend", "fake:crash")
+    assert result.returncode == 1, result.stderr
+
+
+def test_a_ceiling_outranks_the_quorum_but_names_the_shortfall(tmp_path):
+    """Raising the limit alone would pay again for the same missing friend."""
+    result = run_af(
+        tmp_path,
+        _artifact(tmp_path),
+        "--friend",
+        "fake:good",
+        "--friend",
+        "fake:crash",
+        "--require-friends",
+        "2",
+        "--max-loop-iterations",
+        "1",
+        mode="loop",
+    )
+    assert result.returncode == 11, result.stderr
+    assert "higher `--max-loop-iterations` than 1" in result.stderr
+    assert "only 1 of 2 required friends" in result.stderr
+
+
 def test_require_friends_passes_a_run_at_or_above_quorum(tmp_path):
     result = run_af(
         tmp_path,

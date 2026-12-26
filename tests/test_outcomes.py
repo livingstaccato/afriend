@@ -255,6 +255,19 @@ def test_overlapping_facts_follow_the_documented_precedence(facts, reason):
     assert outcome(**facts).stop_reason == reason
 
 
+@pytest.mark.parametrize(
+    ("facts", "exit_code"),
+    [
+        ({}, 12),
+        ({"any_success": False}, 12),
+        ({"any_success": False, "auth_abort": True}, 1),
+        ({"any_success": False, "budget_reason": "max-calls"}, 11),
+    ],
+)
+def test_a_missed_quorum_exits_12_below_a_ceiling_or_a_failed_login(facts, exit_code):
+    assert outcome(quorum_failed=True, **facts).exit_code == exit_code
+
+
 def test_completed_loop_is_not_reclassified_as_exhausted():
     got = outcome(mode="loop", converged=True, loop_exhausted=True)
     assert got.stop_reason == StopReason.COMPLETED

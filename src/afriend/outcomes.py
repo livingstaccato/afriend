@@ -411,11 +411,10 @@ def terminal_outcome(
         )
     elif auth_abort:
         reason, exit_code, ceiling = StopReason.AUTH_ABORT, 1, None
-    elif not any_success:
-        reason, exit_code, ceiling = StopReason.INCOMPLETE, 1, None
     elif quorum_failed:
+        # Before `any_success`: nobody answering is also fewer than N.
         reason, exit_code, ceiling = StopReason.INCOMPLETE, 12, None
-    elif unresolved:
+    elif not any_success or unresolved:
         reason, exit_code, ceiling = StopReason.INCOMPLETE, 1, None
     elif mode == "gate" and blocker_tuple:
         reason, exit_code, ceiling = StopReason.GATE_BLOCKED, 1, None

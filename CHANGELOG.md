@@ -42,6 +42,11 @@ Processes under the same account can still read the local store directly.
 - Session IDs that peers saw before the upgrade still work. Leave and join
   again to replace yours.
 
+**`--require-friends N` exits `12` when nobody answers.** That run exited
+`1`, although the help promises `12` for fewer than N answers. Without the
+flag it still exits `1`. A run that hits a limit still exits `11`, but its
+message now also says when too few required friends answered.
+
 **A chat join key must be hard to guess.** Repeating a join with the same key
 and arguments returns the member's session ID, so a lost reply can be
 recovered. The documented example used `author-1`, which any peer could

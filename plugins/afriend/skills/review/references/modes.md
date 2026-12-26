@@ -738,16 +738,19 @@ every command in this build:
 | Code | Meaning | Reachable today via |
 |---|---|---|
 | `0` | success | a run that reached terminal states with nothing blocked; `afriend doctor [--profile NAME] [--mode MODE]` when `afriend run` with those flags here would resolve a roster |
-| `1` | gate blocked, or run incomplete | every dispatched friend failed; a `crossexam` that left claims undecided or lost a required friend mid-round; a `crossexam` or `gate` whose critique round had an independent friend fail or no independent friend answer, even with no claims raised; or a `gate` with claims still needing a resolution |
+| `1` | gate blocked, or run incomplete | every dispatched friend failed (`12` instead with `--require-friends`); a `crossexam` that left claims undecided or lost a required friend mid-round; a `crossexam` or `gate` whose critique round had an independent friend fail or no independent friend answer, even with no claims raised; or a `gate` with claims still needing a resolution |
 | `2` | usage/config error | `afriend doctor` when a plain `afriend run` would refuse its roster as a usage or authority error (for example a roster naming an ungranted `uncontrolled` provider); a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
 | `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when a plain `afriend run` would find no usable friend in its effective roster |
 | `10` | needs orchestrator | `--merge orchestrator` halting for merge adjudication; resume with `afriend run --resume` |
 | `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations`; final, so start a new run with a higher value of that flag rather than `--resume` |
-| `12` | below quorum | `--require-friends N` set, and fewer than `N` friends produced a usable answer this run |
+| `12` | below quorum | `--require-friends N` set, and fewer than `N` friends, or none, produced a usable answer this run |
 
 A ceiling outranks every outcome below it, quorum included: a truncated run
 has not evaluated anything, so a CI wrapper can treat `11` as "retry" and `1`
-as "block" without ambiguity. Quorum in turn outranks `gate` and `crossexam`
+as "block" without ambiguity. When such a run also missed its quorum, the stop
+message says how many required friends answered: a higher limit alone does not
+bring back a friend that failed. A run stopped by a failed login exits `1`
+whatever the quorum, because logging in is the fix. Quorum in turn outranks `gate` and `crossexam`
 completeness -- a run below the declared floor has not delivered the review
 its exit code would otherwise claim, whatever state the few claims it did
 get are in.

@@ -176,7 +176,7 @@ def test_zero_success_survives_extraction_resume_without_fail_open(tmp_path):
 
     resumed = _resume(tmp_path)
 
-    assert resumed.returncode == 1, resumed.stderr
+    assert resumed.returncode == 12, resumed.stderr
     assert _run_json(tmp_path)["stop_reason"] == "incomplete"
 
 

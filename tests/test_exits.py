@@ -24,7 +24,7 @@ def _outcome(**facts):
     [
         (_outcome(), 0),
         (_outcome(any_success=False), 1),
-        (_outcome(any_success=False, quorum_failed=True), 1),
+        (_outcome(any_success=False, quorum_failed=True), 12),
         (_outcome(abort_signum=15), 143),
         (_outcome(budget_reason="--max-calls reached"), 11),
         (_outcome(quorum_failed=True), 12),
