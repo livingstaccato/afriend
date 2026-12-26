@@ -126,7 +126,7 @@ container:
 
 ```bash
 scripts/run_codex_skill_eval.py build              # refresh the latest Codex
-scripts/run_codex_skill_eval.py login              # once: the eval's own Codex login
+scripts/run_codex_skill_eval.py login              # the eval's own Codex login
 scripts/run_codex_skill_eval.py run --dry-run      # print the plan, call nothing
 scripts/run_codex_skill_eval.py run --runs 2       # all 18 cases, twice each
 scripts/run_codex_skill_eval.py run --tag narrow --runs 1
@@ -201,8 +201,11 @@ a model CLI, uses it, and deletes it before Codex exits.
 
 Exit codes follow the Claude checker, except that an untrusted run exits 2 even
 when another run chose wrongly: a run that escaped its boundary says nothing
-reliable about selection. `run` refuses before any model call while the image
-or the login is missing. Results and each run's event stream are kept under
+reliable about selection. `run` stops before the suite when the image or the
+login is missing, and when Codex cannot answer one small test prompt. That
+prompt is a real call: `codex login status` still passes for a saved login that
+has expired, which happens when the eval goes unused for a long time. Log in
+again when it says so. Results and each run's event stream are kept under
 `--out` (default: a new temp directory). `tests/test_codex_skill_eval.py`
 checks all of this against two real Codex runs and a fake `docker`, with no
 model call.

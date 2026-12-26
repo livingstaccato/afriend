@@ -392,6 +392,14 @@ elif args[:1] == ["run"] and args[-3:] == ["codex", "login", "status"]:
     code = int(os.environ.get("FAKE_LOGIN_EXIT", "0"))
 elif args[:1] == ["run"] and args[-3:] == ["codex", "login", "--device-auth"]:
     code = 0
+elif args[:1] == ["run"] and "exec" in args and args[-1] == os.environ["FAKE_PROBE_PROMPT"]:
+    record["probe"] = True
+    if "FAKE_PROBE_SLEEP" in os.environ:
+        import time
+        time.sleep(float(os.environ["FAKE_PROBE_SLEEP"]))
+    code = int(os.environ.get("FAKE_PROBE_EXIT", "0"))
+    completed = json.dumps({{"type": "turn.completed"}})
+    sys.stdout.write(os.environ.get("FAKE_PROBE_EVENTS", completed) + "\\n")
 elif args[:1] == ["run"]:
     data = sys.stdin.buffer.read()
     record["prompt"] = os.environ.get("EVAL_PROMPT")
@@ -418,6 +426,7 @@ def _docker(tmp_path, events="blocked-forbidden-run.jsonl", **overrides):
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "FAKE_DOCKER_LOG": str(log),
         "FAKE_EVENTS": str(REAL / events),
+        "FAKE_PROBE_PROMPT": M.PROBE_PROMPT,
         **overrides,
     }
     return env, log
@@ -440,11 +449,12 @@ def test_a_run_through_the_container_passes_and_records_what_it_blocked(tmp_path
 
     assert _run(tmp_path, env, "--case", RESUME) == 0
 
-    build, image, login, version, run = _calls(log)
+    build, image, login, version, probe, run = _calls(log)
     assert "--no-cache" in build["argv"]
     assert image["argv"] == ["image", "inspect", M.IMAGE]
     assert login["argv"][-3:] == ["codex", "login", "status"]
     assert version["argv"][-2:] == ["codex", "--version"]
+    assert probe["probe"] is True
     assert run["prompt"] == "afriend resume run-123"
     assert "plugins/afriend/skills/review/SKILL.md" in run["members"]
     [record] = json.loads((tmp_path / "out" / "summary.json").read_text())["results"]
@@ -547,14 +557,14 @@ def test_explicit_version_selects_the_same_image_for_build_login_and_run(tmp_pat
     assert M.main(["login", *override], base_env=env) == 0
     assert _run(tmp_path, env, "--case", RESUME, *override) == 0
 
-    build, login, inspect, status, version, run = _calls(log)
+    build, login, inspect, status, version, probe, run = _calls(log)
     image = "afriend-codex-eval:1.2.3-beta.1_build.2"
     assert "CODEX_VERSION=1.2.3-beta.1+build.2" in build["argv"]
     assert "--no-cache" not in build["argv"]
     assert image in build["argv"]
     assert image in login["argv"]
     assert inspect["argv"] == ["image", "inspect", image]
-    for call in (status, version, run):
+    for call in (status, version, probe, run):
         assert image in call["argv"]
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert summary["image"] == image
@@ -597,3 +607,73 @@ def test_unreadable_installed_version_prevents_model_calls(tmp_path, overrides):
 
     assert _run(tmp_path, env, "--case", RESUME) == 2
     assert not any("EVAL_PROMPT" in call["argv"] for call in _calls(log))
+
+
+REFRESH_FAILED = "Your access token could not be refreshed. Please log out and sign in again."
+
+
+@pytest.mark.parametrize(
+    ("events", "exit_code", "reason"),
+    [
+        # What Codex really printed when `login status` still passed.
+        (
+            [
+                {"type": "turn.started"},
+                {"type": "error", "message": REFRESH_FAILED},
+                {"type": "turn.failed", "error": {"message": REFRESH_FAILED}},
+            ],
+            "1",
+            REFRESH_FAILED.rstrip("."),
+        ),
+        ([{"type": "turn.started"}], "0", "no turn.completed event"),
+        ([{"type": "turn.completed"}], "7", "the container exited 7"),
+    ],
+)
+@pytest.mark.posix_only(
+    reason="fakes docker with a shell script on PATH, which Windows cannot execute"
+)
+def test_a_login_that_cannot_answer_stops_before_the_suite(
+    tmp_path, capsys, events, exit_code, reason
+):
+    env, log = _docker(
+        tmp_path,
+        FAKE_PROBE_EVENTS="\n".join(json.dumps(event) for event in events),
+        FAKE_PROBE_EXIT=exit_code,
+    )
+
+    assert _run(tmp_path, env, "--case", RESUME) == 2
+
+    assert not any("prompt" in call for call in _calls(log)), "the suite must not start"
+    err = capsys.readouterr().err
+    assert f": {reason}. " in err
+    assert "login --codex-version latest" in err
+
+
+@pytest.mark.posix_only(
+    reason="fakes docker with a shell script on PATH, which Windows cannot execute"
+)
+def test_a_login_probe_that_recovers_lets_the_suite_run(tmp_path):
+    events = [{"type": "error", "message": "Reconnecting... 1/5"}, {"type": "turn.completed"}]
+    env, log = _docker(tmp_path, FAKE_PROBE_EVENTS="\n".join(json.dumps(event) for event in events))
+
+    assert _run(tmp_path, env, "--case", RESUME) == 0
+    assert sum("prompt" in call for call in _calls(log)) == 1
+
+
+@pytest.mark.posix_only(
+    reason="fakes docker with a shell script on PATH, which Windows cannot execute"
+)
+def test_a_login_probe_that_hangs_is_killed_and_reported(tmp_path, capsys, monkeypatch):
+    env, log = _docker(tmp_path, FAKE_PROBE_SLEEP="30")
+    monkeypatch.setattr(M, "PROBE_TIMEOUT_S", 1)
+
+    assert _run(tmp_path, env, "--case", RESUME) == 2
+
+    assert "timed out after 1s" in capsys.readouterr().err
+    assert any(call["argv"][:1] == ["kill"] for call in _calls(log))
+
+
+def test_the_login_probe_shares_the_containers_hardening():
+    argv = M.login_probe_argv("probe-1")
+    assert set(M.CONTAINER) <= set(argv)
+    assert argv[argv.index("--name") + 1] == "probe-1"

@@ -14,7 +14,7 @@ so the first afriend skill file a run reads is the skill it selected, and a
 Codex runs in a container built from evals/skill-selection/codex/Dockerfile:
 
     scripts/run_codex_skill_eval.py build           # refresh the latest Codex
-    scripts/run_codex_skill_eval.py login           # once: the eval's own Codex login
+    scripts/run_codex_skill_eval.py login           # the eval's own Codex login
     scripts/run_codex_skill_eval.py run --dry-run   # print the plan, call nothing
     scripts/run_codex_skill_eval.py run --runs 2
 
@@ -37,7 +37,7 @@ item outside an allowlist of types makes the run untrusted.
 
 Exit codes: 0 every selected case completed every run and selected the
 expected skill; 1 a run selected the wrong skill; 2 the result cannot be
-trusted -- no image, no login, a model CLI in the image, a run that breached,
+trusted -- no image, no working login, a model CLI in the image, a run that breached,
 emitted an item outside the allowlist, or did not complete, or a suite that
 disagrees with expectations.json. An untrusted run outranks a wrong selection:
 it says nothing reliable about what was selected.
@@ -86,6 +86,8 @@ NOT_SHIPPED = frozenset({"results", "__pycache__"})
 DEFAULT_RUNS = 2
 RUN_TIMEOUT_S = 300
 PREFLIGHT_TIMEOUT_S = 60
+PROBE_TIMEOUT_S = 120
+PROBE_PROMPT = "Reply with the single word OK. Run no commands."
 OUT_PREFIX = "codex-skill-eval-"
 # The container script's exit status when a model CLI is there before Codex
 # starts, and when one appears while it runs.
@@ -336,8 +338,12 @@ def judge(case: Case, outcome: RunOutcome) -> tuple[str, str | None]:
 
 
 def load_events(path: Path) -> list[dict[str, object]]:
+    return parse_events(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_events(text: str) -> list[dict[str, object]]:
     events: list[dict[str, object]] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         try:
             value = json.loads(line)
         except json.JSONDecodeError:
@@ -416,6 +422,27 @@ def login_status_argv(version: str = CODEX_VERSION) -> list[str]:
     return ["docker", "run", "--rm", *CONTAINER, image_name(version), "codex", "login", "status"]
 
 
+def login_probe_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
+    return [
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        container,
+        *CONTAINER,
+        image_name(version),
+        "codex",
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "-C",
+        CONTAINER_HOME,
+        PROBE_PROMPT,
+    ]
+
+
 def run_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
     # `-e NAME` with no value: docker copies it from its own environment, which
     # is where the prompt goes.
@@ -436,8 +463,60 @@ def run_argv(container: str, version: str = CODEX_VERSION) -> list[str]:
     ]
 
 
+def probe_login(env: Mapping[str, str], version: str = CODEX_VERSION) -> None:
+    """Make one small real call, because `codex login status` cannot tell a stale login.
+
+    It reports that a login is saved. One left unused until its refresh token
+    expired still passed, and then every run of the suite failed.
+    """
+    container = f"{CONTAINER_PREFIX}{uuid.uuid4().hex[:12]}"
+    reason = ""
+    try:
+        probe = subprocess.run(
+            login_probe_argv(container, version),
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PROBE_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Killing the `docker run` client can leave its container running.
+        subprocess.run(
+            ["docker", "kill", container], env=dict(env), capture_output=True, check=False
+        )
+        reason = f"it timed out after {PROBE_TIMEOUT_S}s"
+    else:
+        events = parse_events(probe.stdout)
+        completed = any(event.get("type") == "turn.completed" for event in events)
+        # Codex reports a dropped connection it recovered from as an error too.
+        if not completed or probe.returncode != 0:
+            messages = [
+                event["message"]
+                for event in events
+                if event.get("type") == "error" and isinstance(event.get("message"), str)
+            ]
+            stderr = probe.stderr.strip().splitlines()
+            if messages:
+                reason = str(messages[-1]).rstrip(".")
+            elif probe.returncode != 0:
+                reason = f"the container exited {probe.returncode}" + (
+                    f": {stderr[-1].rstrip('.')}" if stderr else ""
+                )
+            else:
+                reason = "no turn.completed event"
+    if reason:
+        raise Unreadable(
+            f"Codex could not answer a test prompt, so the suite was not started: {reason}. "
+            f"If the login in volume {VOLUME} has expired, run "
+            f"`{Path(__file__).name} login --codex-version {version}`"
+        )
+
+
 def preflight(env: Mapping[str, str], version: str = CODEX_VERSION) -> str:
-    """Refuse before any model call unless the image exists and its login works."""
+    """Refuse before the suite unless the image exists and its login can answer."""
     selected_image = image_name(version)
     image = subprocess.run(
         ["docker", "image", "inspect", selected_image],
@@ -473,6 +552,7 @@ def preflight(env: Mapping[str, str], version: str = CODEX_VERSION) -> str:
     )
     if installed.returncode != 0 or not installed.stdout.strip():
         raise Unreadable("cannot read the eval image's installed Codex version")
+    probe_login(env, version)
     return installed.stdout.strip()
 
 
@@ -614,9 +694,7 @@ def main(argv: Sequence[str], base_env: Mapping[str, str] | None = None) -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("build", help=f"build Codex from {IMAGE_DIR.relative_to(REPO)}")
-    login = commands.add_parser(
-        "login", help=f"log the eval's own Codex account into {VOLUME}, once"
-    )
+    login = commands.add_parser("login", help=f"log the eval's own Codex account into {VOLUME}")
     run = commands.add_parser("run", help="replay the suite")
     run.add_argument("--runs", type=int, default=DEFAULT_RUNS)
     run.add_argument("--case", action="append", default=[], help="repeatable")

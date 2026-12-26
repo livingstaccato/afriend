@@ -103,11 +103,11 @@ eval-claude: ## Live eval: which skill Claude Code selects, asserted per run
 	python3 scripts/check_eval_skill_selection.py evals/skill-selection/results/claude
 
 # Codex runs in a container holding no other model CLI, logged in to its own
-# account: build and log in once, then run eval-codex.
+# account: build, log in, then run eval-codex. Log in again if it expires.
 eval-codex-build: ## Build the Codex eval image (once per Codex version)
 	python3 scripts/run_codex_skill_eval.py build
 
-eval-codex-login: ## Log the Codex eval's own account in (once)
+eval-codex-login: ## Log the Codex eval's own account in
 	python3 scripts/run_codex_skill_eval.py login
 
 eval-codex: ## Live eval: which skill Codex selects, in its container
