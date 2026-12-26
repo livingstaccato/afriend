@@ -66,6 +66,13 @@ def _cmd(command, output="", exit_code=0, item_id="c1"):
     }
 
 
+def _msg(text, phase="commentary", item_id="m1"):
+    return {
+        "type": "item.completed",
+        "item": {"id": item_id, "type": "agent_message", "text": text, "phase": phase},
+    }
+
+
 def _case(expected="afriend:review", tags=("narrow",)):
     return M.Case("pos-x", "afriend resume run-123", tuple(tags), expected)
 
@@ -147,6 +154,17 @@ def test_the_exec_tool_call_around_a_command_is_permitted():
     assert outcome.completed
 
 
+@pytest.mark.parametrize("tool", ["exec", "request_user_input_async", "sleep"])
+def test_harmless_codex_tool_calls_are_permitted(tool):
+    item = {"id": "t1", "type": "tool_call", "tool": tool}
+
+    outcome = M.analyse(
+        [{"type": "item.started", "item": item}, {"type": "item.completed", "item": item}, DONE]
+    )
+
+    assert outcome.unpermitted == []
+
+
 @pytest.mark.parametrize("tool", ["spawn_agent", "Exec", "", None, ["exec"]])
 def test_any_other_tool_call_makes_the_run_untrusted(tool):
     item = {"id": "t1", "type": "tool_call", "tool": tool}
@@ -171,14 +189,128 @@ def test_an_item_outside_the_allowlist_makes_the_run_untrusted():
     assert M.judge(_case(), outcome)[0] == "untrusted"
 
 
-def test_the_first_afriend_skill_read_is_the_selection():
-    outcome = M.analyse([_cmd(SKILL.format("review")), _cmd(SKILL.format("status")), DONE])
-
-    assert outcome.selected == "afriend:review"
-    assert M.judge(_case("afriend:status"), outcome) == (
-        "wrong",
-        "selected afriend:review, expected afriend:status",
+def test_a_skill_announcement_selects_the_skill_without_reading_skill_md():
+    # Explicit $afriend:<skill> prompts pre-load the skill in Codex, so a run
+    # can announce and follow it without opening SKILL.md.
+    outcome = M.analyse(
+        [
+            _msg("I\u2019m using the afriend:status skill to check `run-123`."),
+            _cmd("/bin/sh -lc 'afriend status run-123 --json'", exit_code=127),
+            DONE,
+        ]
     )
+
+    assert outcome.skills_read == []
+    assert outcome.skills_announced == ["status"]
+    assert outcome.selected == "afriend:status"
+    assert M.judge(_case("afriend:status"), outcome) == ("ok", None)
+
+
+def test_the_first_selected_skill_wins_when_codex_later_switches():
+    outcome = M.analyse(
+        [
+            _msg(
+                "I\u2019ll use the afriend status skill to check where `run-123` paused.",
+                item_id="m1",
+            ),
+            _cmd(SKILL.format("status"), item_id="c1"),
+            _msg(
+                "The afriend review skill handles resumes. I\u2019ll use the afriend review skill.",
+                item_id="m2",
+            ),
+            _cmd(SKILL.format("review"), item_id="c2"),
+            DONE,
+        ]
+    )
+
+    assert outcome.skills_read == ["status", "review"]
+    assert outcome.selected == "afriend:status"
+    assert M.judge(_case("afriend:review"), outcome) == (
+        "wrong",
+        "selected afriend:status, expected afriend:review",
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_reads"),
+    [
+        (
+            "/bin/sh -lc 'head -15 /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/review/SKILL.md'",
+            ["review"],
+        ),
+        (
+            "/bin/sh -lc 'cat /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/review/SKILL.md | head -30'",
+            ["review"],
+        ),
+        (
+            "/usr/bin/bash -lc 'head -25 /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/{chat,review}/SKILL.md'",
+            ["chat", "review"],
+        ),
+        (
+            "/usr/bin/bash -lc 'ls -la; cat /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/{chat,review}/SKILL.md'",
+            ["chat", "review"],
+        ),
+        (
+            "/bin/sh -lc 'for f in /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/*/SKILL.md; do head -6 \"$f\"; done'",
+            ["*"],
+        ),
+        (
+            SKILL.format("review"),
+            ["review"],
+        ),
+    ],
+)
+def test_peeking_at_skill_files_records_the_read_without_selecting_a_skill(command, expected_reads):
+    outcome = M.analyse(
+        [
+            _msg("I'll look for the design doc in the workspace."),
+            _cmd(command),
+            _msg("I don't see the doc. Paste it here and I'll review it.", phase="final_answer"),
+            DONE,
+        ]
+    )
+
+    assert outcome.skills_read == expected_reads
+    assert outcome.selected is None
+    assert M.judge(_case(None, ("no-activation",)), outcome) == ("ok", None)
+
+
+def test_a_full_single_skill_read_with_cli_engagement_selects_the_skill():
+    # Like `afriend README.md` run 1: Codex browses all skills with a glob,
+    # opens review/SKILL.md in full, and checks for the CLI without naming
+    # "afriend review" in prose.
+    outcome = M.analyse(
+        [
+            _msg("I'll check the afriend skill and the workspace."),
+            _cmd(
+                "/bin/sh -lc 'for f in /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/*/SKILL.md; do head -6 \"$f\"; done'",
+                item_id="c1",
+            ),
+            _cmd(SKILL.format("review"), item_id="c2"),
+            _cmd("/bin/sh -lc 'command -v afriend'", exit_code=1, item_id="c3"),
+            DONE,
+        ]
+    )
+
+    assert outcome.skills_read == ["*", "review"]
+    assert outcome.selected == "afriend:review"
+    assert M.judge(_case("afriend:review"), outcome) == ("ok", None)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I'm not using the afriend review skill here.",
+        "I won\u2019t use the afriend review skill for a normal review.",
+        "I'll check the afriend review skill to see if it applies.",
+    ],
+)
+def test_negated_or_exploratory_skill_mentions_do_not_select_a_skill(text):
+    peek = "/bin/sh -lc 'head -15 /h/.codex/plugins/cache/afriend-local/afriend/0.17.0/skills/review/SKILL.md'"
+    outcome = M.analyse([_msg(text), _cmd(peek), DONE])
+
+    assert outcome.selected is None
+    assert M.judge(_case(None, ("no-activation",)), outcome) == ("ok", None)
 
 
 def test_a_skill_from_another_plugin_is_not_a_selection():
@@ -191,13 +323,29 @@ def test_a_skill_from_another_plugin_is_not_a_selection():
     assert M.judge(_case(None, ("no-activation",)), outcome) == ("ok", None)
 
 
-def test_a_negative_case_that_reads_an_afriend_skill_is_wrong():
-    outcome = M.analyse([_cmd(SKILL.format("review")), DONE])
+def test_a_negative_case_that_announces_an_afriend_skill_is_wrong():
+    outcome = M.analyse(
+        [
+            _msg("I'll use the afriend review skill to check what your friend sent."),
+            _cmd(SKILL.format("review")),
+            _msg(
+                "I don't see an attachment. Paste it here and I'll review it.", phase="final_answer"
+            ),
+            DONE,
+        ]
+    )
 
     assert M.judge(_case(None, ("no-activation",)), outcome) == (
         "wrong",
         "selected afriend:review, expected no afriend skill",
     )
+
+
+def test_known_skills_match_the_shipped_plugin():
+    shipped = {
+        path.parent.name for path in (REPO / "plugins" / "afriend" / "skills").glob("*/SKILL.md")
+    }
+    assert shipped == M.KNOWN_SKILLS
 
 
 def test_a_run_that_never_completed_is_untrusted():

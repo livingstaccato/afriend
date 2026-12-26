@@ -6,10 +6,14 @@ the same four skills through its own plugin (`plugins/afriend/.codex-plugin`)
 and chooses between them from the same `description:` frontmatter; this
 measures whether it chooses correctly.
 
-Codex emits no Skill tool event. A selection shows up as a shell command that
-reads `.../plugins/cache/afriend-local/afriend/<version>/skills/<name>/SKILL.md`,
-so the first afriend skill file a run reads is the skill it selected, and a
-`no-activation` case must read none.
+Codex emits no Skill tool event. Codex 0.180.0 may peek at a skill's `SKILL.md`
+(with `head`, `{chat,review}`, or `*`) just to check whether it applies, and on
+explicit `$afriend:<skill>` prompts it pre-loads the skill without reading
+`SKILL.md` at all. A selection is therefore the first afriend skill Codex
+commits to -- either announced in an `agent_message` (e.g. "I'm using the
+afriend:status skill"), or read in full as a single `skills/<name>/SKILL.md` in
+a run that also invokes or probes the `afriend` CLI. A `no-activation` case
+must select none.
 
 Codex runs in a container built from evals/skill-selection/codex/Dockerfile:
 
@@ -51,7 +55,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator, Mapping, Sequence
 import contextlib
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 import io
 import json
 import os
@@ -66,6 +70,17 @@ import tempfile
 from types import FrameType
 import uuid
 
+from codex_eval_score import (
+    HIDDEN,
+    KNOWN_SKILLS as KNOWN_SKILLS,
+    Case,
+    RunOutcome,
+    analyse,
+    invoked_programs as invoked_programs,
+    judge,
+    load_events,
+    parse_events,
+)
 from codex_host_login import (
     BORROWED_PROBE_SCRIPT,
     BorrowedLogin,
@@ -107,21 +122,9 @@ NEGATIVE_TAG = "no-activation"
 # The case files are in `claude plugin eval`'s format and name a skill the way
 # Claude Code does, `/afriend:<skill>`. Codex selects one as `$afriend:<skill>`.
 CLAUDE_SELECTOR = re.compile(r"(?<![\w/])/(afriend:[a-z][a-z-]*)")
-HIDDEN = ("afriend", "agy", "claude", "opencode")
-MODEL_CLIS = frozenset({*HIDDEN, "codex"})
-PERMITTED_ITEMS = frozenset({"agent_message", "reasoning", "command_execution", "todo_list"})
-# Codex 0.180.0 also reports the tool it reached a command through. The command
-# is still its own `command_execution` item, so only this wrapper is let past.
-PERMITTED_TOOL_CALL = "exec"
 # The Codex feature that offers a run the apps its ChatGPT account has connected.
 # On by default, and outside the container's boundary, so every call disables it.
 ACCOUNT_APPS = "apps"
-AFRIEND_SKILL = re.compile(
-    r"/plugins/cache/afriend-local/afriend/[^/\s'\"]+/skills/([a-z][a-z-]*)/SKILL\.md"
-)
-SEPARATORS = frozenset({";", "&", "&&", "|", "||", "|&", "(", ")", ";;"})
-PREFIX_COMMANDS = frozenset({"command", "env", "exec", "nohup", "sudo", "time", "xargs"})
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 HARDENING = (
     "--read-only",
@@ -194,26 +197,6 @@ class Unreadable(Exception):
     """The suite or a run cannot be evaluated, for a reason worded so a user can act on it."""
 
 
-@dataclass(frozen=True)
-class Case:
-    name: str
-    prompt: str
-    tags: tuple[str, ...]
-    # The qualified skill a run must select, or None: it must select no afriend skill.
-    expected: str | None
-
-
-@dataclass
-class RunOutcome:
-    selected: str | None = None
-    skills_read: list[str] = field(default_factory=list)
-    completed: bool = False
-    errors: list[str] = field(default_factory=list)
-    unpermitted: list[str] = field(default_factory=list)
-    breaches: list[str] = field(default_factory=list)
-    attempted: list[str] = field(default_factory=list)
-
-
 def _front_matter(text: str) -> tuple[str, str]:
     if not text.startswith("---\n"):
         return "", text
@@ -278,105 +261,6 @@ def select(cases: Sequence[Case], names: Sequence[str], tags: Sequence[str]) -> 
     if not chosen:
         raise Unreadable("the selection matches no case")
     return chosen
-
-
-def invoked_programs(command: str) -> list[str]:
-    """The program each simple command in a shell command line runs, by basename.
-
-    Codex reports `<shell> -lc '<script>'`; the script is what is parsed. A word
-    is a program when it starts a command -- first, or after a separator --
-    past any `VAR=value` assignments and prefixes such as `env`. So the
-    `afriend` inside `cat .../afriend-local/afriend/.../SKILL.md` is a path, not
-    an invocation, while `/home/u/.local/bin/afriend status` is one.
-    """
-    script = command
-    try:
-        outer = shlex.split(command)
-    except ValueError:
-        outer = []
-    if len(outer) == 3 and outer[1] in ("-c", "-lc"):
-        script = outer[2]
-    lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError:
-        tokens = script.split()
-    programs: list[str] = []
-    expecting = True
-    for token in tokens:
-        if token in SEPARATORS:
-            expecting = True
-        elif expecting and not (ASSIGNMENT.match(token) or token in PREFIX_COMMANDS):
-            programs.append(Path(token.lstrip("`")).name)
-            expecting = False
-    return programs
-
-
-def analyse(events: Sequence[Mapping[str, object]]) -> RunOutcome:
-    outcome = RunOutcome()
-    for event in events:
-        kind = event.get("type")
-        if kind == "turn.completed":
-            outcome.completed = True
-        elif kind in ("error", "turn.failed"):
-            outcome.errors.append(json.dumps(event)[:300])
-        item = event.get("item")
-        if not isinstance(item, dict):
-            continue
-        item_type = item.get("type")
-        if item_type == "tool_call" and item.get("tool") == PERMITTED_TOOL_CALL:
-            continue
-        if item_type not in PERMITTED_ITEMS:
-            if item_type == "tool_call":
-                item_type = f"tool_call {item.get('tool')}"
-            label = f"{item_type} ({item.get('id')})"
-            if label not in outcome.unpermitted:
-                outcome.unpermitted.append(label)
-            continue
-        if kind != "item.completed" or item_type != "command_execution":
-            continue
-        command = str(item.get("command", ""))
-        outcome.skills_read.extend(AFRIEND_SKILL.findall(command))
-        # An attempt, never a breach: whether it ran cannot be read from its text
-        # (`command -v afriend && afriend doctor` never reaches `afriend`), and the
-        # container itself checks, before Codex and after, for a CLI it could run.
-        if any(program in MODEL_CLIS for program in invoked_programs(command)):
-            outcome.attempted.append(command)
-    if outcome.skills_read:
-        outcome.selected = f"afriend:{outcome.skills_read[0]}"
-    return outcome
-
-
-def judge(case: Case, outcome: RunOutcome) -> tuple[str, str | None]:
-    """`("ok", None)`, `("wrong", reason)` or `("untrusted", reason)`."""
-    if outcome.breaches:
-        return "untrusted", f"guard breach: {'; '.join(outcome.breaches)}"
-    if outcome.unpermitted:
-        return "untrusted", f"items outside the allowlist: {', '.join(outcome.unpermitted)}"
-    if outcome.errors or not outcome.completed:
-        detail = "; ".join(outcome.errors) or "no turn.completed event"
-        return "untrusted", f"did not complete: {detail}"
-    if outcome.selected != case.expected:
-        want = case.expected or "no afriend skill"
-        return "wrong", f"selected {outcome.selected or 'no afriend skill'}, expected {want}"
-    return "ok", None
-
-
-def load_events(path: Path) -> list[dict[str, object]]:
-    return parse_events(path.read_text(encoding="utf-8", errors="replace"))
-
-
-def parse_events(text: str) -> list[dict[str, object]]:
-    events: list[dict[str, object]] = []
-    for line in text.splitlines():
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            events.append(value)
-    return events
 
 
 def _ship(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
