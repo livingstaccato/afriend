@@ -42,6 +42,21 @@ Processes under the same account can still read the local store directly.
 - Session IDs that peers saw before the upgrade still work. Leave and join
   again to replace yours.
 
+**Chat setup follows a relative host folder.** With `CODEX_HOME`,
+`CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`, `PI_CODING_AGENT_DIR` or
+`XDG_CONFIG_HOME` set to a relative path, `chat setup` reported `installed`
+but wrote to the default folder, where the host does not look. Codex's chat
+tool went to a third place. Setup now reads the path from the directory you
+run it in, as the hosts do. Files it put in the default folder before stay
+there: run `chat setup --uninstall` with the variable unset to remove them.
+Codex's misplaced entry is in `config.toml` under the same relative path
+below your home directory, and has to be deleted there.
+
+**`chat setup --uninstall` says how to finish without Codex.** When `codex`
+is not on `PATH`, its registration stays in `config.toml`. Setup now reports
+`left behind` instead of `unavailable`, with the file and the command to run.
+It still exits `1`.
+
 **`--require-friends N` exits `12` when nobody answers.** That run exited
 `1`, although the help promises `12` for fewer than N answers. Without the
 flag it still exits `1`. A run that hits a limit still exits `11`, but its

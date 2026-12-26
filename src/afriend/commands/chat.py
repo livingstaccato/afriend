@@ -163,7 +163,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
         args.chat_command == "setup"
         and (args.install or args.repair or args.uninstall)
         and any(
-            row["status"] in ("conflict", "unavailable", "unsupported", "moved", "update plugin")
+            row["status"]
+            in ("conflict", "left behind", "unavailable", "unsupported", "moved", "update plugin")
             or (args.host and row["status"] == "off PATH")
             for row in data["receivers"]
         )

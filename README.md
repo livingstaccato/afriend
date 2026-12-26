@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4752-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-4760-brightgreen)](tests/)
 
 Use **chat** when another session already has the context you need.
 Use **run** for an independent review. You get a ranked report and an

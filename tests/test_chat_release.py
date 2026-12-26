@@ -373,7 +373,7 @@ def no_hosts(tmp_path, monkeypatch, capsys):
         (None, "absent"),
         ('model = "x"\n', "absent"),
         ('[mcp_servers.other]\ncommand = "x"\n', "absent"),
-        ('[mcp_servers.afriend-chat]\ncommand = "x"\n', "unavailable"),
+        ('[mcp_servers.afriend-chat]\ncommand = "x"\n', "left behind"),
         ("mcp_servers = 1\n", "unavailable"),
         ("not toml [", "unavailable"),
     ],
@@ -385,7 +385,7 @@ def test_uninstall_without_codex_fails_only_if_a_registration_may_remain(no_host
         (home / ".codex/config.toml").write_text(config)
     code, rows = run("--uninstall")
     assert rows["codex", "MCP"] == status
-    assert code == int(status == "unavailable")
+    assert code == int(status != "absent")
 
 
 def test_uninstall_removes_only_the_empty_directories_setup_made(no_hosts):
@@ -461,7 +461,7 @@ def test_setup_never_writes_through_a_link_below_the_config_directory(
 @pytest.mark.posix_only(reason="unprivileged symlinks are not portable on Windows")
 @pytest.mark.parametrize(
     ("config", "status"),
-    [('model = "x"\n', "absent"), ('[mcp_servers.afriend-chat]\ncommand = "x"\n', "unavailable")],
+    [('model = "x"\n', "absent"), ('[mcp_servers.afriend-chat]\ncommand = "x"\n', "left behind")],
 )
 def test_a_linked_codex_configuration_is_read(no_hosts, tmp_path, config, status):
     home, run = no_hosts
@@ -470,7 +470,7 @@ def test_a_linked_codex_configuration_is_read(no_hosts, tmp_path, config, status
     (home / ".codex/config.toml").symlink_to(tmp_path / "codex.toml")
     code, rows = run("--uninstall", "--host", "codex")
     assert rows["codex", "MCP"] == status
-    assert code == int(status == "unavailable")
+    assert code == int(status == "left behind")
 
 
 def test_setup_puts_the_omp_skill_where_omp_looks(no_hosts, tmp_path, monkeypatch):
@@ -486,3 +486,65 @@ def test_setup_puts_the_omp_skill_where_omp_looks(no_hosts, tmp_path, monkeypatc
     code, _ = run("--install", "--host", "omp")
     assert code == 0
     assert (home / ".omp/profiles/work/agent/skills/chat/SKILL.md").is_file()
+
+
+def test_a_codex_registration_left_behind_says_how_to_remove_it(no_hosts, monkeypatch, capsys):
+    home, _run = no_hosts
+    monkeypatch.setenv("COLUMNS", "400")
+    config = home / ".codex/config.toml"
+    config.parent.mkdir()
+    config.write_text('[mcp_servers.afriend-chat]\ncommand = "x"\n')
+
+    assert main(["chat", "setup", "--uninstall", "--host", "codex"]) == 1
+
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "codex mcp remove afriend-chat" in shown
+    assert "[mcp_servers.afriend-chat]" in shown and str(config) in shown
+
+
+@pytest.mark.parametrize(
+    ("host", "variable", "skill"),
+    [
+        ("pi", "PI_CODING_AGENT_DIR", "rel/skills/chat/SKILL.md"),
+        ("opencode", "XDG_CONFIG_HOME", "rel/opencode/skills/chat/SKILL.md"),
+        ("codex", "CODEX_HOME", "rel/skills/chat/SKILL.md"),
+        ("claude", "CLAUDE_CONFIG_DIR", "rel/skills/chat/SKILL.md"),
+        ("kimi", "KIMI_CODE_HOME", "rel/skills/chat/SKILL.md"),
+    ],
+)
+def test_setup_reads_a_relative_directory_from_the_launch_directory(
+    no_hosts, tmp_path, monkeypatch, host, variable, skill
+):
+    """As the host does. The default directory is one it would not look in."""
+    home, run = no_hosts
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv(variable, "rel")
+    monkeypatch.setattr(setup, "safe_which", lambda name: "/bin/" + name)
+    monkeypatch.setattr(setup, "_plugins", lambda hosts: {})
+    monkeypatch.setattr(setup, "_codex", lambda *a, **k: "ready")
+
+    run("--install", "--host", host)
+
+    assert (work / skill).is_file()
+    assert not any(home.iterdir())
+
+
+@pytest.mark.parametrize("value", [None, "rel"])
+def test_the_codex_cli_gets_the_directory_setup_uses(no_hosts, tmp_path, monkeypatch, value):
+    """Setup runs codex from the home directory, where a relative one differs."""
+    _home, _run = no_hosts
+    monkeypatch.chdir(tmp_path)
+    if value:
+        monkeypatch.setenv("CODEX_HOME", value)
+    seen = []
+
+    def codex(argv, **options):
+        seen.append(options["env"].get("CODEX_HOME"))
+        return subprocess.CompletedProcess(argv, 1, "", "No MCP server named 'afriend-chat' found")
+
+    monkeypatch.setattr(setup.subprocess, "run", codex)
+
+    assert setup._codex("codex", tmp_path / "afriend", False) == "missing"
+    assert seen == [str(tmp_path / value) if value else None]

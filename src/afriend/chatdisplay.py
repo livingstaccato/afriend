@@ -141,6 +141,13 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
         states = {row["status"] for row in data["receivers"]}
         if states & {"unavailable", "conflict"}:
             screen.note("Check the listed paths or MCP registration. Conflicts are left alone.")
+        for row in data["receivers"]:
+            if row["status"] == "left behind":
+                screen.note(
+                    "Codex is not on PATH, so its registration is still there. Run "
+                    "codex mcp remove afriend-chat, or delete [mcp_servers.afriend-chat] from "
+                    + row["config"]
+                )
         if "update plugin" in states:
             screen.note("Run afriend skills update to refresh older plugins.")
         if "moved" in states:

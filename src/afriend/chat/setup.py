@@ -86,10 +86,14 @@ def _file(path: Path, content: bytes, install: bool, *, uninstall: bool = False)
     return "updated"
 
 
+def _codex_home() -> Path:
+    return _directory("CODEX_HOME", Path.home() / ".codex")
+
+
 def _servers() -> Fields:
     """The MCP servers in Codex's own configuration, empty without one."""
     # Only read here, so a file linked from elsewhere is as good as Codex's own.
-    path = _resolved(_directory("CODEX_HOME", Path.home() / ".codex") / "config.toml")
+    path = _resolved(_codex_home() / "config.toml")
     try:
         raw = secure_read_bytes(path, root=Path(path.anchor), max_bytes=2**20)
     except FileNotFoundError:
@@ -113,10 +117,16 @@ def _plain_server(command: str) -> bool:
 def _codex(
     binary: str, executable: Path, install: bool, *, repair: bool = False, uninstall: bool = False
 ) -> str:
+    env = dict(os.environ)
+    if env.get("CODEX_HOME"):
+        # A relative one would name another place from the home directory.
+        env["CODEX_HOME"] = str(_codex_home())
+
     def run(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [binary, "mcp", *args],
             cwd=Path.home(),
+            env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -162,8 +172,9 @@ def _codex(
 
 
 def _directory(variable: str, default: Path) -> Path:
-    value = Path(os.environ.get(variable, "")).expanduser()
-    return value if value.is_absolute() else default
+    # Hosts read a relative value from the directory they are started in.
+    value = os.environ.get(variable)
+    return Path(value).expanduser().absolute() if value else default
 
 
 def _resolved(path: Path) -> Path:
@@ -203,7 +214,7 @@ def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
         "omp": omp_source_home(os.environ),
         "opencode": _directory("XDG_CONFIG_HOME", home / ".config") / "opencode",
         "agy": home / ".gemini/config",
-        "codex": _directory("CODEX_HOME", home / ".codex"),
+        "codex": _codex_home(),
         "claude": _directory("CLAUDE_CONFIG_DIR", home / ".claude"),
         "kimi": _directory("KIMI_CODE_HOME", home / ".kimi-code"),
     }
@@ -251,10 +262,13 @@ def setup(
                 else:
                     # Only Codex edits its configuration. Without it, report
                     # a registration that stays behind, not a missing CLI.
-                    status = "unavailable" if _SERVER in _servers() else "absent"
+                    status = "left behind" if _SERVER in _servers() else "absent"
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 status = "unavailable"
-            rows.append(dict(host=host, target="MCP · " + _SERVER, status=status))
+            row = dict(host=host, target="MCP · " + _SERVER, status=status)
+            if status == "left behind":
+                row["config"] = str(_codex_home() / "config.toml")
+            rows.append(row)
         for path, content in files[host]:
             if path.name == "SKILL.md" and host in plugins and not path.parent.exists():
                 rows.append(dict(host=host, target="afriend plugin", status=plugins[host]))
