@@ -136,7 +136,7 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         operation("setup", "inspect receiver tools or install them for new host sessions")
     )
     operation("mcp", "serve the local Codex chat tool on stdio")
-    _join_options(operation("join", "join this repository or a named room", key=True))
+    _join_options(operation("join", "join this repository or a named room"))
     _listen_options(
         operation("listen", "notify this receiver of new mail without acknowledging it")
     )
@@ -284,6 +284,10 @@ def _listen_options(listen: argparse.ArgumentParser) -> None:
 
 
 def _join_options(join: argparse.ArgumentParser) -> None:
+    join.add_argument(
+        "--key",
+        help="retry a lost join with this key (random, private, 16 characters or more)",
+    )
     join.add_argument("--name", help="routing name (default: a random unused name)")
     join.add_argument("--role", help="public role, e.g. testability or author")
     join.add_argument("--model", help="optional public model label")

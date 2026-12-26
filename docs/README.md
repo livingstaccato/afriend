@@ -75,8 +75,10 @@ available. Reply to the exact message ID. A thread wait counts direct replies
 to the original question or the latest follow-up you sent. Side discussions
 and late answers to earlier questions stay in history.
 
-Generate a unique `--key` before joining. Retry a lost join response with
-that same key and arguments in the same room to recover the membership.
+Generate a random `--key` of at least 16 characters before joining. Retry a
+lost join response with that same key and arguments in the same room to
+recover the membership. The key returns your session ID, so keep it private
+like the ID and never share one key between sessions.
 A fresh join with the same name gets a separate inbox. Peers appear away
 after a day without a check-in. Resolve duplicate names using
 the IDs from `afriend chat peers`.
@@ -208,8 +210,8 @@ join key to keep it. Give each session a role and optionally share a model
 label. These labels are visible in the room and are self-reported.
 
 ```sh
-afriend chat join --room orchard --harness codex --role author --key author-1
-afriend chat join --room orchard --harness codex --role testability --key tests-1
+afriend chat join --room orchard --harness codex --role author
+afriend chat join --room orchard --harness codex --role testability
 afriend chat join --room orchard --harness omp --role ops --model studio/model-1
 ```
 

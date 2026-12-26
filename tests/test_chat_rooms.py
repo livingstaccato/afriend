@@ -19,9 +19,9 @@ def test_join_retry_is_room_scoped_and_never_revives_a_closed_session(tmp_path):
     from afriend.chat.common import ChatError
 
     call = local(tmp_path)
-    fields = dict(room="demo", name="peer", key="reconnect")
+    fields = dict(room="demo", name="peer", key="reconnect-join-key")
     sid = call("join", **fields)["session"]
-    other = call("join", room="other", name="peer", key="reconnect")["session"]
+    other = call("join", room="other", name="peer", key="reconnect-join-key")["session"]
     assert other != sid
     observer = call("join", room="demo", name="watcher")["session"]
     (away,) = call("peers", observer, now=87400)["peers"]

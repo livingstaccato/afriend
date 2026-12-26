@@ -41,9 +41,9 @@ def test_stable_names_and_review_roles(tmp_path, monkeypatch, capsys):
     call = local(tmp_path)
     now = int(time.time())
     args = dict(room="demo", harness="codex", model="studio/model-1", role="author", now=now)
-    first = call("join", key="one", **args)
-    assert call("join", key="one", **args) == first
-    other = call("join", key="two", **args)
+    first = call("join", key="one-join-key-0001", **args)
+    assert call("join", key="one-join-key-0001", **args) == first
+    other = call("join", key="two-join-key-0002", **args)
     assert first["name"] != other["name"]
     a, b = first["session"], other["session"]
     call("send", a, broadcast=True, body="Proposal", now=now)

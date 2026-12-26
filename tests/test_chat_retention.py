@@ -15,7 +15,7 @@ def test_preview_preserves_inbox(tmp_path):
 
 def test_cleanup_removes_unreferenced_ghosts_only_after_confirmation(tmp_path):
     call = local(tmp_path)
-    call("join", room="old", name="a", key="join")
+    call("join", room="old", name="a", key="retained-join-key")
     call("join", room="current", name="b", now=1001 + RETENTION)
     for confirm in (False, True):
         result = call("prune", now=1002 + RETENTION, older_than=30, confirm=confirm)

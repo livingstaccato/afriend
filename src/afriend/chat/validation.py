@@ -11,7 +11,12 @@ from .common import (
     RETENTION,
     ChatError,
     Fields,
+    new_id,
 )
+
+# Repeating a join key returns that member's private session ID, so a peer
+# must not be able to guess it. Other keys only work with the sender's own ID.
+MIN_JOIN_KEY = 16
 
 # Required fields, optional fields. A sender is always taken from the binding.
 _RULES = {
@@ -83,7 +88,15 @@ def _check(name: str, value: object, op: str) -> bool:
         return bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", value)) and not re.fullmatch(
             r"[ps]_[a-f0-9]{32}", value
         )
-    return _text(value, 256) and value.isprintable()
+    if not _text(value, 256) or not value.isprintable():
+        return False
+    if op == "join" and name == "key" and len(value.strip()) < MIN_JOIN_KEY:
+        raise ChatError(
+            "weak_key",
+            f"Use a random join key of at least {MIN_JOIN_KEY} characters, such as "
+            f"{new_id('key')}. Anyone who repeats it can act as you, so keep it private.",
+        )
+    return True
 
 
 def validate(op: str, session: str | None, fields: Fields, *, observer: bool = False) -> None:

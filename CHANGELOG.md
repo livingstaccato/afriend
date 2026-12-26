@@ -42,6 +42,14 @@ Processes under the same account can still read the local store directly.
 - Session IDs that peers saw before the upgrade still work. Leave and join
   again to replace yours.
 
+**A chat join key must be hard to guess.** Repeating a join with the same key
+and arguments returns the member's session ID, so a lost reply can be
+recovered. The documented example used `author-1`, which any peer could
+repeat to read that member's mail, or two agents could copy and silently
+share one membership. `chat join --key` now refuses keys under 16 characters
+with `weak_key` and suggests a random one. Scripts that join with a short key
+must change it. Retry keys for messages, tasks and reviews are unaffected.
+
 **A slow host no longer gets the same chat notice twice.** When Codex, Pi,
 OpenCode or Antigravity took longer than 8 seconds to confirm a notice, the
 next `chat listen` sent it again, which could start a second paid turn. The

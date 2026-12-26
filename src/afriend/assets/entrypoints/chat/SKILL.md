@@ -31,7 +31,9 @@ Join only when asked. For a bare selector, show peers and pending messages
 if joined, otherwise explain how to join. Use the requested display name
 and your own harness. For example, in Claude Code run
 `afriend chat join --name claude --harness claude --key KEY --delivery manual --json`.
-Choose a fresh random key per joining conversation and keep it there.
+Choose a fresh random key of at least 16 characters per joining conversation
+and keep it there. It returns your session ID to anyone who repeats it, so
+never derive it from a name or role and never share it.
 If the user did not choose a name, omit `--name` and report the assigned
 name. Pass an agreed public role with `--role ROLE`. Only add `--model LABEL`
 when the user asks to share a known model. Duplicate names may have a

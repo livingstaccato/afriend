@@ -189,3 +189,28 @@ def test_upgrade_keeps_open_sessions_and_hides_them_in_stored_mail(tmp_path, mon
     )  # fmt: skip
     assert bound["session"] == b
     assert main(["chat", "watch", "--session", b, "--once", "--json"]) == 0
+
+
+JOIN_KEY = "k" * 16
+
+
+def test_a_join_key_short_enough_to_guess_is_refused(tmp_path):
+    """The key returns the member's private ID to whoever repeats it."""
+    call = local(tmp_path)
+
+    for weak in ("author-1", JOIN_KEY[:-1]):
+        with pytest.raises(ChatError) as refused:
+            call("join", room="r", harness="codex", role="author", key=weak)
+        assert refused.value.code == "weak_key"
+        offered = re.search(r"key_[0-9a-f]{32}", str(refused.value))
+        assert offered and call("join", room="r", key=offered[0])["session"]
+
+    first = call("join", room="r", name="a", key=JOIN_KEY)
+    assert call("join", room="r", name="a", key=JOIN_KEY)["session"] == first["session"]
+
+
+def test_a_message_retry_key_may_be_short(room):
+    call, lead, _tests, _other = room
+
+    first = call("send", lead, to=["tests"], body="q", key="1")
+    assert call("send", lead, to=["tests"], body="q", key="1") == first
