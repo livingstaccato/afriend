@@ -15,8 +15,8 @@ EPERM and ESRCH mean opposite things here and must not be collapsed:
 - ESRCH (ProcessLookupError) -- nothing has that pgid. The group is gone,
   so there is nothing to reap and no orphan to suspect.
 - EPERM (PermissionError) -- something DOES have that pgid and the kernel
-  refused the signal. The group was not reaped, so an orphan is exactly
-  what should be suspected. Reporting that as "gone" would claim a cleanup
+  refused the signal. The group was not reaped, so if it is still there
+  after the kill grace, an orphan is exactly what should be suspected. Reporting that as "gone" would claim a cleanup
   that did not happen.
 """
 
@@ -48,6 +48,7 @@ def test_a_denied_signal_does_not_raise(monkeypatch, dead_process):
     def denied(pgid, sig):
         raise PermissionError(1, "Operation not permitted")
 
+    monkeypatch.setattr(procgroup, "KILL_GRACE_SECONDS", 0.2)
     monkeypatch.setattr(os, "killpg", denied)
     # Must return, not raise. Before the fix this propagated all the way out
     # of run_process.
@@ -61,6 +62,7 @@ def test_a_denied_signal_reports_orphans_suspected(monkeypatch, dead_process):
     def denied(pgid, sig):
         raise PermissionError(1, "Operation not permitted")
 
+    monkeypatch.setattr(procgroup, "KILL_GRACE_SECONDS", 0.2)
     monkeypatch.setattr(os, "killpg", denied)
     assert procgroup._terminate_group(dead_process, dead_process.pid) is True
 
@@ -91,3 +93,29 @@ def test_signal_group_distinguishes_gone_from_denied(monkeypatch, dead_process):
 
     monkeypatch.setattr(os, "killpg", denied)
     assert procgroup._signal_group(dead_process.pid, signal.SIGTERM) == procgroup.DENIED
+
+
+@pytest.mark.parametrize("denied_signal", [signal.SIGTERM, signal.SIGKILL])
+def test_a_denied_group_that_then_empties_is_not_an_orphan(
+    monkeypatch, dead_process, denied_signal
+):
+    """macOS answers EPERM while a group's last member is still exiting, as
+    the `security` helper Claude starts often is. Only a group that stays is
+    a survivor."""
+    monkeypatch.setattr(procgroup, "GRACE_SECONDS", 0.05)
+    answers_after_denial = []
+
+    def killpg(pgid, sig):
+        if answers_after_denial:
+            answers_after_denial.append("polled")
+            if len(answers_after_denial) > 3:
+                raise ProcessLookupError(3, "No such process")
+            raise PermissionError(1, "Operation not permitted")
+        if sig == denied_signal:
+            answers_after_denial.append("denied")
+            raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+
+    assert procgroup._terminate_group(dead_process, dead_process.pid) is False
+    assert len(answers_after_denial) > 3

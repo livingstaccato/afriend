@@ -11,7 +11,9 @@ seconds. Only a CLI that hangs takes longer to report.
 **Claude is no longer refused at random on macOS.** The same check sometimes
 reported `left a descendant running` because a helper Claude had started was
 still exiting. afriend now waits up to 3 seconds for it to go, and still
-refuses if something stays.
+refuses if something stays. The cleanup after a friend run had the same
+fault, which could mark a clean run `[orphans suspected]`; it now waits up to
+5 seconds.
 
 **A confined OMP friend uses the login OMP uses.** Once
 `$XDG_DATA_HOME/omp` exists, OMP keeps its login database there, but the

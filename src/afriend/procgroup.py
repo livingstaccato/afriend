@@ -110,6 +110,19 @@ def _reap_after_signal(process: subprocess.Popen[bytes], pgid: int, grace_second
         time.sleep(_POLL_INTERVAL_S)
 
 
+def _survived_refusal(process: subprocess.Popen[bytes], pgid: int) -> bool:
+    """Whether a group that refused our signal (DENIED) is still there after
+    the kill grace.
+
+    A refusal alone does not prove a survivor: macOS returns EPERM while a
+    group's last member is still exiting. Escalating would only be refused
+    again, so kill and reap our direct child, then watch the group.
+    """
+    child_stuck = _reap_direct_child(process)
+    _reap_after_signal(process, pgid, KILL_GRACE_SECONDS)
+    return _group_alive(pgid) or child_stuck
+
+
 def _terminate_group(process: subprocess.Popen[bytes], pgid: int) -> bool:
     """Escalate SIGTERM -> grace period -> SIGKILL against the whole process
     group. Called both after a timeout and after every ordinary completion
@@ -138,11 +151,7 @@ def _terminate_group(process: subprocess.Popen[bytes], pgid: int) -> bool:
     if first == GONE:
         return _reap_direct_child(process)
     if first == DENIED:
-        # Refused, so the group was not reaped and escalating would only be
-        # refused again. Still ensure our direct child is terminated/reaped,
-        # and report an orphan rather than pretending the sweep succeeded.
-        _reap_direct_child(process)
-        return True
+        return _survived_refusal(process, pgid)
     _reap_after_signal(process, pgid, GRACE_SECONDS)
     if not _group_alive(pgid):
         return _reap_direct_child(process)
@@ -150,8 +159,7 @@ def _terminate_group(process: subprocess.Popen[bytes], pgid: int) -> bool:
     if second == GONE:
         return _reap_direct_child(process)
     if second == DENIED:
-        _reap_direct_child(process)
-        return True
+        return _survived_refusal(process, pgid)
     _reap_after_signal(process, pgid, KILL_GRACE_SECONDS)
     still_alive = _group_alive(pgid)
     child_stuck = _reap_direct_child(process)
