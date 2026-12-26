@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Claude is no longer refused at random on macOS.** The check that
+external tools can be turned off sometimes reported `left a descendant
+running` because a helper Claude had started was still exiting. afriend now waits up to 3 seconds for it to go, and still
+refuses if something stays.
+
 **A confined OMP friend uses the login OMP uses.** Once
 `$XDG_DATA_HOME/omp` exists, OMP keeps its login database there, but the
 friend was given the one in `~/.omp/agent`. It then failed with

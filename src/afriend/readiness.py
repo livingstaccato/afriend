@@ -48,8 +48,8 @@ HOST_ENV_MARKERS: dict[str, str] = {
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
 DENY_PROBE_TIMEOUT_S = 2.0
 DENY_PROBE_OUTPUT_BYTES = 64 * 1024
-# Windows-only: bound for both the taskkill_tree fallback and the final
-# process.wait() after a probe timeout. Its own small fixed budget, not
+# Bound for a killed probe's group to empty (POSIX), and for both the
+# taskkill_tree fallback and the final process.wait() (Windows). Its own small fixed budget, not
 # `timeout_s` (the probe's already-elapsed bound) -- reusing that would let
 # the probe's stated total silently double whenever the kill path needed a
 # wait of its own.
@@ -189,8 +189,10 @@ def _sweep_probe(process: "subprocess.Popen[bytes]", job: int | None) -> bool:
     if outcome == procgroup.GONE:
         return procgroup._reap_direct_child(process)
     if outcome == procgroup.DENIED:
+        # Not proof of a survivor: macOS refuses to signal a group whose last
+        # member is still exiting, as a helper `claude --help` starts often
+        # is. Fall through and see whether the group empties.
         procgroup._reap_direct_child(process)
-        return True
     procgroup._reap_after_signal(process, pgid, _PROBE_KILL_TIMEOUT_S)
     still_alive = procgroup._group_alive(pgid)
     return procgroup._reap_direct_child(process) or still_alive

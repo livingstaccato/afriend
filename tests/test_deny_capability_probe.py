@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from afriend import readiness as readiness_module
 from afriend.adapters import FriendSpec, load_adapters
 from afriend.authority import DENY_ALL, AuthorityPolicy
 from afriend.cliargs import build_parser
@@ -415,3 +416,43 @@ def test_deny_argv_probe_fails_when_an_escaped_descendant_holds_its_output_open(
     assert not result.supported
     assert "descendant" in result.reason
     assert time.monotonic() - started < 10.0
+
+
+def _refuse_killpg(monkeypatch, times):
+    """Make the first `times` group signals fail with EPERM; None means all."""
+    real = os.killpg
+    refused = []
+
+    def killpg(pgid, sig):
+        if times is None or len(refused) < times:
+            refused.append((pgid, sig))
+            raise PermissionError(1, "Operation not permitted")
+        return real(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return refused
+
+
+@pytest.mark.posix_only(reason="process groups and killpg are POSIX-only")
+def test_deny_argv_probe_rechecks_a_group_whose_kill_was_refused(monkeypatch, tmp_path, registry):
+    """macOS answers EPERM while a group's last member is still exiting, as the
+    `security` helper behind `claude --help` often is. That is no survivor."""
+    shim = _shim(tmp_path / "ok", 'printf "%s\\n" "--deny"')
+    refused = _refuse_killpg(monkeypatch, 3)
+
+    result = probe_deny_argv(_probe_adapter(registry), str(shim))
+
+    assert len(refused) == 3
+    assert result.supported, result.reason
+
+
+@pytest.mark.posix_only(reason="process groups and killpg are POSIX-only")
+def test_deny_argv_probe_still_fails_when_a_refused_group_stays(monkeypatch, tmp_path, registry):
+    shim = _shim(tmp_path / "ok", 'printf "%s\\n" "--deny"')
+    monkeypatch.setattr(readiness_module, "_PROBE_KILL_TIMEOUT_S", 0.2)
+    _refuse_killpg(monkeypatch, None)
+
+    result = probe_deny_argv(_probe_adapter(registry), str(shim))
+
+    assert not result.supported
+    assert "descendant running after cleanup" in result.reason
