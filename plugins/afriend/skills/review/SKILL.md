@@ -90,8 +90,10 @@ Use only the role and change flags that the approved evidence supplies. The
 composer returns a deterministic, content-bound composite and its bound
 sidecar manifest; it does not discover evidence, expand session visibility, or
 grant authority. Its output is replaceable before `afriend run`, but a
-replacement needs a matching valid bound manifest. `afriend run` freezes
-run-owned artifact and manifest copies. After the host preflight, run the
+replacement needs a matching valid bound manifest. A marked composite is
+refused without one, and an ordinary artifact ignores JSON beside it.
+`afriend run` freezes run-owned artifact and manifest copies, and a resume
+verifies those copies. After the host preflight, run the
 returned composite with `afriend run <composite> --repo <root>`.
 
 Read the resulting `report.md` and present its findings faithfully. Report a
@@ -252,8 +254,7 @@ afriend run <artifact> --mode loop        # repeat until nothing new appears
 This skill drives the `afriend` console script, which comes from the
 `afriend` Python package. If `afriend` is not on `PATH`, the
 skill cannot run — install it with
-`uv tool install git+https://github.com/livingstaccato/afriend`
-(or `uv tool install .` from a checkout), then confirm with `afriend doctor`.
+`uv tool install afriend` (or `uv tool install .` from a checkout), then confirm with `afriend doctor`.
 
 The CLI never runs automatically by itself. A plugin packages capabilities;
 its underlying skill may be implicitly selected only by the narrow triggers
@@ -356,14 +357,11 @@ Persistent provider defaults are user-owned, outside the reviewed repository:
 
 ```bash
 afriend providers list
-afriend providers enable claude
-afriend providers disable opencode
-afriend providers set-model ollama qwen3:8b
-afriend providers clear-model ollama
-afriend providers set-ports pi 8080   # extra outbound port for a confined friend
 afriend providers models          # every provider that can be asked
 afriend providers models omp      # one of them (add --json for machine-readable output)
 ```
+
+The `configure` skill changes them, on the user's request.
 
 Never state what models a provider offers from memory. `providers models`
 asks the installed CLI and prints what it answered; a provider whose CLI has
@@ -401,9 +399,7 @@ Which mode to reach for:
 * **`gate`** — when something downstream should stop until a human has
   answered each finding. This is the mode that fails a build.
 * **`loop`** — when the question is *did we find everything*. It repeats
-  until two consecutive rounds surface nothing new, which is the difference
-  between "one round found 3 issues" and "three rounds keep finding those
-  same 3 issues".
+  until two consecutive rounds surface nothing new.
 
 Do not reach for `gate` or `loop` on a user's behalf without saying so: both
 cost several times what `report` does, and `gate` deliberately exits

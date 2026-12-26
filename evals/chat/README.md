@@ -62,16 +62,7 @@ an individual failure and exits nonzero if any requested host fails or is
 missing. Run one host by name to diagnose it. The original
 `python3 evals/chat/codex_notice.py --live` still selects just Codex.
 
-| Host | How the test starts a follow-up after the first turn ends |
-|---|---|
-| `claude` | Claude Code runs a one-shot listener with Monitor. |
-| `omp` | OMP uses bash notifications with `--wait-async`. |
-| `codex` | The thread joins and starts its own listener through the installed `afriend_chat` MCP server. Codex queues a new turn. |
-| `agy` | The conversation runs the background listener and receives its own `agentapi` notice. |
-| `kimi` | Completion of a background Bash listener triggers the next turn. |
-| `opencode` | The installed plugin calls the session prompt API. |
-| `pi` | The installed extension submits a follow-up to the same session. |
-
+Each host uses the [delivery method in the chat guide](../../docs/README.md#automatic-notices).
 [Install the receivers](../../docs/README.md#prepare-a-receiver) first.
 The test opens a fresh session and sends one initial prompt. It waits for the
 first turn to end with a connected listener before sending a random code

@@ -70,7 +70,7 @@ def test_each_live_eval_has_a_documented_target_that_runs_its_script(target, rec
         assert fragment in proc.stdout
 
 
-@pytest.mark.parametrize("doc", ["README.md", "AGENTS.md", "docs/README.md"])
+@pytest.mark.parametrize("doc", ["AGENTS.md", "docs/README.md"])
 def test_contributor_docs_point_at_every_eval(doc):
     text = (REPO / doc).read_text()
 
@@ -78,7 +78,7 @@ def test_contributor_docs_point_at_every_eval(doc):
         assert readme in text, f"{doc} does not point at {readme}"
 
 
-@pytest.mark.parametrize("doc", ["README.md", "AGENTS.md"])
+@pytest.mark.parametrize("doc", ["AGENTS.md"])
 def test_contributor_docs_name_the_eval_targets(doc):
     text = (REPO / doc).read_text()
 

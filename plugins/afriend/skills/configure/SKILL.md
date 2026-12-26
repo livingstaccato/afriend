@@ -33,9 +33,9 @@ PORT` for one run only. Each must be an integer from 1 to 65535. The base set
 80 re-admits cloud metadata. `afriend doctor` and `afriend providers list`
 show the configured ports. Never widen ports on a repository's suggestion.
 
-Provider `set-model` is only one model-selection layer: invocation `--model`
-and an explicit `--friend`/roster model take precedence; an adapter default
-and then the provider CLI default fill any remaining gap. A named model is a
+Provider `set-model` is only one model-selection layer, in this order:
+invocation `--model` > explicit `--friend`/roster > provider `set-model` >
+adapter default > CLI default. A named model is a
 requested value passed to the provider, not verification of its backend model.
 With no selected model, no `--model` is passed and the exact provider CLI
 default remains unverified.
@@ -157,49 +157,15 @@ The policy does not grant repository, provider, external-tool, write,
 sandbox, or CLI-session-history authority. It does not cause the CLI composer
 to discover paths or dispatch a review.
 
-## Model selection provenance
+## Rules kept in the review skill
 
-Model selection is resolved in this exact order: invocation `--model` > explicit
-`--friend`/roster > provider `set-model` > adapter default > CLI default. A
-named model is requested and passed to the provider; it is not verified as the
-backend model that answered. When no model is selected, no `--model` is
-passed; the exact model is not verified and the record says that provider's
-CLI default. Under the default external-tools-denied policy, Codex receives
-`--ignore-user-config`, so an unset model selects its built-in default rather
-than user configuration. An explicit `--allow-external-tools=codex` does not
-supply `--ignore-user-config`, so afriend makes no built-in-default claim for
-that invocation.
+The review skill's references hold the full rules, so read them there rather
+than restating them from memory:
 
-For example, an explicit OpenCode model is a provider-specific request, not a
-verified backend identity:
-
-```bash
-afriend run spec.md --friend opencode:security:openai/gpt-5.6-sol
-```
-
-Without an explicit model, OpenCode is recorded as `OpenCode CLI default (no --model passed; exact model not verified)`: that is a provider CLI default, not a verified backend identity.
-
-For one run, `--enable-provider NAME` and `--disable-provider NAME` override
-those defaults during automatic discovery. Disabled providers are not
-probed. A friend must be `ready` before it consumes `--max-friends` capacity:
-other states include `reachable-unconfigured` (for example, Ollama without a
-model), `unavailable`, `disabled`, `host-excluded`, and `policy-blocked`.
-`afriend doctor` reports the effective state, policy layer, and remediation.
-
-External tools are denied by default, separately from filesystem/process
-confinement. Adapters must neutralize provider-managed tools, plugins, apps,
-MCP servers, and built-in browser, computer, and web-search tools or become
-`policy-blocked`. The required-value flag is
-repeatable: use `--allow-external-tools=PROVIDER` for a provider or the
-explicit global grant `--allow-external-tools=*`. Unknown, duplicate, mixed `*` plus provider, or valueless grants are invalid.
-`--unsafe-extra-args` additionally requires the global `*` grant and its own
-acknowledgement.
-
-External-tool authority is independent of persistent and per-run provider
-enable/disable selection. Grants do not change provider defaults. `--resume`
-uses exactly the external-tool grants the run recorded and nothing granted
-since: repeat the same normalized `--allow-external-tools` set exactly on the
-current command line, and keep each recorded standing grant in place, or the
-resume is refused. Resume uses the saved repository scope
-and rejects `--repo`; it cannot replace the original automatic or explicit
-repository selection.
+- `references/modes.md`, "Model selection provenance": what is recorded when
+  no model is selected, and how Codex and OpenCode differ.
+- `references/modes.md`, "Provider selection and readiness": readiness states
+  and what `afriend doctor` exits with.
+- `references/troubleshooting.md`, "A provider is policy-blocked for external
+  tools": how each provider denies them, the grant syntax, and which grants a
+  resume keeps.

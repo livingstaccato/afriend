@@ -1,9 +1,8 @@
 # Architecture Diagrams
 
 Each diagram has a `.puml` source plus committed `.png` and `.svg` renders.
-The renders are committed because `README.md` embeds them by absolute
-`raw.githubusercontent.com` URL — a relative path breaks on PyPI and anywhere
-the README is mirrored.
+The renders are committed because `README.md` embeds them by
+[absolute URL](../images/README.md).
 
 | Diagram | Source | What it answers |
 |---|---|---|
@@ -38,7 +37,8 @@ ledger stays independent of peer advice.
 make diagrams
 ```
 
-Use Graphviz and the PlantUML version pinned in `ci/install_plantuml.sh`. An older system package can reject valid activity diagrams. For a local installation on macOS, start with
+Use Graphviz and the PlantUML version pinned in `ci/install_plantuml.sh`. An
+older system package can reject valid activity diagrams. On macOS, start with:
 
 ```bash
 brew install plantuml graphviz
@@ -49,8 +49,7 @@ brew install plantuml graphviz
 These are the things that broke in review and are easy to reintroduce:
 
 - **Colour an activity with a named `<style>` class — `:text; <<downgrade>>`
-  — never `#RRGGBB:text;` and never `<<#RRGGBB>>`.** This rule has now been
-  rewritten twice, so it is worth saying why rather than just asserting it.
+  — never `#RRGGBB:text;` and never `<<#RRGGBB>>`.**
   `<<#RRGGBB>>` fails inside a nested `if` on every release from 1.2020.02
   to 1.2026.8. `#RRGGBB:text;` replaced it and fails from 1.2026.7 onward
   when the coloured activity sits directly before an `if` (group or no

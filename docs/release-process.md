@@ -43,13 +43,26 @@ with its own environments and original artifacts. It permits branch rehearsals;
 it does not require push-to-main CI. Neither local quality nor loopback Twine
 tests demonstrate actual TestPyPI/production publication or publisher policy.
 
-Reviewer startup CI installs Claude, Codex, Kimi Code, OpenCode, and Pi at
-`latest` by default. Optional repository variables `AF_STARTUP_CLAUDE_VERSION`,
-`AF_STARTUP_CODEX_VERSION`, `AF_STARTUP_KIMI_VERSION`,
-`AF_STARTUP_OPENCODE_VERSION`, and `AF_STARTUP_PI_VERSION` select versions
-explicitly. These checks exercise native
-startup, canonical help and provider-specific invalid-value diagnostics without
-model credentials. They do not establish authenticated review behavior.
+## Windows startup checks
+
+Five CI jobs install the real Claude, Codex, Kimi Code, OpenCode and Pi npm
+CLIs on Windows and run them through afriend's resolver and process runner.
+Each checks version startup, the advertised option names, help startup, and a
+deliberately invalid enum value in the full invocation, which must exit
+nonzero with a diagnostic. Option names are checked separately because help
+and invalid values can short-circuit a CLI's parser. A missing binary, crash,
+timeout or empty diagnostic fails the job. These checks use isolated profiles
+without credentials, so they say nothing about authenticated reviews. `agy`,
+`omp` and Ollama are outside this matrix.
+
+Each run installs `latest`. To pin a version or range, set the repository
+variable `AF_STARTUP_CLAUDE_VERSION`, `AF_STARTUP_CODEX_VERSION`,
+`AF_STARTUP_KIMI_VERSION`, `AF_STARTUP_OPENCODE_VERSION` or
+`AF_STARTUP_PI_VERSION`, and remove it to follow `latest` again. Artifacts named
+`windows-startup-<provider>` record the versions, resolved executable, argv,
+output, exit status, timing and cleanup, for failed probes too.
+
+## TestPyPI record
 
 A live TestPyPI verification on 2026-10-29
 (GitHub Actions run 40801742187,

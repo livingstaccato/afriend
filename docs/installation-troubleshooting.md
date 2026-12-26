@@ -8,11 +8,30 @@ Choose what you need in each terminal.
 - `afriend chat setup --install` adds chat receivers for supported CLIs on
   PATH. You can use chat without installing the full plugin.
 
+## Add the skills to a host
+
 The Python wheel carries the whole skill payload, host manifests included.
 `afriend skills update` writes it to `$XDG_DATA_HOME/afriend/plugins/current`
 (default `~/.local/share/afriend/plugins/current`), a complete marketplace
-directory for Claude Code and Codex, so a host no longer needs a Git checkout.
-A checkout's `plugins/` directory still works as a marketplace too.
+directory. Run it once so that directory exists, then install from there:
+
+```bash
+afriend skills update
+
+# Claude Code
+claude plugin marketplace add ~/.local/share/afriend/plugins/current
+claude plugin install afriend@afriend
+
+# Codex
+codex plugin marketplace add ~/.local/share/afriend/plugins/current
+codex plugin add afriend@afriend
+
+# Kimi Code, inside its terminal UI (then /reload or /new)
+/plugins install ~/.local/share/afriend/plugins/current/afriend
+```
+
+A checkout's `plugins/` directory also works as a marketplace. To confirm what
+is active, run `afriend skills`.
 
 ## Chat receivers
 
@@ -55,7 +74,7 @@ whether afriend is installed, its version, the kind of source (`managed`,
 CLI. `afriend skills update`:
 
 - writes the CLI's payload to `versions/<version>-<digest>/` under the data
-  root (temporary name, then a rename) and points `current` at it. Old
+  root and points `current` at it. Old
   versions are kept; delete them by hand when no host uses them;
 - for Claude Code, runs `claude plugin marketplace update afriend` and
   `claude plugin update afriend@afriend --scope user`. A project- or
@@ -70,8 +89,8 @@ CLI. `afriend skills update`:
   as its source in `plugins/installed.json`;
 - for OpenCode, pi and omp, points afriend's skill folder links at `current`
   or replaces a copied folder with a fresh copy, and adds any afriend skill
-  the folder lacks. A chat-only folder stays chat-only. A folder of the same name that is not afriend's is left
-  alone. Each copy it writes is recorded in the data root's `copies.json`, so
+  the folder lacks. A chat-only folder stays chat-only. A folder of the same
+  name that is not afriend's is left alone. Each copy it writes is recorded in the data root's `copies.json`, so
   a later check can tell its version.
 
 It never installs into a host without afriend. A host loading from a Git
@@ -109,139 +128,23 @@ CLI calls behind it.
 
 ## Claude Code: “Marketplace file not found”
 
-If Claude reports that `plugins/.claude-plugin/marketplace.json` is missing,
-the configured directory is incomplete. This commonly happens when a
-scratchpad or copied directory omits hidden files.
-
-Remove the broken marketplace entry, then add the `plugins/` directory from a
-full checkout:
-
-```bash
-claude plugin marketplace remove afriend
-
-cd /where/you/keep/repos
-git clone https://github.com/livingstaccato/afriend.git
-claude plugin marketplace add "$PWD/afriend/plugins"
-claude plugin install afriend@afriend
-```
-
-If the checkout already exists, refresh it and add its exact `plugins/`
-directory instead:
-
-```bash
-git -C /path/to/afriend pull --ff-only
-claude plugin marketplace add /path/to/afriend/plugins
-```
-
-Before adding it, this file must exist:
-
-```bash
-test -f /path/to/afriend/plugins/.claude-plugin/marketplace.json
-```
-
-Use a stable checkout rather than a scratchpad or temporary directory. After
-updating that checkout later, run:
-
-```bash
-claude plugin marketplace update afriend
-```
-
-## Confirm the active installation
-
-```bash
-afriend --version
-claude plugin marketplace list
-claude plugin list
-```
-
-The marketplace listing should show a durable directory ending in
-`/afriend/plugins`. The command-line version and the plugin version may be
-updated independently.
-
-## A provider is `policy-blocked`
-
-`afriend doctor` shows `state=policy-blocked` and `external_tools=uncontrolled`
-for a provider whose own MCP servers, plugins or built-in tools afriend cannot
-switch off. The reviewed artifact is untrusted text that could steer such a
-friend into those tools, with your credentials, and the OS sandbox limits file
-reads rather than what a tool does over the network. Today that is `agy`
-only. Measured on agy 1.6.1: the MCP servers in `~/.gemini` never reach a
-confined friend (its private home is seeded without them), and the reviewed
-repository's `.agents/` / `.agent/` directories are masked by the OS sandbox,
-so a repository's servers no longer start either -- but agy's own built-in
-tools (messaging, scheduling, web and browser automation, image generation)
-stay on, and no flag or `--settings` key turns them off.
-
-OpenCode and Kimi Code are no longer in that list. afriend launches each on a
-private configuration seeded from yours: OpenCode on its own
-`OPENCODE_CONFIG_DIR` (provider, model and auth only) with repository and
-Claude Code configuration disabled, Kimi Code on its private `KIMI_CODE_HOME`
-with `[[hooks]]` stripped and `KIMI_CODE_TRUST_WORKSPACE=0`, so a repository's
-`.mcp.json` servers are skipped. OpenCode's system-wide config directory
-(`/etc/opencode`, macOS `/Library/Application Support/opencode`) is always
-loaded by OpenCode itself, so a confined friend gets it masked by the OS
-sandbox (on macOS it cannot even list that directory; a file afriend stages
-under a mask, such as agy's reviewer agent, stays readable, and the macOS CI
-job checks both under the real Seatbelt profile); on a machine with no OS sandbox, a non-empty one makes OpenCode
-uncontrolled again, and `afriend doctor` says so. Kimi Code's reviewer profile
-also keeps a repository's `AGENTS.md` and skills out of the model's
-instructions (measured on 2.5.0 with a recording stub endpoint); the friend
-can still read those files as part of what it reviews.
-
-To run an uncontrolled provider, grant it yourself:
-
-```bash
-afriend run spec.md --allow-external-tools=agy     # this run only
-afriend providers allow-external-tools agy         # every run, until you
-afriend providers deny-external-tools agy          #   withdraw it
-afriend profiles create trusted --base balanced --allow-external-tools agy
-```
-
-A grant only ever comes from your own configuration or command line, never
-from the reviewed repository, and the host agent never grants it on your
-behalf. `afriend doctor` and `afriend providers list` show the effective grant
-and its source.
-
-`afriend doctor` exits with the code a plain `afriend run` would: its `run:`
-line names the friends that run would dispatch, or the refusal (exit `2` for a
-roster naming an ungranted uncontrolled provider, `3` when no usable friend
-remains). `afriend doctor --profile NAME --mode MODE` answers for
-`afriend run --profile NAME --mode MODE` instead: that profile's grants and
-lenses, and that mode's qualification rules (a host-only machine is fine for
-`report` and refused for `crossexam`).
+If Claude reports that `.claude-plugin/marketplace.json` is missing, the
+directory it was given is incomplete or gone. This commonly happens when a
+scratchpad or copied directory omits hidden files. Remove the broken entry with
+`claude plugin marketplace remove afriend`, then
+[add the CLI's own copy](#add-the-skills-to-a-host).
 
 ## Windows notes
-
-CI's five **Windows startup** jobs install the real Claude, Codex, Kimi Code,
-OpenCode, and Pi npm CLIs and execute them through afriend's resolver and process runner.
-Each checks version startup, advertised canonical option names, help startup,
-and a deliberately invalid enum value in the full canonical invocation, with
-a required nonzero exit and diagnostic. Checking option names separately is
-necessary because help and invalid enum values can short-circuit a CLI parser.
-Missing binaries, crashes, timeouts, and empty diagnostics fail the job. These
-are startup/argument checks with isolated credential-free profiles, not model
-calls or authenticated review tests. AGY, oh-my-pi (`omp`), and Ollama are
-outside this matrix.
-
-The default selector is `latest` on every run. Set repository Actions variables
-`AF_STARTUP_CLAUDE_VERSION`, `AF_STARTUP_CODEX_VERSION`,
-`AF_STARTUP_KIMI_VERSION`, `AF_STARTUP_OPENCODE_VERSION`, or
-`AF_STARTUP_PI_VERSION` only when an explicit
-version/range override is wanted. Remove an override to follow latest again.
-Artifacts named `windows-startup-<provider>` record the requested selector,
-installed npm versions, Node version, resolved executable, argv, stdout, stderr,
-exit status, timing and cleanup results. Installs and failed probes also upload
-their diagnostics; the startup jobs have no skip or continue-on-error path.
 
 - **`codex`, `agy`, `opencode`, `pi`, `kimi`, and `omp` need `--allow-unsandboxed-friend`.**
   Neither `bwrap` nor `sandbox-exec` exists on Windows. Once provider and
   external-tool policy permit a provider, `afriend doctor` can report it as
   `ready` while explaining that OS confinement is unavailable and a run
-  without the flag will refuse it. This is the same fallback a Linux host
-  without `bwrap` installed uses. External-tool denial is a separate check:
-  `agy`, for example, remains `policy-blocked` without an
-  `--allow-external-tools=agy` or standing grant. `claude` confines its own writes and
-  needs no sandbox exception.
+  without the flag will refuse it. A Linux host without `bwrap` behaves the
+  same way. `claude` confines its own writes and needs no sandbox exception.
+  See [the risk you accept](../src/afriend/assets/entrypoints/review/references/troubleshooting.md#a-friend-is-refused-no-os-sandbox-is-available).
+- **A Kimi Code host is not detected.** Pass `--host-provider kimi`, or its
+  own CLI counts as an independent friend.
 - **npm `.cmd` shims are resolved through PATH.** `afriend` uses its CWD-safe
   resolver before spawning. Recognized Claude and OpenCode npm shims that target
   native executables are unwrapped to that same executable: otherwise cmd.exe
@@ -252,22 +155,15 @@ their diagnostics; the startup jobs have no skip or continue-on-error path.
   so a symlink swapped in mid-operation can't redirect it. Windows has no
   `dir_fd` at all; the equivalent there re-validates each path component by
   name and refuses an existing symlink or NTFS junction/mount point, which
-  narrows this race rather than closing it. Documented, not silent.
+  narrows this race rather than closing it.
 - **Run-owned artifacts have no Windows-native privacy control.** On POSIX,
-  every run directory and file `secureio.py` creates is forced to `0700`/
-  `0600`, unreadable by another local account. Windows has no equivalent
-  mode bits, and — unlike the items above — this repository does not yet
-  set an owner-only ACL there either: an attempt to do so via `icacls`
-  during this port surfaced real permission errors on resume (the ACL
-  interfered with a second process's own access to files it had itself
-  created) that were not resolved in the time available, so it was backed
-  out rather than shipped half-verified. A run's prompts (the whole
-  document under review), raw model output, and claims are only as private
-  as the parent directory's own inherited permissions — ordinarily just
-  the operator's own profile, but explicitly weaker than the POSIX
-  guarantee on a shared or multi-user Windows host. Track this as an open
-  item rather than a settled trade-off; a correct fix needs more Windows
-  ACL/token testing than this port could give it.
+  every run directory and file is forced to `0700`/`0600`, unreadable by
+  another local account. Windows has no equivalent mode bits, and afriend sets
+  no owner-only ACL: an attempt with `icacls` caused permission errors on
+  resume and was withdrawn. A run's prompts (the whole document under review),
+  raw model output and claims are only as private as the parent directory's
+  inherited permissions. That is usually just your own profile, but weaker
+  than POSIX on a shared machine. This is still open.
 - **`afriend runs prune` uses name-based reparse-point checks on Windows**
   (POSIX uses `dir_fd`-chained unlinks). It refuses NTFS junctions and
   symlinks and repairs read-only attributes during cleanup.

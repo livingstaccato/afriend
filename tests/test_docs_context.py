@@ -16,7 +16,10 @@ def _svg_visible_text(svg_path: Path) -> str:
 
 
 def test_current_docs_explain_bounded_review_context_composition_and_protocol():
-    readme = " ".join(REPO.joinpath("README.md").read_text().lower().split())
+    skills = " ".join(
+        " ".join((ENTRYPOINTS / name / "SKILL.md").read_text().lower().split())
+        for name in ("review", "configure")
+    )
     docs = " ".join((REPO / "docs" / "README.md").read_text().lower().split())
     architecture = " ".join(
         (REPO / "docs" / "architecture" / "README.md").read_text().lower().split()
@@ -30,26 +33,26 @@ def test_current_docs_explain_bounded_review_context_composition_and_protocol():
         "--ambiguity ask",
         "host-visible explicit evidence",
         "explicit supplied artifact is authoritative",
-        "unmarked artifacts ignore adjacent json",
-        "marked composites require a valid bound manifest",
-        "does not grant repository, provider, external-tool, or write authority",
+        "a marked composite is refused without one",
+        "an ordinary artifact ignores json beside it",
+        "does not grant repository, provider, external-tool, write",
     ):
-        assert phrase in readme, phrase
+        assert phrase in skills, phrase
     assert "host-session resolver" in docs
     assert "deterministic, content-bound composite" in docs
     assert "normal run then creates the snapshot and frozen artifacts/resume path" in architecture
 
 
-def test_readme_first_review_preflight_covers_standalone_and_composed_contexts():
-    readme = REPO.joinpath("README.md").read_text()
-    start = readme.index("On the first review request in a host task")
-    end = readme.index("The built-in profiles", start)
-    preflight = " ".join(readme[start:end].lower().split())
+def test_first_review_preflight_covers_standalone_and_composed_contexts():
+    skill = (ENTRYPOINTS / "review" / "SKILL.md").read_text()
+    start = skill.index("Pause before dispatch and state the resolved run")
+    end = skill.index("As a run progresses", start)
+    preflight = " ".join(skill[start:end].replace(">", " ").lower().split())
 
     for phrase in (
         "standalone artifact",
         "intent",
-        "every selected plan, review, and change member",
+        "all selected plan, review, and change members",
         "repository",
         "profile/mode",
         "friends",
@@ -69,8 +72,8 @@ def test_live_docs_describe_composer_output_as_content_bound_until_run_freezes_i
     }
     text = {name: " ".join(path.read_text().lower().split()) for name, path in current.items()}
 
-    assert "replaceable before run" in text["README.md"]
-    assert "frozen run-owned artifact and manifest copies" in text["README.md"]
+    assert "output is replaceable before `afriend run`" in text["review skill"]
+    assert "freezes run-owned artifact and manifest copies" in text["review skill"]
     for name, value in text.items():
         assert "immutable composite" not in value, name
 

@@ -7,15 +7,12 @@ readiness state: `ready`, `reachable-unconfigured`, `unavailable`, `disabled`,
 `host-excluded`, or `policy-blocked`. A provider can be installed yet not
 dispatchable; the reason and policy source say what to fix. An empty report
 with no failed friends listed is a real "nothing found"; an empty report where
-the friend table shows failures is not — read the friend table before trusting
-an empty findings section.
+the friend table shows failures is not.
 
-The host is the orchestrator. Every host is `host-excluded` by default;
-`--include-self` adds it labeled `host-self-review (advisory)`,
-`independent=false`, and `--include-self` and `--exclude-self` are mutually
-exclusive overrides. If the host's provider is the only one ready, `doctor`
-reports `host_only_fallback` and exits 0, `report` runs a fresh worker of it as
-a recorded downgrade, and judging modes refuse naming the ways out. A
+The host itself is `host-excluded` by default; see
+[Minimum roster](modes.md#minimum-roster) for how to include it or a fresh
+worker of its provider. If the host's provider is the only one ready, `doctor`
+reports `host_only_fallback` and exits 0. A
 user-level roster file is a deliberate selection and is kept: if it names no
 entry for the host's provider, there is no fallback, `doctor` reports
 `host_only_fallback_blocked` and exits 3, and the run's refusal names
@@ -81,32 +78,61 @@ the original roster. Report actual rounds, failures and outcomes of both runs.
 
 ## A provider is policy-blocked for external tools
 
-External tools are denied by default, independently of the local sandbox. An
-adapter must neutralize inherited provider tools, plugins, apps, MCP servers,
-and built-in browser, computer, and web-search tools; when its installed CLI
-cannot enforce that strategy, readiness is
-`policy-blocked` and the process is not launched. `afriend doctor` names the
-denial limitation.
+External tools are denied by default, independently of the local sandbox. The
+reviewed artifact is untrusted text that could steer a friend into those tools
+with your credentials, and the sandbox limits file reads, not what a tool does
+over the network. An adapter must neutralize inherited provider tools, plugins,
+apps, MCP servers, and built-in browser, computer, and web-search tools; when
+its installed CLI cannot enforce that strategy, readiness is `policy-blocked`
+and the process is not launched. `afriend doctor` names the denial limitation.
 
-How each provider denies them: claude, codex, pi and omp by argv
-(`external_tools=deny-argv`); opencode and kimi by launching on a private
-configuration that carries none of the user's or the repository's MCP
-servers, plugins, hooks or tools (`external_tools=isolated-config`; the
-measurements are in each adapter file); Ollama has none. Only Antigravity
-(`agy`) stays `external_tools=uncontrolled`, because a reviewed repository's
-`.agents/mcp_config.json` starts MCP servers that nothing can turn off.
+How each provider denies them:
+
+- **claude, codex, pi and omp** take flags that switch them off
+  (`external_tools=deny-argv`). A confined omp runs on a private copy of
+  `agent.db*`, `config.yml` and `models.yml`, without `mcp.json` or
+  `sessions/`. The login comes from `$XDG_DATA_HOME/omp` when omp keeps it
+  there.
+- **opencode** runs on a private `OPENCODE_CONFIG_DIR` holding only the
+  provider, model and auth keys of your own configuration, with project and
+  Claude Code configuration disabled (`external_tools=isolated-config`). It
+  always loads a system-wide directory too (`/etc/opencode`, macOS
+  `/Library/Application Support/opencode`). The OS sandbox masks that one;
+  without a sandbox, a non-empty one makes opencode `uncontrolled`.
+- **kimi** runs on a private `KIMI_CODE_HOME` with `[[hooks]]` removed from
+  `config.toml` and none of your MCP servers, also `isolated-config`.
+  `KIMI_CODE_TRUST_WORKSPACE=0` makes it skip a repository's `.mcp.json`, and
+  its reviewer profile keeps a repository's `AGENTS.md` and skills out of the
+  model's instructions.
+- **ollama** has none.
+- **agy** cannot, so it is `external_tools=uncontrolled`. A confined agy sees
+  neither your MCP servers nor the reviewed repository's: its private home
+  carries no MCP configuration, and the sandbox masks `.agents/` and
+  `.agent/`. Its own web, browser, image and messaging tools stay on, and no
+  flag or setting turns them off.
+
+The private copies are deleted when the friend exits, even with `--keep`. The
+measurements behind each claim are in the adapter files.
+
+To run an uncontrolled provider, grant it yourself:
+
+```bash
+afriend run spec.md --allow-external-tools=agy     # this run only
+afriend providers allow-external-tools agy         # every run, until you
+afriend providers deny-external-tools agy          #   withdraw it
+afriend profiles create trusted --base balanced --allow-external-tools agy
+```
 
 `--allow-external-tools=PROVIDER` is a required-value, repeatable per-run
 opt-in. `--allow-external-tools=*` is the explicit global form. Unknown,
-duplicate, mixed `*` plus provider, or valueless grants fail before dispatch.
+duplicate, or mixed (`*` plus a provider) grants fail before dispatch, and so
+do valueless ones.
+
 A standing grant lives only in the user's own configuration, never in the
-reviewed repository: `afriend providers allow-external-tools NAME` (withdraw
-with `deny-external-tools NAME`), or `allow_external_tools` in a custom review
-profile (`afriend profiles create trusted --base balanced
---allow-external-tools agy`), so a "trusted" profile can grant what the
-default does not. Grants are unioned; `afriend doctor`, `afriend providers
-list`, run.json (`external_tool_grant_sources`) and report.md name the source
-of each. The host never grants on the user's behalf. A grant may expose
+reviewed repository: per provider, or as `allow_external_tools` in a custom
+review profile, so a "trusted" profile can grant what the default does not.
+Grants are unioned; `afriend doctor`, `afriend providers list`, run.json
+(`external_tool_grant_sources`) and report.md name the source of each. The host never grants on the user's behalf. A grant may expose
 provider-managed integrations that the runner cannot inventory completely,
 and grants do not change provider defaults. A resume uses exactly the grants
 the run recorded, whatever their source, and says so on stderr: repeat the
@@ -123,7 +149,8 @@ can affect every selected friend.
 ## Antigravity is policy-blocked even though it has a controlled reviewer
 
 For each Antigravity dispatch, the packaged `afriend-reviewer` agent is
-staged into the run's isolated workspace. The adapter selects it with `--agent
+staged into the run's isolated workspace. It never edits your global
+Antigravity configuration. The adapter selects it with `--agent
 afriend-reviewer`, `--disable-slash-commands`, and `--sandbox`. `--mode plan`
 is deliberately not passed: agy warns that `--disable-slash-commands`, in the
 same list, makes it inert.
@@ -198,8 +225,7 @@ in `tests/test_adapters.py`, which enforces it.
 ## A named model is rejected
 
 A named model is a requested value passed to the provider, not a value
-afriend validates against a known list (`SKILL.md` "Model selection
-provenance"). If the provider rejects it — unknown slug, wrong account tier,
+afriend validates against a known list ([provenance](modes.md#model-selection-provenance)). If the provider rejects it — unknown slug, wrong account tier,
 deprecated name — do not guess a replacement or fall back to a value from
 training data or memory: names, gating, and defaults change over time and per
 account. List that provider's *actual current* models first, then pick from
@@ -253,29 +279,18 @@ next section.
 
 ## The run says "doc scope only"
 
-Use either supported form to select review context:
+A review gets repository code only when afriend can tie the artifact to a
+repository. Run it from the repository that holds the file, or name one with
+`--repo`; see "Review context and run scope" in `SKILL.md`. The usual reasons
+for doc scope only, with a warning on stderr:
 
-```bash
-afriend run docs/plan.md --mode report
-afriend run /tmp/reviews/plan.md --repo "$PWD" --mode report
-```
+- The artifact is outside a Git repository.
+- It is a symlink whose target is outside the repository you ran from.
 
-The first form selects scope automatically only when the artifact's resolved
-final target is inside the invocation repository: it gets a repository
-snapshot. An in-repository symlink whose target resolves outside that
-repository is doc scope only, and no repository snapshot is minted; one outside
-a Git repository gets doc scope only, so friends can read its text but not
-repository code. The second form explicitly selects code context: `--repo`
-must name the target repository's Git worktree root. It is the deliberate route
-for an independently frozen external artifact together with selected
-repository code. `--repo` does not grant new provider, external-tool, or write
-authority. A resume uses the saved repository scope and rejects `--repo`.
-
-Normal untracked, non-ignored files are included in that snapshot. Gitignored
-files are deliberately excluded from automatic Git-blob binding; when the
-artifact itself is ignored, the automatic run fails rather than silently
-falling back to a stale `HEAD` copy. Use the explicit `--repo` form when that
-artifact needs a named repository's code context.
+An untracked file is included in the snapshot. A gitignored artifact stops the
+run instead, because its content cannot be bound to a Git blob and reading
+`HEAD` could review a stale copy. Name the repository with `--repo`. A resume
+uses the saved repository scope and rejects `--repo`.
 
 ## A confined Linux friend cannot resolve its model endpoint
 

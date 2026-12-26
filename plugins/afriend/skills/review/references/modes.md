@@ -1,27 +1,30 @@
 # Modes
 
-| Mode | Status | What it does |
-|---|---|---|
-| `report` | **implemented** | One round. Every friend critiques in parallel; claims are merged (exact-match only) and ranked by severity in `report.md`. |
-| `crossexam` | **implemented** | `report`, then friends judge each other's claims across rounds until every claim settles, deadlocks, or a ceiling is hit. |
-| `gate` | **implemented** | Cross-examination, then every surviving non-advisory claim needs an explicit resolution before the gate clears. |
-| `loop` | **implemented** | Cross-examination, repeated until two consecutive rounds surface nothing new. |
+| Mode | What it does |
+|---|---|
+| `report` | One round. Every friend critiques in parallel; claims are merged (exact-match only) and ranked by severity in `report.md`. |
+| `crossexam` | `report`, then friends judge each other's claims across rounds until every claim settles, deadlocks, or a ceiling is hit. |
+| `gate` | Cross-examination, then every surviving non-advisory claim needs an explicit resolution before the gate clears. |
+| `loop` | Cross-examination, repeated until two consecutive rounds surface nothing new. |
 
 The effective default profile is `quick`, which selects `report`. `balanced`
 selects `crossexam`; `thorough` selects `loop`. Use `afriend run <artifact>
 --profile NAME` for a per-run choice. An explicit `--mode` wins over a
-profile's mode; explicit safe run flags win over profile settings. In other
-words, `report` is the default effective mode for a new installation.
+profile's mode; explicit safe run flags win over profile settings. Without
+either, `report` is the default.
 
 ## Minimum roster
 
 A `report` with one friend is allowed as a recorded downgrade in `run.json`
-and `report.md`; it is one review, not a cross-examination. Every host
-(Claude Code, Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity, ...) is
-excluded from its own roster by default. `--include-self` adds it as an
-advisory friend: its row is `host-self-review (advisory)` and
-`independent=false`, its findings remain visible, and its verdicts cannot
-settle claims. When the host's own provider is the only one ready, `report`
+and `report.md`; it is one review, not a cross-examination.
+
+The host is the orchestrator, and one rule covers every host (Claude Code,
+Codex, OpenCode, oh-my-pi, Kimi Code, Antigravity, ...): it is excluded from
+its own roster by default. `--include-self` adds it as an advisory friend: its
+row is `host-self-review (advisory)` and `independent=false`, its findings
+remain visible, and its verdicts cannot settle claims. `--exclude-self` keeps
+strict exclusion, with no host-only fallback. The two are mutually exclusive.
+When the host's own provider is the only one ready, `report`
 runs one fresh worker of that provider instead of stopping, and records a
 `host-only fallback:` downgrade naming why.
 
@@ -37,9 +40,9 @@ convergence. A separately launched host-provider worker can be made a fresh
 worker only with explicit `--fresh-host-worker`, and its host-family
 correlation remains disclosed. On a host-only machine the refusal names
 the ways out for that host: another provider, two fresh host workers under
-`--qualification-policy distinct-sessions`, or `--mode report`. This preflight rule prevents an advisory or
-single-reviewer judging run from leaving artifacts that look resumable or
-authoritative.
+`--qualification-policy distinct-sessions`, or `--mode report`. Refusing before
+dispatch keeps an advisory or single-reviewer judging run from leaving
+artifacts that look resumable or authoritative.
 
 ## Cross-examination
 
@@ -157,9 +160,10 @@ overshoot. Both live in user configuration only, never in the
 reviewed repository. `afriend doctor`, the bare `afriend` home screen,
 `run.json` (`token_budget`) and `report.md` show the effective budget.
 
-Tokens, not money: afriend has no pricing data. A friend whose CLI reports no
-usage, or only part of it (kimi, some opencode runs), counts what it did
-report; the spent total is then labelled as an estimate.
+Tokens, not money: afriend has no pricing data, so there is no
+`--max-spend-usd`. A call that ended before its CLI reported usage, such as a
+timeout, counts what it did report, and the spent total is then labelled as an
+estimate.
 
 ## Gate
 
@@ -476,10 +480,6 @@ the default usable with no harness attached.
 
 ### Provider selection and readiness
 
-The host is the orchestrator, and every host is excluded from its own roster
-by default. `--include-self` adds it, marked `host-self-review (advisory)` and
-`independent=false`; `--exclude-self` keeps strict exclusion (no host-only
-fallback). The two are mutually exclusive overrides.
 Provider preferences live in the user's XDG configuration, never in the
 reviewed repository:
 
@@ -500,8 +500,9 @@ afriend providers clear-run-max-tokens
 ```
 
 Ports are the outbound TCP ports an OS-confined friend may connect to, beyond
-the default 443 and 53 and its own proxy's port; see troubleshooting.md's
-sandbox section for how they are enforced on Linux and macOS.
+the default 443 and 53 and its own proxy's port. See
+[network egress](troubleshooting.md#the-sandbox-breaks-a-friend-that-used-to-work)
+for how they are enforced on Linux and macOS.
 
 ### Model selection provenance
 
@@ -531,22 +532,15 @@ probed. Readiness is assessed before `--max-friends`: only `ready` providers
 consume capacity; `reachable-unconfigured`, `unavailable`, `disabled`,
 `host-excluded`, and `policy-blocked` candidates do not. `afriend doctor`
 lists every known provider with one of those readiness states, its policy
-source, and remediation. It exits `0` if at least one provider is ready and
-exits `3` if no provider is ready.
+source, and remediation. It exits with the code a plain `afriend run` would:
+`0` when that run would dispatch, `2` when it would refuse a usage or
+authority error, `3` when no usable friend remains. Add `--profile NAME` or
+`--mode MODE` to check that run instead. `afriend doctor --probe` also launches
+each friend once and exits `1` when one does not answer.
 
-External tools are denied by default. The denial is distinct from local
-read-only/OS confinement and covers provider-managed tools, plugins, apps,
-MCP servers, and built-in browser, computer, and web-search tools. A provider
-that cannot enforce denial is `policy-blocked`
-unless the operator explicitly passes the repeatable, required-value
-`--allow-external-tools=PROVIDER` for that run. Use
-`--allow-external-tools=*` only for an explicit global grant. Unknown,
-duplicate, or mixed `*` plus provider grants — and valueless grants — are invalid. No repository configuration can grant
-this authority, and these grants do not change provider defaults. The user's
-own configuration can hold a standing grant per provider (`afriend providers
-allow-external-tools NAME`) or per custom profile (`allow_external_tools`);
-each grant's source is recorded, and the host never grants on the user's
-behalf.
+External tools are denied by default, and a provider that cannot enforce that
+is `policy-blocked` until you grant it. See
+[granting external tools](troubleshooting.md#a-provider-is-policy-blocked-for-external-tools).
 
 | Flag | Effect |
 |---|---|
@@ -573,20 +567,19 @@ behalf.
 
 `afriend init --guided` previews setup with no writes. It reports the
 available built-in profiles, provider readiness, the advisory host role when
-detected, and that external tools remain denied. Add exact selections and
-`--apply` to persist only those selections plus the generated roster:
-
-```bash
-afriend init --guided --default-profile balanced --enable-provider claude
-afriend init --guided --apply --default-profile balanced --enable-provider claude
-```
+detected, and that external tools remain denied. Adding `--apply` persists only
+the selections you name, plus the generated roster. The configure skill has the
+commands.
 
 Plain `afriend init` writes only a discovered roster. `afriend profiles list`,
 `show`, `create`, `update`, `delete`, and `set-default` manage named profiles
-in the user configuration. Their safe values are mode, preset, lenses,
-friend/timeout ceilings, and round/iteration ceilings; profiles cannot select
-providers, friends, models, credentials, forwarded environment, external
-tools, unsafe arguments, or sandbox exceptions.
+in the user configuration. A profile holds review settings: mode, preset,
+lenses, qualification policy, per-round cost controls, and the friend, timeout,
+token, round and iteration limits. It cannot select providers, friends or
+models, or carry credentials, forwarded environment, unsafe arguments or
+sandbox exceptions. A custom profile can hold one kind of authority, a standing
+external-tools grant (`--allow-external-tools NAME`); built-in profiles grant
+nothing.
 
 ### Run status and claim discovery
 
@@ -620,11 +613,6 @@ and accepts or rejects the proposal.
 `--next` shows a claim only when the highest-priority choice is unique. A
 resolution still needs `--claim`, a user-supplied disposition, and evidence.
 
-Use `afriend doctor --chat` to inspect installed receivers, active listener
-counts and recent live checks without sending a message. The `--json` output
-includes these details under `chat.receivers`. A peer review through chat
-is advisory and does not change run state.
-
 `afriend doctor --gc` removes run directories with
 no `report.md` — every path out of a run writes one, so its absence means the
 process died. A run halted for the orchestrator keeps its report and survives.
@@ -641,19 +629,11 @@ False` in the report for every friend —
 the runner cannot know what an unvalidated flag re-enabled. Use the `=` form:
 `--unsafe-extra-args='--foo'`.
 
-**There is no `--max-spend-usd`.** Bounding spend in dollars needs per-CLI
-cost reporting nobody has captured, and a flag that silently never fires is
-worse than none — you would set it and believe you were protected. Use
-`--max-calls`, which is enforced before dispatch, or `--max-tokens`, which
-stops new calls once reported spend reaches it (calls already running finish,
-so spend can exceed it; see the token budget above).
-
 ### Token usage
 
 Every friend run records the tokens its CLI reported, read from that CLI's own
-output through the adapter's `[usage]` table. claude, codex, pi, opencode and
-agy report usage; kimi, omp and ollama are marked unavailable, because no
-captured output of theirs carries token counts. In each friend row of
+output (or, for kimi, its session log) through the adapter's `[usage]` table.
+Every built-in provider reports it. In each friend row of
 `run.json`, and as `usage=` lines in its `.meta`:
 
 - `usage`: `{input_tokens, cache_read_tokens, output_tokens, total_tokens}`.
@@ -732,17 +712,16 @@ Run `afriend run --help` for the full flag list.
 
 ## Exit codes
 
-`afriend run` and `afriend doctor` use these exit codes; not every code is reachable by
-every command in this build:
+`afriend run` and `afriend doctor` use these exit codes:
 
-| Code | Meaning | Reachable today via |
+| Code | Meaning | When |
 |---|---|---|
-| `0` | success | a run that reached terminal states with nothing blocked; `afriend doctor [--profile NAME] [--mode MODE]` when `afriend run` with those flags here would resolve a roster |
-| `1` | gate blocked, or run incomplete | every dispatched friend failed (`12` instead with `--require-friends`); a `crossexam` that left claims undecided or lost a required friend mid-round; a `crossexam` or `gate` whose critique round had an independent friend fail or no independent friend answer, even with no claims raised; or a `gate` with claims still needing a resolution |
+| `0` | success | a run that reached terminal states with nothing blocked; `afriend doctor` when a run here would resolve a roster |
+| `1` | gate blocked, or run incomplete | every dispatched friend failed (`12` instead with `--require-friends`); a `crossexam` that left claims undecided or lost a required friend mid-round; a `crossexam` or `gate` whose critique round had an independent friend fail or no independent friend answer, even with no claims raised; a friend's failed login; a `gate` with claims still needing a resolution; or `afriend doctor --probe` when a friend did not answer |
 | `2` | usage/config error | `afriend doctor` when a plain `afriend run` would refuse its roster as a usage or authority error (for example a roster naming an ungranted `uncontrolled` provider); a missing artifact, a malformed `--friend` value, an unknown `cli` in `--friend`, an invalid model in a `cli:lens:model` value, `--max-rounds 1` with a judging mode, a `--resume` naming a run that does not exist or did not halt for the orchestrator, an existing `--out` directory, or an `afriend resolve` naming no location / an unknown claim / a `fixed` without verifiably changed evidence |
 | `3` | no usable friends for the requested mode | `afriend run` when discovery finds nothing usable, or when `crossexam`, `gate`, or `loop` cannot meet the selected qualification policy; `afriend doctor` when a plain `afriend run` would find no usable friend in its effective roster |
 | `10` | needs orchestrator | `--merge orchestrator` halting for merge adjudication; resume with `afriend run --resume` |
-| `11` | ceiling hit | a judging mode hitting `--max-calls`, `--max-rounds` budget, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations`; final, so start a new run with a higher value of that flag rather than `--resume` |
+| `11` | ceiling hit | a run hitting `--max-calls`, `--max-wall-clock`, `--max-tokens`, or `--max-loop-iterations`; final, so start a new run with a higher value of that flag rather than `--resume`. Reaching `--max-rounds` is not a ceiling: claims still disputed become `deadlocked` |
 | `12` | below quorum | `--require-friends N` set, and fewer than `N` friends, or none, produced a usable answer this run |
 
 A ceiling outranks every outcome below it, quorum included: a truncated run

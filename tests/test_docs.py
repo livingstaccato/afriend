@@ -24,11 +24,10 @@ def test_readme_leads_with_the_banner():
 
 
 def test_scope_selection_docs_explain_artifact_location_and_snapshot_rules():
-    readme = REPO.joinpath("README.md").read_text()
     skill = AFRIEND / "SKILL.md"
     troubleshooting = (AFRIEND / "references" / "troubleshooting.md").read_text()
 
-    assert "outside a Git repository" in readme
+    assert "outside a Git repository" in troubleshooting
     assert "repository snapshot" in skill.read_text()
     assert "untracked" in troubleshooting
     assert "ignored" in troubleshooting
@@ -309,14 +308,35 @@ def test_shipped_docs_do_not_call_implemented_features_absent():
     assert not offenders, "docs call an implemented feature absent:\n" + "\n".join(offenders)
 
 
-def test_docs_index_links_only_to_existing_files():
-    index = REPO / "docs" / "README.md"
-    import re
+def _heading_anchors(path: Path) -> set[str]:
+    """The `#fragment` GitHub gives each heading of a Markdown file."""
+    prose = re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.M | re.S)
+    headings = re.findall(r"^#+ (.+)$", prose, re.MULTILINE)
+    return {
+        re.sub(r"[^\w\- ]", "", heading.lower()).strip().replace(" ", "-") for heading in headings
+    }
 
-    for target in re.findall(r"\]\(([^)#][^)]*)\)", index.read_text()):
-        if target.startswith("http"):
-            continue
-        assert (index.parent / target).exists(), target
+
+def test_docs_link_only_to_existing_files_and_headings():
+    """Each topic has one home and the other docs link to it, so a renamed
+    heading would strand a reader."""
+    docs = [
+        REPO / "README.md",
+        REPO / "AGENTS.md",
+        *(REPO / "docs").rglob("*.md"),
+        *ENTRYPOINTS.rglob("*.md"),
+        *(REPO / "evals").glob("*/README.md"),
+    ]
+    broken = []
+    for doc in docs:
+        for link in re.findall(r"\]\(([^)\s]+)\)", doc.read_text(encoding="utf-8")):
+            if link.startswith("http"):
+                continue
+            target, _, fragment = link.partition("#")
+            path = doc.parent / target if target else doc
+            if not path.exists() or (fragment and fragment not in _heading_anchors(path)):
+                broken.append(f"{doc.relative_to(REPO)}: {link}")
+    assert not broken, "\n".join(broken)
 
 
 def test_evals_file_is_valid_and_has_cases():
@@ -535,7 +555,9 @@ def test_live_docs_and_run_flow_explain_doc_scope_warning_and_confined_dns():
     safeguards, not implementation trivia.  Both prose and the diagram must
     describe them so a thin review or a DNS failure can be diagnosed.
     """
-    readme = " ".join(REPO.joinpath("README.md").read_text().lower().split())
+    troubleshooting = " ".join(
+        (AFRIEND / "references" / "troubleshooting.md").read_text().lower().split()
+    )
     diagram = " ".join(
         REPO.joinpath("docs/architecture/run-flow.puml")
         .read_text()
@@ -545,9 +567,9 @@ def test_live_docs_and_run_flow_explain_doc_scope_warning_and_confined_dns():
     )
     visible = _svg_visible_text(REPO / "docs" / "architecture" / "run-flow.svg").lower()
 
-    assert "doc-scope warning" in readme
-    assert "resolv.conf" in readme
-    assert "resolver target" in readme
+    assert "doc scope only, with a warning on stderr" in troubleshooting
+    assert "resolv.conf" in troubleshooting
+    assert "resolver target" in troubleshooting
     assert "warn on stderr before dispatch" in diagram
     assert "resolver target" in diagram
     assert "resolver target" in visible
@@ -563,8 +585,8 @@ def test_modes_explains_resume_authority_exception_and_doctor_readiness():
     assert "afriend run --resume <run-id> --allow-external-tools=agy" in modes
     assert "lists every known provider" in modes
     assert "disabled providers are not probed" in modes
-    assert "exits 0 if at least one provider is ready" in modes
-    assert "exits 3 if no provider is ready" in modes
+    assert "exits with the code a plain afriend run would" in modes
+    assert "3 when no usable friend remains" in modes
     assert "no other flags" not in modes
 
 
@@ -579,7 +601,7 @@ def test_unsafe_override_docs_keep_write_protection_separate_from_read_confineme
     )
 
     assert "verified self-confining provider" not in " ".join((readme, skill, troubleshooting))
-    assert "mode controls writes, not filesystem reads" in readme
+    assert "it controls writes, not filesystem reads" in troubleshooting
     assert "does not replace os read confinement" in skill
     assert "only permits fallback when os confinement is unavailable" in modes
     assert "does not disable an available os sandbox" in modes

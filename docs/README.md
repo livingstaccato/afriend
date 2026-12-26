@@ -20,22 +20,14 @@ quick overview and install commands, see the [top-level README](../README.md).
 
 When a review needs several files, the host-session resolver identifies the
 evidence you selected. The CLI packages those files in a deterministic,
-content-bound composite and lists their hashes in a manifest. This lets you
-check what the reviewers will see before they start.
-
-`afriend resume <run-id>` routes through `review` to `afriend run --resume
-<run-id>`; it is not a claim resolution and requires no disposition or
-evidence.
-
-> Entrypoint skills and runtime assets live under `src/afriend/assets/` and
-> ship inside the Python wheel. Edit canonical assets there, then run
-> `make plugin-sync-copy` to update `plugins/afriend/skills/`.
+content-bound composite and lists their hashes in a manifest, so you can check
+what the reviewers will see before they start.
 
 ---
 
 ## Local chat
 
-The [README's three-session example](../README.md) uses
+The [README's three-session example](../README.md#chat-between-open-sessions) uses
 the skill to handle IDs. For direct CLI use, start two terminals under the
 same OS account in one Git checkout or linked worktrees. Separate clones
 have separate rooms. Outside Git or across repositories, add the same
@@ -102,7 +94,7 @@ can submit a late answer after expiry. It appears under `late_answer` and
 does not increase coverage. The recipient can read the artifact from the
 time of the offer. Cancelling work does not revoke that access.
 
-### Automatic notices
+### Check whether a peer is listening
 
 `afriend doctor` reports Python SQLite support and which of the seven
 interactive chat hosts it finds on PATH during provider discovery. It skips
@@ -111,13 +103,15 @@ disabled providers and leaves the store alone. Use
 `effective_delivery` in JSON. A successful join with `--delivery live` only
 requests live delivery. A manual membership can start a listener later.
 
-### Prepare a receiver
+### Automatic notices
+
+#### Prepare a receiver
 
 Use the `afriend` executable you plan to keep. The tools for Codex, Pi and
 OpenCode store its full path and stop working if it goes away, as one from a
-temporary `uvx` environment or a deleted checkout does. If you already use the full
-plugin, refresh it with `afriend skills update` first. For chat alone, the
-following commands are enough.
+temporary `uvx` environment or a deleted checkout does. If you already use the
+full plugin, refresh it with `afriend skills update` first. For chat alone,
+these commands are enough.
 
 ```sh
 afriend chat setup                 # inspect paths and existing registrations
@@ -128,7 +122,7 @@ afriend doctor --chat              # check setup and active listener counts
 To select just two hosts, append `--host pi --host opencode`. Setup reuses
 plugin skills, installs missing standalone chat skills and adds tools for
 Codex, Pi and OpenCode. A conflict leaves the existing file or registration
-alone. See [receiver troubleshooting](installation-troubleshooting.md)
+alone. See [receiver troubleshooting](installation-troubleshooting.md#chat-receivers)
 for upgrades, repair and removal.
 
 In the doctor table, **ready** means the expected files or plugin registration
@@ -175,9 +169,8 @@ inside the receiving thread. For one-shot sessions, missing tools or denied
 permissions use `afriend chat wait --session TESTS --timeout 120` in the
 foreground. Never override a host's conversation ID.
 
-The [idle delivery checks](../evals/chat/README.md) exercise each receiver
-with real model calls. For example, run
-`python3 evals/chat/notice.py --live agy opencode` from the checkout.
+The [idle delivery checks](../evals/chat/README.md#check-idle-delivery-on-each-harness) exercise each receiver
+with real model calls.
 
 The default stdout listener emits one line per notice. A plain terminal
 prints the line and needs a host integration to trigger a turn. Add `--json`
@@ -241,8 +234,7 @@ Targeted sends (even to all peers), handoffs, review requests and older
 messages without broadcast metadata stay out of this view. A session viewer
 sees events it sent or received, including acknowledged mail. Both filters
 narrow the chosen view. Use `--peer` with a name or ID for either direction.
-The observer emits display names, omitting session handles and retry keys.
-Sessions share the same OS account and local store.
+The observer emits display names, omitting session IDs and retry keys.
 
 The full-screen view needs a UTF-8 POSIX terminal with color and interactive
 input. A filled circle marks a listening peer. A hollow circle means manual
@@ -265,8 +257,7 @@ slam and `**emphasis**` triggers spotlight. Choose
 Use `--tail N` for 0–50 initial messages (default 20). `--once` prints a
 snapshot. Pipes, `NO_COLOR` and `--plain` use line output. `--json` emits
 one `afriend.chat/1` object per line, starting with the roster and then
-roster changes and individual events with full message bodies. Connection
-notices carry `connection` set to `stale` or `recovered`.
+roster changes and individual events with full message bodies.
 Watching never starts a turn. A foreground `wait` can leave a listening
 indicator visible for up to two seconds after a crash.
 
@@ -325,8 +316,8 @@ Messages are limited to 16 KiB, review inputs and submissions to 1 MiB
 each. One message reaches at most 50 peers: `--broadcast` in a larger room is
 refused, so send to named peers instead. A sender can have 32 open requests.
 Requests default to 24 hours. Use `--deadline SECONDS` on an offer or review
-to change that deadline, from 1 second to 30 days (2592000). Idle memberships and messages expire after
-30 days. Expiration leaves stored data on disk until cleanup.
+to change that deadline, from 1 second to 30 days (2592000). Idle memberships
+and messages expire after 30 days. Expiration leaves stored data on disk until cleanup.
 
 ```sh
 afriend chat prune --older-than 30             # preview threads, memberships and rooms
@@ -339,28 +330,12 @@ open requests, retry windows, and ordinary runs.
 
 ---
 
-## Installation & platforms
+## Installation, platforms & architecture
 
 | Document | What it covers |
 |---|---|
-| [installation and plugin troubleshooting](installation-troubleshooting.md) | CLI and plugin marketplace setup, recovery from a missing marketplace file, and Windows platform notes |
-
----
-
-## Architecture & diagrams
-
-| Diagram | What it shows |
-|---|---|
-| [Chat delivery](architecture/chat-delivery.svg) | How an idle agent gets a question and what shows up in the watcher |
-| [Module architecture](architecture/components.svg) | Where to find the code for chat, review, isolation and reporting |
-| [Run flow](architecture/run-flow.svg) | How afriend chooses reviewers and limits what they can read |
-| [Claim lifecycle](architecture/claim-lifecycle.svg) | How afriend keeps both authors when reviewers report the same issue |
-| [Cross-examination](architecture/crossexam-states.svg) | How a finding changes as reviewers agree or disagree |
-| [Gate workflow](architecture/gate-workflow.svg) | How to resolve findings that block a gate |
-| [Skill selection](architecture/skill-routing.svg) | Which skill handles each request |
-
-See [architecture/README.md](architecture/README.md) for rendering conventions
-(`make diagrams` regenerates all committed PNG and SVG renders).
+| [installation and plugin troubleshooting](installation-troubleshooting.md) | Adding skills to a host, keeping them current, chat receivers, recovery and Windows notes |
+| [architecture](architecture/README.md) | Seven diagrams of chat, reviews and skill selection, and how to render them |
 
 ---
 
@@ -370,6 +345,7 @@ See [architecture/README.md](architecture/README.md) for rendering conventions
 |---|---|
 | [AGENTS.md](../AGENTS.md) | Repository layout, canonical-vs-mirror asset rules, and `make quality` gates (including the SLOC + function-ratchet cap) |
 | [release process](release-process.md) | Exact-commit CI verification, OIDC PyPI publishing, and interrupted-upload recovery |
+| [chat evals](../evals/chat/README.md) | Recorded replay, a live three-way conversation and idle delivery checks |
 | [skill-selection evals](../evals/skill-selection/README.md) | Live Claude Code and Codex skill-selection evals |
 | [friend eval](../evals/friends/README.md) | Live end-to-end defect-finding eval and scoring methods |
 | [brand assets](images/README.md) | Logo/banner sizes and regeneration |
