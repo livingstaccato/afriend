@@ -347,6 +347,107 @@ def test_dispatch_round_returns_completed_and_refused_attempts_when_one_friend_e
     assert started == [good.name, refused.name]
 
 
+def test_dispatch_round_does_not_livelock_when_shutdown_cancels_queued_future(
+    monkeypatch, tmp_path
+):
+    """Regression test for CPython's ThreadPoolExecutor.shutdown(cancel_futures=True)
+    leaving drained futures in CANCELLED (never CANCELLED_AND_NOTIFIED), which
+    concurrent.futures.wait() does not treat as done."""
+    from afriend.progress import Progress
+
+    refused = _spec("refused-ops-0")
+    undispatched = _spec("undispatched-ops-0")
+    specs = [refused, undispatched]
+    store = RunStore(tmp_path, "run-cancel-livelock")
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("# artifact\n")
+    prompts = {}
+    for spec in specs:
+        prompt = store.friend_prompt_path(1, spec.name)
+        prompt.write_text(f"prompt for {spec.name}\n")
+        prompts[spec.name] = prompt
+
+    all_submitted = threading.Event()
+    shutdown_called = threading.Event()
+    started: list[str] = []
+
+    def fake_dispatch(spec, *_args, **_kwargs):
+        started.append(spec.name)
+        if spec is refused:
+            assert all_submitted.wait(timeout=2.0), "timed out waiting for queued submit"
+            raise KeyboardInterrupt("interrupted dispatch")
+        pytest.fail("queued friend should have been cancelled before dispatch")
+
+    def on_pool(pool):
+        if pool is None:
+            return
+        orig_submit = pool.submit
+        orig_shutdown = pool.shutdown
+        submitted = 0
+
+        def tracked_submit(*args, **kwargs):
+            nonlocal submitted
+            fut = orig_submit(*args, **kwargs)
+            submitted += 1
+            if submitted == len(specs):
+                all_submitted.set()
+            return fut
+
+        def tracked_shutdown(*args, **kwargs):
+            result = orig_shutdown(*args, **kwargs)
+            if kwargs.get("cancel_futures") and kwargs.get("wait") is False:
+                shutdown_called.set()
+            return result
+
+        pool.submit = tracked_submit
+        pool.shutdown = tracked_shutdown
+
+    class _SyncProgress(Progress):
+        def friend_finished(self, name, outcome, *, succeeded=True):
+            if name == refused.name:
+                # Hold the worker inside refused's cleanup until the main thread
+                # calls pool.shutdown(wait=False, cancel_futures=True), guaranteeing
+                # undispatched is drained from _work_queue into state CANCELLED.
+                assert shutdown_called.wait(timeout=2.0), "main thread did not cancel futures"
+            return super().friend_finished(name, outcome, succeeded=succeeded)
+
+    monkeypatch.setattr(rounds_mod, "_dispatch", fake_dispatch)
+
+    outcome_box: dict[str, object] = {}
+
+    def _run():
+        try:
+            outcome_box["batch"] = rounds_mod.dispatch_round(
+                specs,
+                1,
+                prompts,
+                store,
+                {},
+                None,
+                tmp_path / "schema.json",
+                artifact,
+                None,
+                None,
+                threading.Event(),
+                max_concurrency=1,
+                on_pool=on_pool,
+                reporter=_SyncProgress(),
+            )
+        except BaseException as exc:
+            outcome_box["exc"] = exc
+
+    runner = threading.Thread(target=_run, daemon=True)
+    runner.start()
+    runner.join(timeout=2.0)
+
+    assert not runner.is_alive(), "dispatch_round livelocked on cancelled queued future"
+    assert "exc" not in outcome_box, f"unexpected error: {outcome_box.get('exc')!r}"
+    batch = outcome_box["batch"]
+    assert [result[0].name for result in batch.results] == [refused.name]
+    assert isinstance(batch.error, KeyboardInterrupt)
+    assert started == [refused.name]
+
+
 def test_critique_keeps_only_prompts_and_rows_for_actual_partial_dispatches(monkeypatch, tmp_path):
     good = _spec("good-ops-0")
     refused = _spec("refused-ops-0")

@@ -466,7 +466,7 @@ def _execute_and_annotate(
         "afriend.friend.dispatch",
         friend=spec.name,
         provider=spec.cli,
-        lens=spec.lens,
+        lens=telemetry.safe_lens(spec.lens),
         model=spec.model,
         transport=transport,
     ) as sp:
@@ -610,7 +610,7 @@ def _dispatch_http(
         "afriend.friend.dispatch",
         friend=spec.name,
         provider=spec.cli,
-        lens=spec.lens,
+        lens=telemetry.safe_lens(spec.lens),
         model=spec.model,
         transport=adapter.transport,
     ) as sp:

@@ -204,9 +204,143 @@ def test_active_backend_records_spans_events_and_metrics(monkeypatch: pytest.Mon
     assert "afriend.chat.duration_seconds" in hist_names
 
 
+def test_lens_sanitization_bounds_cardinality_and_hides_custom_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert telemetry.safe_lens("security") == "security"
+    assert telemetry.safe_lens("ops") == "ops"
+    assert telemetry.safe_lens("check my secret token=abc123") == "configured"
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    counters: list[tuple[str, dict[str, Any]]] = []
+
+    class _Logger:
+        def info(self, name: str, **kwargs: Any) -> None:
+            events.append((name, kwargs))
+
+    class _Counter:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def add(self, amount: int, attributes: dict[str, str] | None = None) -> None:
+            counters.append((self.name, dict(attributes or {})))
+
+    fake = types.SimpleNamespace(
+        __version__="0.12.0",
+        setup_telemetry=lambda cfg=None: None,
+        get_logger=lambda name: _Logger(),
+        counter=lambda name, **kw: _Counter(name),
+    )
+    monkeypatch.setattr(telemetry, "_load_backend", lambda: fake)
+    assert telemetry.init_from_env({"AFRIEND_TELEMETRY": "1"}) is True
+    telemetry.record_friend_dispatch(
+        friend="codex-custom-0",
+        provider="codex",
+        lens="check my secret token=abc123",
+        model=None,
+        transport="exec",
+        os_confined=True,
+        duration_s=1.0,
+        exit_code=0,
+        succeeded=True,
+        timed_out=False,
+        output_truncated=False,
+        response_bytes=128,
+        stderr_bytes=0,
+    )
+    assert counters[0][1]["lens"] == "configured"
+    assert counters[0][1]["os_confined"] == "true"
+    assert events[0][1]["lens"] == "configured"
+
+
+def test_trace_span_never_raises_on_backend_enter_or_exit_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _BrokenEnter:
+        def __enter__(self) -> None:
+            raise RuntimeError("enter boom")
+
+        def __exit__(self, *args: object) -> None:
+            raise RuntimeError("exit boom")
+
+    class _BrokenExit:
+        def __enter__(self) -> str:
+            return "span-handle"
+
+        def __exit__(self, *args: object) -> None:
+            raise RuntimeError("exit boom")
+
+    fake_enter = types.SimpleNamespace(
+        setup_telemetry=lambda cfg=None: None,
+        span=lambda name, **kw: _BrokenEnter(),
+    )
+    monkeypatch.setattr(telemetry, "_load_backend", lambda: fake_enter)
+    assert telemetry.init_from_env({"AFRIEND_TELEMETRY": "1"}) is True
+    with telemetry.trace_span("afriend.broken_enter") as sp:
+        assert sp is None
+
+    telemetry.reset_for_tests()
+    fake_exit = types.SimpleNamespace(
+        setup_telemetry=lambda cfg=None: None,
+        span=lambda name, **kw: _BrokenExit(),
+    )
+    monkeypatch.setattr(telemetry, "_load_backend", lambda: fake_exit)
+    assert telemetry.init_from_env({"AFRIEND_TELEMETRY": "1"}) is True
+    with telemetry.trace_span("afriend.broken_exit") as sp:
+        assert sp == "span-handle"
+
+    with (
+        pytest.raises(ValueError, match="caller error"),
+        telemetry.trace_span("afriend.propagates_caller"),
+    ):
+        raise ValueError("caller error")
+
+
+def test_init_from_env_passes_mapping_without_mutating_os_environ(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    class _Cfg:
+        @classmethod
+        def from_env(cls, env: dict[str, str] | None = None) -> dict[str, str]:
+            assert env is not None
+            seen.append(dict(env))
+            return env
+
+    fake = types.SimpleNamespace(
+        TelemetryConfig=_Cfg,
+        setup_telemetry=lambda cfg=None: None,
+    )
+    monkeypatch.setattr(telemetry, "_load_backend", lambda: fake)
+    monkeypatch.delenv("PROVIDE_TELEMETRY_SERVICE_NAME", raising=False)
+    assert telemetry.init_from_env({"AFRIEND_TELEMETRY": "1", "PROVIDE_LOG_LEVEL": "ERROR"}) is True
+    assert "PROVIDE_TELEMETRY_SERVICE_NAME" not in __import__("os").environ
+    assert seen[0]["PROVIDE_TELEMETRY_SERVICE_NAME"] == "afriend"
+    assert seen[0]["PROVIDE_LOG_LEVEL"] == "ERROR"
+
+
+def test_doctor_reports_telemetry_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from afriend import cli
+
+    monkeypatch.setenv("AFRIEND_SKILLS_CHECK", "0")
+    cli.main(["doctor", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert "telemetry" in payload
+    assert set(payload["telemetry"]) == {"installed", "requested", "active", "version"}
+
+    cli.main(["doctor"])
+    out = capsys.readouterr().out
+    assert "telemetry:" in out
+
+
 def test_real_provide_telemetry_when_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """When `provide-telemetry` is installed (e.g. `uv sync --all-extras`),
-    init_from_env configures it cleanly and all instrumentation calls succeed."""
+    init_from_env configures it cleanly and real Counter/Histogram metrics record."""
     mod = telemetry._load_backend()
     if mod is None:
         pytest.skip("provide-telemetry optional extra not installed")
@@ -214,7 +348,7 @@ def test_real_provide_telemetry_when_installed(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("AFRIEND_TELEMETRY", "1")
     monkeypatch.setenv("PROVIDE_LOG_LEVEL", "ERROR")
     monkeypatch.setenv("PROVIDE_TRACE_ENABLED", "false")
-    monkeypatch.setenv("PROVIDE_METRICS_ENABLED", "false")
+    monkeypatch.setenv("PROVIDE_METRICS_ENABLED", "true")
 
     assert telemetry.init_from_env() is True
     assert telemetry.is_active() is True
@@ -228,5 +362,9 @@ def test_real_provide_telemetry_when_installed(monkeypatch: pytest.MonkeyPatch) 
         next_action="inspect_report",
         duration_s=1.2,
     )
+    run_counter = telemetry._instruments.get("counter:afriend.runs.total")
+    run_hist = telemetry._instruments.get("histogram:afriend.run.duration_seconds")
+    assert run_counter is not None and run_counter.value >= 1
+    assert run_hist is not None and run_hist.count >= 1
     telemetry.shutdown()
     assert telemetry.is_active() is False

@@ -26,6 +26,10 @@ from . import __version__
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off"})
 _ENV_PREFIXES = ("PROVIDE_TELEMETRY_", "PROVIDE_OTLP_", "OTEL_EXPORTER_OTLP_")
+_PUBLIC_LENSES = frozenset(
+    {"ops", "security", "testability", "spec-vs-reality", "assumptions", "scope"}
+)
+_CUSTOM_LENS_LABEL = "configured"
 
 _lock = threading.Lock()
 _backend: Any | None = None
@@ -55,6 +59,11 @@ def _load_backend() -> Any | None:
         return None
 
 
+def safe_lens(lens: str) -> str:
+    """Bound lens cardinality and prevent leaking free-text prompts/secrets."""
+    return lens if lens in _PUBLIC_LENSES else _CUSTOM_LENS_LABEL
+
+
 def status(env: Mapping[str, str] | None = None) -> dict[str, object]:
     """Read-only snapshot of telemetry installation and activation state."""
     mod = _backend if _backend is not None else _load_backend()
@@ -64,6 +73,21 @@ def status(env: Mapping[str, str] | None = None) -> dict[str, object]:
         "active": _active,
         "version": getattr(mod, "__version__", None) if mod is not None else None,
     }
+
+
+def summary_line(env: Mapping[str, str] | None = None) -> str:
+    """Single-line human summary for `afriend doctor`."""
+    snap = status(env)
+    if not snap["installed"]:
+        return "telemetry: not installed (optional; install with afriend[telemetry])"
+    version = f" {snap['version']}" if snap["version"] else ""
+    if snap["active"]:
+        return f"telemetry: provide-telemetry{version} active"
+    if snap["requested"]:
+        return f"telemetry: provide-telemetry{version} installed (requested via env)"
+    return (
+        f"telemetry: provide-telemetry{version} installed (off; set AFRIEND_TELEMETRY=1 to enable)"
+    )
 
 
 def is_active() -> bool:
@@ -87,23 +111,16 @@ def init_from_env(env: Mapping[str, str] | None = None) -> bool:
             if callable(setup):
                 if config_cls is not None and hasattr(config_cls, "from_env"):
                     # Supply sensible defaults for service name/version without
-                    # mutating user-configured environment variables.
-                    overrides: dict[str, str] = {}
-                    source = os.environ if env is None else env
-                    if not source.get("PROVIDE_TELEMETRY_SERVICE_NAME"):
-                        overrides["PROVIDE_TELEMETRY_SERVICE_NAME"] = "afriend"
-                    if not source.get("PROVIDE_TELEMETRY_VERSION"):
-                        overrides["PROVIDE_TELEMETRY_VERSION"] = __version__
-                    prior = {k: os.environ.get(k) for k in overrides}
+                    # mutating global os.environ or dropping caller-supplied env.
+                    merged = dict(os.environ if env is None else env)
+                    if not merged.get("PROVIDE_TELEMETRY_SERVICE_NAME"):
+                        merged["PROVIDE_TELEMETRY_SERVICE_NAME"] = "afriend"
+                    if not merged.get("PROVIDE_TELEMETRY_VERSION"):
+                        merged["PROVIDE_TELEMETRY_VERSION"] = __version__
                     try:
-                        os.environ.update(overrides)
+                        cfg = config_cls.from_env(merged)
+                    except TypeError:
                         cfg = config_cls.from_env()
-                    finally:
-                        for k, old in prior.items():
-                            if old is None:
-                                os.environ.pop(k, None)
-                            else:
-                                os.environ[k] = old
                     setup(cfg)
                 else:
                     setup()
@@ -143,25 +160,35 @@ def reset_for_tests() -> None:
 
 
 def _metric(kind: str, name: str, description: str, unit: str = "") -> Any | None:
-    if not is_active():
-        return None
     key = f"{kind}:{name}"
-    cached = _instruments.get(key)
-    if cached is not None:
-        return cached
-    factory = getattr(_backend, kind, None)
-    if not callable(factory):
-        return None
-    try:
-        inst = (
-            factory(name, description=description, unit=unit)
-            if unit
-            else factory(name, description=description)
-        )
-        _instruments[key] = inst
-        return inst
-    except Exception:
-        return None
+    with _lock:
+        if not (_active and _backend is not None):
+            return None
+        cached = _instruments.get(key)
+        if cached is not None:
+            return cached
+        factory = getattr(_backend, kind, None)
+        if not callable(factory):
+            return None
+        try:
+            inst = (
+                factory(name, description=description, unit=unit)
+                if unit
+                else factory(name, description=description)
+            )
+            _instruments[key] = inst
+            return inst
+        except Exception:
+            return None
+
+
+def _metric_attrs(attrs: Mapping[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in attrs.items():
+        if v is None:
+            continue
+        out[k] = ("true" if v else "false") if isinstance(v, bool) else str(v)
+    return out
 
 
 def _inc(name: str, amount: int | float, *, description: str, unit: str = "", **attrs: Any) -> None:
@@ -173,7 +200,7 @@ def _inc(name: str, amount: int | float, *, description: str, unit: str = "", **
         if hasattr(inst, "inc"):
             inst.inc(amount, **clean)
         elif hasattr(inst, "add"):
-            inst.add(amount, clean)
+            inst.add(amount, _metric_attrs(clean))
     except Exception:
         pass
 
@@ -187,7 +214,7 @@ def _observe(name: str, value: float, *, description: str, unit: str = "", **att
         if hasattr(inst, "observe"):
             inst.observe(value, **clean)
         elif hasattr(inst, "record"):
-            inst.record(value, clean)
+            inst.record(value, _metric_attrs(clean))
     except Exception:
         pass
 
@@ -220,13 +247,28 @@ def trace_span(name: str, **attrs: Any) -> Iterator[Any]:
         yield None
         return
     clean = {k: v for k, v in attrs.items() if v is not None}
+    cm: Any = None
+    sp: Any = None
+    entered = False
     try:
         cm = span_fn(name, **clean)
+        sp = cm.__enter__()
+        entered = True
     except Exception:
+        cm = None
+        sp = None
+    if not entered:
         yield None
         return
-    with cm as sp:
+    try:
         yield sp
+    except BaseException as exc:
+        with suppress(Exception):
+            cm.__exit__(type(exc), exc, exc.__traceback__)
+        raise
+    else:
+        with suppress(Exception):
+            cm.__exit__(None, None, None)
 
 
 def set_span_attrs(sp: Any, **attrs: Any) -> None:
@@ -317,12 +359,13 @@ def record_friend_dispatch(
     failure_reason: str | None = None,
 ) -> None:
     state = "succeeded" if succeeded else ("timed_out" if timed_out else "failed")
+    bounded_lens = safe_lens(lens)
     _inc(
         "afriend.friend.dispatches.total",
         1,
         description="Total friend invocations dispatched",
         provider=provider,
-        lens=lens,
+        lens=bounded_lens,
         status=state,
         transport=transport,
         os_confined=os_confined,
@@ -333,7 +376,7 @@ def record_friend_dispatch(
         description="Wall-clock runtime of one friend invocation",
         unit="s",
         provider=provider,
-        lens=lens,
+        lens=bounded_lens,
         status=state,
     )
     _observe(
@@ -349,7 +392,7 @@ def record_friend_dispatch(
         level="info" if succeeded else "warning",
         friend=friend,
         provider=provider,
-        lens=lens,
+        lens=bounded_lens,
         model=model,
         transport=transport,
         os_confined=os_confined,

@@ -26,6 +26,7 @@ from .. import (
     rosterfile,
     sandbox,
     skillsync,
+    telemetry,
     tokenbudget,
     worktreeledger,
 )
@@ -484,6 +485,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             pass_env=list(getattr(args, "pass_env", None) or []),
         )
 
+    telemetry_info = telemetry.status(os.environ)
+
     if getattr(args, "json", False):
         print(
             json.dumps(
@@ -499,6 +502,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     "run_check": run_check,
                     "skills_behind": skills_behind,
                     "chat": chat_info,
+                    "telemetry": telemetry_info,
                 },
                 indent=2,
                 sort_keys=True,
@@ -554,6 +558,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print(f"run: {command} here would refuse ({where}): {run_check['refusal']}")
         if run_check.get("token_budget"):
             print(f"budget: {run_check['token_budget']['summary']}")
+        print(telemetry.summary_line(os.environ))
         if probed is not None:
             for line in doctorprobe.lines(probed):
                 print(line)

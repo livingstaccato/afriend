@@ -450,6 +450,12 @@ def _run_pool(
             if abort_event.is_set() and not shutdown_requested:
                 pool.shutdown(wait=False, cancel_futures=True)
                 shutdown_requested = True
+            # ThreadPoolExecutor.shutdown(cancel_futures=True) leaves drained
+            # queued futures in state CANCELLED (never CANCELLED_AND_NOTIFIED),
+            # which concurrent.futures.wait() never considers done.
+            pending = {f for f in pending if not f.done()}
+            if not pending:
+                break
             _done, pending = concurrent.futures.wait(
                 pending,
                 timeout=0.05,
