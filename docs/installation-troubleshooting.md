@@ -20,6 +20,30 @@ cd afriend
 uv tool install .
 ```
 
+## Optional telemetry
+
+Base `afriend` has zero runtime dependencies and emits no telemetry. If you
+want structured events, spans, and metrics for runs, rounds, friend dispatches,
+and local chat operations via `provide-telemetry`, install the optional extra:
+
+```bash
+# Local structured telemetry (console/file/metrics via provide-telemetry)
+uv tool install "afriend[telemetry]"
+
+# With OpenTelemetry OTLP export support
+uv tool install "afriend[telemetry-otel]"
+```
+
+Telemetry stays off even when installed unless you opt in via the environment:
+
+- `AFRIEND_TELEMETRY=1` (or `true` / `yes` / `on`) enables collection; set
+  `AFRIEND_TELEMETRY=0` to force it off even if other variables are set.
+- Any non-empty `PROVIDE_TELEMETRY_*`, `PROVIDE_OTLP_*`, or
+  `OTEL_EXPORTER_OTLP_*` variable also activates collection automatically.
+
+All telemetry hooks are best-effort and never block, abort, or alter `--json`
+stdout output.
+
 ## Check that a friend can start
 
 `afriend doctor` gives the full detail for each provider: its readiness and the

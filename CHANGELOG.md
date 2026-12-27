@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.18.0
+
+No breaking changes. This release focuses on terminal UX, interactive setup
+and claim resolution, findings-first review reports, `agy` macOS Seatbelt
+compatibility, and optional `provide-telemetry` instrumentation.
+
+### New
+
+**Interactive setup and claim resolution.** `afriend init -i` walks through
+enabling providers, choosing defaults, and reviewing the generated `.afriend/`
+files on an interactive terminal before writing anything. `afriend resolve RUN -i`
+lets you step through open claims, pick dispositions, and attach evidence
+without hand-typing every flag.
+
+**Color and spacing on interactive terminals.** `afriend`, `afriend run`,
+`afriend status`, `afriend init -i`, and `afriend resolve -i` now use a shared
+TTY palette and cleaner spacing between header, progress, and findings. Pipes,
+`--json`, `NO_COLOR`, and `TERM=dumb` stay plain text.
+
+**Optional `provide-telemetry` instrumentation.** Base `afriend` stays
+stdlib-only with zero runtime dependencies. Installing `afriend[telemetry]` or
+`afriend[telemetry-otel]` and opting in via `AFRIEND_TELEMETRY=1`,
+`PROVIDE_TELEMETRY_*`, `PROVIDE_OTLP_*`, or `OTEL_EXPORTER_OTLP_*` emits
+structured events, spans, and metrics for runs, rounds, friend dispatches
+(runtime, response size, confinement, retries, token usage), and local chat
+operations.
+
+**Easier day-to-day CLI navigation.** Bare `afriend status` now finds the
+latest run in the current repository when you omit a run ID. `afriend` home
+shows `chat` alongside review commands, `run --help` and `chat --help` group
+related options, and `afriend resume` / `afriend review` print direct hints
+for the matching command or skill.
+
+### Reviews
+
+**Findings come first in `report.md`.** Rendered review reports now open with
+the verdict and top findings before detailed provenance and run metadata, so
+you see what matters first without scrolling past boilerplate.
+
+**`agy` 1.6.4 works under macOS Seatbelt.** Recent `agy` releases bind an
+ephemeral loopback port (`127.0.0.1:0` / `[::1]:0`) for their internal CLI
+daemon during startup. The `agy` adapter now opts into
+`ephemeral_loopback_listen = true`, allowing loopback bind/listen on port 0
+inside `sandbox-exec` while continuing to deny arbitrary outbound traffic.
+
+**Tighter skill routing.** Clarified trigger phrasing for `review`, `status`,
+and `configure` skills and updated Codex skill-selection evals to score
+committed handoffs cleanly.
+
+### Chat
+
+**Richer `afriend chat watch` display.** Live watch output now highlights
+severity, verdict, and alignment badges alongside activity animations so
+multi-agent rooms are easier to scan while messages stream in.
+
+### Docs & tooling
+
+- Refreshed the README as **A Friend** with six live terminal recordings
+  covering single-artifact review, multi-friend workflow, chat rooms, replay,
+  multi-provider runs, and PR export.
+- Documented optional telemetry installation and environment variables in
+  `docs/installation-troubleshooting.md`.
+- Upgraded locked development tooling (`ruff`, `mypy`, `pytest`).
+
 ## 0.17.0
 
 Breaking: chat JSON shows public IDs in place of session IDs, the chat store
