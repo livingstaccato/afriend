@@ -14,6 +14,7 @@ a review or `--json` stdout output.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 import importlib
@@ -25,7 +26,7 @@ from . import __version__
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off"})
-_ENV_PREFIXES = ("PROVIDE_TELEMETRY_", "PROVIDE_OTLP_", "OTEL_EXPORTER_OTLP_")
+_ENV_PREFIXES = ("PROVIDE_TELEMETRY_", "PROVIDE_OTLP_", "OTEL_EXPORTER_OTLP_", "OPENOBSERVE_URL")
 _PUBLIC_LENSES = frozenset(
     {"ops", "security", "testability", "spec-vs-reality", "assumptions", "scope"}
 )
@@ -94,6 +95,27 @@ def is_active() -> bool:
     return _active and _backend is not None
 
 
+def _apply_openobserve_defaults(merged: dict[str, str]) -> None:
+    """Bridge OPENOBSERVE_URL (+ optional USER/PASSWORD/ORG/STREAM) to OTLP env vars
+    when OTEL_EXPORTER_OTLP_ENDPOINT is not already set."""
+    oo_url = merged.get("OPENOBSERVE_URL", "").strip().rstrip("/")
+    if not oo_url or merged.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip():
+        return
+    org = merged.get("OPENOBSERVE_ORG", "default").strip() or "default"
+    endpoint = oo_url if "/api/" in oo_url else f"{oo_url}/api/{org}"
+    merged["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint
+    if not merged.get("OTEL_EXPORTER_OTLP_HEADERS", "").strip():
+        headers: list[str] = []
+        user = merged.get("OPENOBSERVE_USER", "")
+        pw = merged.get("OPENOBSERVE_PASSWORD", "")
+        if user and pw:
+            token = base64.b64encode(f"{user}:{pw}".encode()).decode("ascii")
+            headers.append(f"Authorization=Basic {token}")
+        stream = merged.get("OPENOBSERVE_STREAM", "default").strip() or "default"
+        headers.append(f"stream-name={stream}")
+        merged["OTEL_EXPORTER_OTLP_HEADERS"] = ",".join(headers)
+
+
 def init_from_env(env: Mapping[str, str] | None = None) -> bool:
     """Initialize `provide-telemetry` once when installed and requested."""
     global _backend, _active
@@ -113,6 +135,7 @@ def init_from_env(env: Mapping[str, str] | None = None) -> bool:
                     # Supply sensible defaults for service name/version without
                     # mutating global os.environ or dropping caller-supplied env.
                     merged = dict(os.environ if env is None else env)
+                    _apply_openobserve_defaults(merged)
                     if not merged.get("PROVIDE_TELEMETRY_SERVICE_NAME"):
                         merged["PROVIDE_TELEMETRY_SERVICE_NAME"] = "afriend"
                     if not merged.get("PROVIDE_TELEMETRY_VERSION"):

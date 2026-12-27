@@ -45,6 +45,14 @@ def _no_host_skills_check(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_ambient_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Disable ambient telemetry env vars (e.g. OPENOBSERVE_URL or
+    OTEL_EXPORTER_OTLP_ENDPOINT) so unit tests never emit telemetry logs to
+    stderr or export synthetic test runs to a developer's collector."""
+    monkeypatch.setenv("AFRIEND_TELEMETRY", "0")
+
+
+@pytest.fixture(autouse=True)
 def _isolate_user_config(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
     """Point every XDG location at a scratch dir, per test.
 

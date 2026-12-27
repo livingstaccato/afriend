@@ -320,6 +320,63 @@ def test_init_from_env_passes_mapping_without_mutating_os_environ(
     assert seen[0]["PROVIDE_LOG_LEVEL"] == "ERROR"
 
 
+def test_openobserve_env_bridges_to_otlp_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    assert telemetry.is_requested({"OPENOBSERVE_URL": "http://localhost:5080/api/default"}) is True
+    assert (
+        telemetry.is_requested(
+            {"AFRIEND_TELEMETRY": "0", "OPENOBSERVE_URL": "http://localhost:5080/api/default"}
+        )
+        is False
+    )
+
+    seen: list[dict[str, str]] = []
+
+    class _Cfg:
+        @classmethod
+        def from_env(cls, env: dict[str, str] | None = None) -> dict[str, str]:
+            assert env is not None
+            seen.append(dict(env))
+            return env
+
+    fake = types.SimpleNamespace(TelemetryConfig=_Cfg, setup_telemetry=lambda cfg=None: None)
+    monkeypatch.setattr(telemetry, "_load_backend", lambda: fake)
+
+    # URL already containing /api/default is preserved verbatim
+    assert (
+        telemetry.init_from_env(
+            {
+                "OPENOBSERVE_URL": "http://localhost:5080/api/default/",
+                "OPENOBSERVE_USER": "root@example.com",
+                "OPENOBSERVE_PASSWORD": "secret",
+            }
+        )
+        is True
+    )
+    expected_tok = base64.b64encode(b"root@example.com:secret").decode("ascii")
+    assert seen[0]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:5080/api/default"
+    assert (
+        seen[0]["OTEL_EXPORTER_OTLP_HEADERS"]
+        == f"Authorization=Basic {expected_tok},stream-name=default"
+    )
+
+    # Base host URL without /api/ appends /api/<org>; explicit OTEL endpoint wins
+    telemetry.reset_for_tests()
+    assert (
+        telemetry.init_from_env(
+            {
+                "OPENOBSERVE_URL": "http://localhost:5080",
+                "OPENOBSERVE_ORG": "myorg",
+                "OPENOBSERVE_STREAM": "afriend",
+            }
+        )
+        is True
+    )
+    assert seen[1]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:5080/api/myorg"
+    assert seen[1]["OTEL_EXPORTER_OTLP_HEADERS"] == "stream-name=afriend"
+
+
 def test_doctor_reports_telemetry_status(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -345,6 +402,8 @@ def test_real_provide_telemetry_when_installed(monkeypatch: pytest.MonkeyPatch) 
     if mod is None:
         pytest.skip("provide-telemetry optional extra not installed")
 
+    monkeypatch.delenv("OPENOBSERVE_URL", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     monkeypatch.setenv("AFRIEND_TELEMETRY", "1")
     monkeypatch.setenv("PROVIDE_LOG_LEVEL", "ERROR")
     monkeypatch.setenv("PROVIDE_TRACE_ENABLED", "false")

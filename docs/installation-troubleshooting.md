@@ -34,8 +34,12 @@ Telemetry stays off even when installed unless you opt in via the environment:
 
 - `AFRIEND_TELEMETRY=1` (or `true` / `yes` / `on`) enables collection; set
   `AFRIEND_TELEMETRY=0` to force it off even if other variables are set.
-- Any non-empty `PROVIDE_TELEMETRY_*`, `PROVIDE_OTLP_*`, or
-  `OTEL_EXPORTER_OTLP_*` variable also activates collection automatically.
+- Any non-empty `PROVIDE_TELEMETRY_*`, `PROVIDE_OTLP_*`,
+  `OTEL_EXPORTER_OTLP_*`, or `OPENOBSERVE_URL` variable also activates
+  collection automatically. When `OPENOBSERVE_URL` is set (optionally with
+  `OPENOBSERVE_USER` / `OPENOBSERVE_PASSWORD` / `OPENOBSERVE_ORG` /
+  `OPENOBSERVE_STREAM`) and `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, `afriend`
+  derives the OpenObserve OTLP endpoint and Basic auth header automatically.
 
 All telemetry hooks are best-effort and never block, abort, or alter `--json`
 stdout output.
