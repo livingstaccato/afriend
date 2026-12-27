@@ -5,7 +5,7 @@ import subprocess
 import pytest
 from report_helpers import claim, meta
 
-from afriend.ledger import Claim
+from afriend.ledger import Alias, Claim, Verdict
 from afriend.report import render as render_review
 from afriend.reportescape import _code_span, _escape_block, _escape_cell
 from afriend.reviewstate import ReviewState
@@ -144,7 +144,7 @@ def test_terminal_gate_report_names_persisted_decision_and_ordered_blockers():
     assert "## Gate decision" in out
     assert "Decision: `blocked`" in out
     assert out.index("c-0002@1") < out.index("c-0001@1")
-    gate = out.split("## Gate decision", 1)[1].split("## Friends", 1)[0]
+    gate = out.split("## Gate decision", 1)[1].split("\n## ", 1)[0]
     assert "Stop reason: `gate-blocked`" in gate
 
 
@@ -186,7 +186,7 @@ def test_advisory_host_failure_does_not_make_gate_evidence_partial():
         ),
     )
 
-    gate = out.split("## Gate decision", 1)[1].split("## Friends", 1)[0]
+    gate = out.split("## Gate decision", 1)[1].split("\n## ", 1)[0]
     assert "Evidence caveat: _(none)_" in gate
 
 
@@ -207,7 +207,7 @@ def test_gate_report_names_ceiling_and_partial_evidence_caveat():
         ),
     )
 
-    gate = out.split("## Gate decision", 1)[1].split("## Friends", 1)[0]
+    gate = out.split("## Gate decision", 1)[1].split("\n## ", 1)[0]
     assert "max-calls" in gate
     assert "partial evidence" in gate.lower()
 
@@ -224,7 +224,7 @@ def test_gate_report_names_ceiling_and_partial_evidence_caveat():
 def test_external_tool_authority_is_distinct_from_filesystem_confinement(policy, expected):
     values = {} if policy is None else {"external_tool_policy": policy}
     out = render([], [], meta(**values))
-    section = out.split("## External tool authority", 1)[1].split("## Friends", 1)[0]
+    section = out.split("## External tool authority", 1)[1].split("\n## ", 1)[0]
     assert f"Status: `{expected}`" in section
     assert "filesystem" not in section.lower()
 
@@ -724,3 +724,245 @@ def test_report_marks_corroboration_when_multiple_friends_raised_the_same_claim(
 def test_report_does_not_claim_corroboration_for_a_single_origin():
     out = render([claim("c-0001@1")], [], meta())
     assert "corroborated" not in out
+
+
+# --- section ordering: findings ahead of run provenance -------------------
+
+
+def _h2_headings(markdown_text: str) -> list[str]:
+    return [line for line in markdown_text.splitlines() if line.startswith("## ")]
+
+
+def test_report_mode_puts_findings_before_run_provenance():
+    friends = [
+        {
+            "name": "codex-ops",
+            "cli": "codex",
+            "model": "gpt-5.6-sol",
+            "model_source": "cli-arg",
+            "effort": "high",
+            "round": 1,
+            "independent": True,
+            "host_self_review": False,
+            "transport": "exec",
+            "write_protected": True,
+            "declared_scope": "repo",
+            "os_confined": True,
+            "status": "ok",
+            "guarantees": {
+                "output_schema": "enforced",
+                "effort": "native",
+                "usage": "reported",
+            },
+            "usage": {
+                "input_tokens": 1200,
+                "cache_read_tokens": 200,
+                "output_tokens": 300,
+                "total_tokens": 1500,
+            },
+            "workspace_assets": [
+                {
+                    "source": "spec.md",
+                    "target": "spec.md",
+                    "expected_sha256": "a" * 64,
+                    "observed_sha256": "a" * 64,
+                    "status": "matched",
+                }
+            ],
+        }
+    ]
+    run_meta = meta(
+        lifecycle_state="terminal",
+        stop_reason="completed",
+        exit_code=0,
+        converged=True,
+        friends=friends,
+        external_tool_policy="deny",
+        qualification={
+            "policy": "cross-provider",
+            "qualified": True,
+            "provider_families": ["codex", "claude"],
+        },
+        token_budget={
+            "max_tokens": 10000,
+            "source": "--max-tokens",
+            "spent_tokens": 1500,
+            "provider_caps": {},
+            "providers": {},
+            "incomplete_friends": [],
+            "friends": {},
+            "checks": [],
+        },
+        repository_scope_mode="explicit",
+        snapshot={
+            "repo_root": "/work/repo",
+            "commit": "a" * 40,
+            "tree": "b" * 40,
+            "artifact_path": "/runs/artifact/spec.md",
+            "artifact_hash": "sha256:" + "c" * 64,
+            "predecessor": None,
+            "source_path": None,
+            "artifact_bound_to_snapshot": False,
+        },
+        theme_proposals=[
+            {
+                "canonical": "c-0001@1",
+                "duplicate": "c-0002@1",
+                "score": 0.91,
+                "anchor": "src/a.py:42",
+            }
+        ],
+    )
+    aliases = [
+        Alias(
+            duplicate="c-0003@1",
+            canonical="c-0001@1",
+            round=1,
+            source="exact",
+            rationale="identical normalized claim",
+        )
+    ]
+    out = render([claim("c-0001@1"), claim("c-0002@1", "low")], aliases, run_meta)
+
+    assert _h2_headings(out) == [
+        "## Outcome",
+        "## Possible semantic duplicates",
+        "## Findings",
+        "## Merged duplicates",
+        "## Friends",
+        "## Output guarantees",
+        "## Token usage",
+        "## Token budget",
+        "## Qualification",
+        "## Downgrades",
+        "## Repository snapshot",
+        "## External tool authority",
+        "## Workspace assets",
+    ]
+
+
+def test_crossexam_and_gate_put_verdicts_and_findings_before_run_provenance():
+    item = claim("c-0001@1")
+    verdict = Verdict(
+        item.id,
+        "claude/security",
+        2,
+        "upheld",
+        "high",
+        "confirmed",
+        "guard is absent",
+        None,
+        None,
+    )
+    friends = [
+        {
+            **meta()["friends"][1],
+            "round": 1,
+            "status": "ok",
+            "guarantees": {
+                "output_schema": "enforced",
+                "effort": "cli-default",
+                "usage": "reported",
+            },
+            "usage": {
+                "input_tokens": 500,
+                "cache_read_tokens": 0,
+                "output_tokens": 100,
+                "total_tokens": 600,
+            },
+        }
+    ]
+    gate_meta = meta(
+        mode="gate",
+        lifecycle_state="terminal",
+        stop_reason="gate-blocked",
+        exit_code=1,
+        converged=True,
+        gate_decision="blocked",
+        gate_blocking_claims=[item.id],
+        rounds_run=2,
+        friends=friends,
+        external_tool_policy="deny",
+    )
+    gate_out = render_review(
+        ReviewState.replay([item, verdict]),
+        gate_meta,
+        states={item.id: "deadlocked"},
+    )
+    assert _h2_headings(gate_out) == [
+        "## Outcome",
+        "## Gate decision",
+        "## Cross-examination",
+        "## Findings",
+        "## Friends",
+        "## Output guarantees",
+        "## Token usage",
+        "## Downgrades",
+        "## External tool authority",
+    ]
+
+    crossexam_meta = meta(
+        mode="crossexam",
+        lifecycle_state="terminal",
+        stop_reason="max-rounds",
+        exit_code=11,
+        converged=False,
+        ceiling_hit="max-rounds",
+        incomplete=True,
+        rounds_run=2,
+        friends=friends,
+        external_tool_policy="deny",
+    )
+    crossexam_out = render_review(
+        ReviewState.replay([item, verdict]),
+        crossexam_meta,
+        states={item.id: "contested"},
+    )
+    assert _h2_headings(crossexam_out) == [
+        "## Outcome",
+        "## Cross-examination",
+        "## Findings",
+        "## Friends",
+        "## Output guarantees",
+        "## Token usage",
+        "## Downgrades",
+        "## External tool authority",
+    ]
+    assert crossexam_out.index("**max-rounds**") < crossexam_out.index("## Findings")
+    assert crossexam_out.index("## Findings") < crossexam_out.index("## Friends")
+
+
+def test_empty_findings_and_incomplete_run_warning_stay_ahead_of_provenance():
+    run_meta = meta(
+        lifecycle_state="terminal",
+        stop_reason="incomplete",
+        exit_code=2,
+        converged=False,
+        friends=[
+            {
+                "name": "codex-security",
+                "independent": True,
+                "model": None,
+                "effort": None,
+                "round": 1,
+                "status": "failed: timeout",
+                "usage": None,
+                "usage_unavailable": "friend failed before reporting usage",
+            }
+        ],
+        downgrades=[],
+        external_tool_policy="deny",
+    )
+    out = render([], [], run_meta)
+
+    assert _h2_headings(out) == [
+        "## Outcome",
+        "## Review completeness",
+        "## Findings",
+        "## Friends",
+        "## Token usage",
+        "## External tool authority",
+    ]
+    assert "check the friend table below for failures" in out
+    assert "friend table above" not in out
+    assert "\n\n## Friends\n" in out

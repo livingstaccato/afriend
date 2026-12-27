@@ -1,12 +1,16 @@
 """Render report.md.
 
-The header states the requested model, where that selection came from, and
-the effort each friend received. Without that, a weak critique from a friend
-that silently ran at default effort reads as a signal about the artifact when
-it is really a signal about the flag matrix -- and a run where several
-friends failed would otherwise read as a clean bill of health. Every friend
-is listed, including failures, and the empty-findings case says explicitly
-that it is not the same as "no problems found."
+The report opens with the outcome and any completeness or gate warning, puts
+cross-examination and findings first so a reader sees what was found right
+away, and follows with run provenance: the friends table (requested model,
+selection source, effort, confinement, status), output guarantees, token usage
+and budgets, qualification, downgrades, repository snapshot, external tool
+authority, and workspace assets. Without that provenance, a weak critique from
+a friend that silently ran at default effort reads as a signal about the
+artifact when it is really a signal about the flag matrix -- and a run where
+several friends failed would otherwise read as a clean bill of health. Every
+friend is listed, including failures, and the empty-findings case says
+explicitly that it is not the same as "no problems found."
 
 `render` is a pure function: it only reads its arguments and returns a
 string. It never writes files, never mutates `claims`/`aliases`/`run_meta`,
@@ -770,8 +774,9 @@ def _findings_lines(
     if not claims:
         lines.append(
             "No findings were returned. This is not the same as a clean bill of "
-            "health — check the friend table above for failures."
+            "health — check the friend table below for failures."
         )
+        lines.append("")
         return lines
 
     ordered = sorted(claims, key=lambda c: (SEVERITY_ORDER.get(c.severity, 3), c.id))
@@ -831,18 +836,18 @@ def render(
         "",
     ]
     lines.extend(_outcome_lines(run_meta))
-    lines.extend(_repository_snapshot_lines(run_meta))
-    lines.extend(_external_authority_lines(run_meta))
-    lines.extend(_qualification_lines(run_meta))
     lines.extend(_review_completeness_lines(run_meta))
-    lines.extend(_friends_section_lines(run_meta))
-    lines.extend(guarantees.report_lines(run_meta))
-    lines.extend(_token_usage_lines(run_meta))
-    lines.extend(tokenbudget.report_lines(run_meta))
-    lines.extend(_workspace_asset_lines(run_meta))
-    lines.extend(_downgrades_lines(run_meta))
     if states is not None:
         lines.extend(_render_verdict_sections(claims, verdicts or [], states, run_meta))
     lines.extend(_theme_proposals_lines(run_meta))
     lines.extend(_findings_lines(claims, aliases, states, reportedmodel.by_identity(run_meta)))
+    lines.extend(_friends_section_lines(run_meta))
+    lines.extend(guarantees.report_lines(run_meta))
+    lines.extend(_token_usage_lines(run_meta))
+    lines.extend(tokenbudget.report_lines(run_meta))
+    lines.extend(_qualification_lines(run_meta))
+    lines.extend(_downgrades_lines(run_meta))
+    lines.extend(_repository_snapshot_lines(run_meta))
+    lines.extend(_external_authority_lines(run_meta))
+    lines.extend(_workspace_asset_lines(run_meta))
     return "\n".join(lines) + "\n"
