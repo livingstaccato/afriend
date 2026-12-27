@@ -198,7 +198,8 @@ def _win_walk(root: Path, target: Path, *, create: bool = False) -> Path:
         if not current.exists():
             if not create:
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(current))
-            current.mkdir(DIR_MODE)
+            with contextlib.suppress(FileExistsError):
+                current.mkdir(DIR_MODE)
             _win_reject_reparse(current)
         if not current.is_dir():
             raise OSError(errno.ENOTDIR, "secure path component is not a directory", str(current))
@@ -323,7 +324,8 @@ def secure_init_root(path: Path) -> Path:
             current = current / part
             _win_reject_reparse(current)
             if not current.exists():
-                current.mkdir(DIR_MODE)
+                with contextlib.suppress(FileExistsError):
+                    current.mkdir(DIR_MODE)
                 _win_reject_reparse(current)
             if not current.is_dir():
                 raise OSError(

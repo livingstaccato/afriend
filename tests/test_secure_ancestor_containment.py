@@ -269,3 +269,42 @@ def test_prompt_prune_refuses_replaced_run_ancestor_without_unlinking_outside(tm
         )
 
     assert outside_prompt.read_text() == "outside"
+
+
+def test_windows_secure_init_root_and_walk_handle_concurrent_mkdir_race(monkeypatch, tmp_path):
+    """Two Windows processes racing in secure_init_root or _win_walk(create=True)
+    must treat FileExistsError as a benign win if the created path is a directory,
+    while still rejecting a non-directory."""
+    import errno
+    from pathlib import Path
+
+    monkeypatch.setattr(secureio, "_WINDOWS", True)
+    orig_mkdir = Path.mkdir
+
+    target = tmp_path / "afriend" / "chat"
+
+    def racing_mkdir_dir(self: Path, *args, **kwargs):
+        orig_mkdir(self, *args, **kwargs)
+        raise FileExistsError(errno.EEXIST, "already exists", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir_dir)
+    assert secureio.secure_init_root(target) == target.absolute()
+    assert target.is_dir()
+
+    sub = target / "nested" / "leaf"
+    assert secureio._win_walk(target, sub, create=True) == sub.absolute()
+    assert sub.is_dir()
+
+    # If the concurrent winner created a regular file instead of a directory, still refuse.
+    blocked = tmp_path / "blocked" / "child"
+
+    def racing_mkdir_file(self: Path, *args, **kwargs):
+        if self == blocked.parent:
+            self.write_text("not a dir")
+            raise FileExistsError(errno.EEXIST, "already exists", str(self))
+        return orig_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir_file)
+    with pytest.raises(OSError) as excinfo:
+        secureio.secure_init_root(blocked)
+    assert excinfo.value.errno == errno.ENOTDIR

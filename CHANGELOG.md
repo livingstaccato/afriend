@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.18.1
+
+Bug-fix and telemetry patch release.
+
+### Fixes
+
+**Fixed a round-pool livelock on cancellation.** When a friend aborted or was
+interrupted while another friend was still queued in `_run_pool`, CPython's
+`ThreadPoolExecutor.shutdown(wait=False, cancel_futures=True)` left drained
+futures in `CANCELLED` (not `CANCELLED_AND_NOTIFIED`), which
+`concurrent.futures.wait()` never marks done, causing the wait loop to spin
+indefinitely. `_run_pool` now filters out `f.done()` futures before waiting.
+
+**Fixed a Windows concurrent directory-creation race.** On Windows,
+`secure_init_root()` and `_win_walk(..., create=True)` did not catch
+`FileExistsError` around `mkdir`, so two simultaneous `afriend chat join`
+processes could fail with a non-retryable `storage` error on first run. Both
+now handle concurrent `FileExistsError` while still verifying the result is a
+real, non-reparse directory.
+
+### Telemetry
+
+- Collapsed `telemetry-otel` into the single optional extra
+  `afriend[telemetry]` (`provide-telemetry[otel]>=0.12.0`); base `afriend`
+  remains zero-dependency.
+- Hardened `afriend.telemetry`: serialized instrument cache access, stopped
+  mutating `os.environ` in `init_from_env()`, guarded `trace_span` enter/exit
+  against backend errors, and bounded free-form `lens` label cardinality.
+- Surfaced telemetry installation and activation state in `afriend doctor`
+  (human summary line and `telemetry` key in `--json`).
+- Automatically bridged `OPENOBSERVE_URL` (+ optional `OPENOBSERVE_USER` /
+  `OPENOBSERVE_PASSWORD` / `OPENOBSERVE_ORG` / `OPENOBSERVE_STREAM`) to OTLP
+  defaults when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset.
+
 ## 0.18.0
 
 No breaking changes. This release focuses on terminal UX, interactive setup
