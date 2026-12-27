@@ -41,6 +41,7 @@ from ..outcomes import json_node_count
 from ..reportescape import _sanitize_display
 from ..resolutions import (
     UNVERIFIABLE,
+    Location,
     parse_location,
     rejection_reason,
     resolve_form_error,
@@ -51,6 +52,7 @@ from ..reviewstate import ReviewState
 from ..runstore import RunStore, default_root
 from ..secureio import secure_open_read, secure_read_bytes, secure_validate_directory
 from ..snapshotvalidation import COMMIT_RE
+from . import resolve_picker
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 _EVIDENCE_REQUIREMENT = "--disposition fixed|rejected|accepted-risk --evidence PATH[:LINE]"
@@ -262,30 +264,54 @@ def _saved_round(meta: dict[str, Any]) -> int:
     return value
 
 
+def _is_interactive_tty() -> bool:
+    return resolve_picker._is_interactive_tty()
+
+
+def _check_empty_claims(meta: dict[str, Any]) -> int:
+    """Apply the review-completeness check when no unresolved claims remain."""
+    # An empty ledger is not the same as a clean review. With every friend
+    # failed there are no claims at all, and reporting "no action needed"
+    # for that is the repo's own "a skip looks exactly like a pass" in the
+    # command whose job is to say what still blocks the gate. The friend
+    # rows that prove it are already in the meta loaded above, and this is
+    # the helper `afriend status` uses for the same decision.
+    completeness = from_friends(meta["friends"] if isinstance(meta.get("friends"), list) else [])
+    if completeness is not None:
+        message = completeness.get("message")
+        print(
+            "No unresolved claims, but this run did not complete a review: "
+            f"{message if isinstance(message, str) else 'no friend answered'}"
+        )
+        print("Resolution cannot clear a gate that never gathered evidence.")
+        return 1
+    print("No unresolved claims. No resolution action is needed.")
+    return 0
+
+
+def _verify_evidence(location: Location, run_dir: Path, meta: dict[str, Any]) -> str:
+    snapshot = meta.get("snapshot")
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    repo_root = _saved_path(snapshot, "snapshot.repo_root")
+    snapshot_sha = _saved_commit(snapshot)
+    frozen_dir = run_dir / "artifact"
+    frozen = next(iter(frozen_dir.iterdir()), None) if frozen_dir.is_dir() else None
+    artifact_path = _saved_path(meta, "artifact_path")
+    return verify_location(
+        location,
+        repo_root,
+        snapshot_sha,
+        frozen_artifact=frozen,
+        artifact_path=artifact_path,
+    )
+
+
 def _cmd_discovery(args: argparse.Namespace, run_dir: Path, meta: dict[str, Any]) -> int:
     """Render read-only unresolved-claim discovery from the durable ledger."""
     review = ReviewState.replay(_read_discovery_records(run_dir / "claims.jsonl", run_dir=run_dir))
     claims = _unresolved_claims(review, meta)
     if not claims:
-        # An empty ledger is not the same as a clean review. With every friend
-        # failed there are no claims at all, and reporting "no action needed"
-        # for that is the repo's own "a skip looks exactly like a pass" in the
-        # command whose job is to say what still blocks the gate. The friend
-        # rows that prove it are already in the meta loaded above, and this is
-        # the helper `afriend status` uses for the same decision.
-        completeness = from_friends(
-            meta["friends"] if isinstance(meta.get("friends"), list) else []
-        )
-        if completeness is not None:
-            message = completeness.get("message")
-            print(
-                "No unresolved claims, but this run did not complete a review: "
-                f"{message if isinstance(message, str) else 'no friend answered'}"
-            )
-            print("Resolution cannot clear a gate that never gathered evidence.")
-            return 1
-        print("No unresolved claims. No resolution action is needed.")
-        return 0
+        return _check_empty_claims(meta)
 
     if getattr(args, "list", False):
         for index, claim in enumerate(claims):
@@ -311,10 +337,72 @@ def _cmd_discovery(args: argparse.Namespace, run_dir: Path, meta: dict[str, Any]
     return 0
 
 
+def _cmd_interactive_resolve(args: argparse.Namespace, run_dir: Path, root: Path) -> int:
+    """Interactively pick, verify, and record blocking-claim resolutions."""
+    if not _is_interactive_tty():
+        raise UsageError("--interactive requires an interactive terminal (TTY) on stdin")
+    meta = _load_meta(run_dir, root=root)
+    review = ReviewState.replay(_read_discovery_records(run_dir / "claims.jsonl", run_dir=run_dir))
+    claims = _unresolved_claims(review, meta)
+    if not claims:
+        return _check_empty_claims(meta)
+
+    def verify(location: Location) -> str:
+        return _verify_evidence(location, run_dir, meta)
+
+    def record(
+        claim_id: str,
+        disposition: str,
+        raw_evidence: str,
+        location: Location,
+        _verified: str,
+    ) -> list[Claim]:
+        store = RunStore(root, run_dir.name, resume=True)
+        store.lock()
+        try:
+            locked_meta = _load_meta(run_dir, root=root)
+            locked_review = ReviewState.replay(store.ledger.records())
+            parse_claim_id(claim_id)
+            by_id = {c.id: c for c in locked_review.claims}
+            if claim_id not in by_id:
+                raise UsageError(
+                    f"run {run_dir.name} has no claim {claim_id!r}. "
+                    f"Known: {', '.join(sorted(by_id)) or 'none'}"
+                )
+            verified = _verify_evidence(location, run_dir, locked_meta)
+            refusal = rejection_reason(disposition, verified)
+            if refusal:
+                raise UsageError(refusal)
+            resolution = Resolution(
+                claim_id=claim_id,
+                disposition=disposition,
+                author=args.author or os.environ.get("USER") or "unknown",
+                evidence=raw_evidence,
+                round=_saved_round(locked_meta),
+                verified=verified,
+            )
+            store.ledger.append(resolution)
+            locked_review.apply(resolution)
+            if verified == UNVERIFIABLE:
+                print(
+                    f"afriend: recorded, but {location.path} could not be reconstructed "
+                    "from this run; the resolution is an attestation only.",
+                    file=sys.stderr,
+                )
+            print(f"{resolution.claim_id} {disposition} ({verified})")
+            return _unresolved_claims(locked_review, locked_meta)
+        finally:
+            store.release_lock()
+
+    hooks = resolve_picker.PickerHooks(verify=verify, record=record)
+    return resolve_picker.run_resolve_picker(claims, hooks)
+
+
 def cmd_resolve(args: argparse.Namespace) -> int:
     run_dir, root = _find_run(args.run_id, args.out)
     form_error = resolve_form_error(
         discovery=bool(getattr(args, "list", False) or getattr(args, "next", False)),
+        interactive=bool(getattr(args, "interactive", False)),
         claim=getattr(args, "claim", None),
         disposition=getattr(args, "disposition", None),
         evidence=getattr(args, "evidence", None),
@@ -322,6 +410,8 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     )
     if form_error is not None:
         raise UsageError(form_error)
+    if getattr(args, "interactive", False):
+        return _cmd_interactive_resolve(args, run_dir, root)
     if getattr(args, "list", False) or getattr(args, "next", False):
         meta = _load_meta(run_dir, root=root)
         return _cmd_discovery(args, run_dir, meta)
@@ -352,20 +442,7 @@ def cmd_resolve(args: argparse.Namespace) -> int:
                 "location is an assertion nothing can check."
             )
 
-        snapshot = meta.get("snapshot")
-        snapshot = snapshot if isinstance(snapshot, dict) else {}
-        repo_root = _saved_path(snapshot, "snapshot.repo_root")
-        snapshot_sha = _saved_commit(snapshot)
-        frozen_dir = run_dir / "artifact"
-        frozen = next(iter(frozen_dir.iterdir()), None) if frozen_dir.is_dir() else None
-        artifact_path = _saved_path(meta, "artifact_path")
-        verified = verify_location(
-            location,
-            repo_root,
-            snapshot_sha,
-            frozen_artifact=frozen,
-            artifact_path=artifact_path,
-        )
+        verified = _verify_evidence(location, run_dir, meta)
 
         refusal = rejection_reason(args.disposition, verified)
         if refusal:

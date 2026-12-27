@@ -36,6 +36,7 @@ def _resolve_form_error(args: argparse.Namespace) -> str | None:
     """Adapt CLI arguments to the resolution form contract."""
     return resolve_form_error(
         discovery=bool(getattr(args, "list", False) or getattr(args, "next", False)),
+        interactive=bool(getattr(args, "interactive", False)),
         claim=getattr(args, "claim", None),
         disposition=getattr(args, "disposition", None),
         evidence=getattr(args, "evidence", None),
@@ -94,6 +95,12 @@ def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
     discovery.add_argument(
         "--next", action="store_true", help="show the unique highest-priority claim"
     )
+    discovery.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="interactively pick and resolve blocking claims on a terminal",
+    )
     resolve_p.add_argument("--claim", default=None, help="claim id, e.g. c-0007@2")
     resolve_p.add_argument("--disposition", default=None, choices=list(DISPOSITIONS))
     resolve_p.add_argument(
@@ -113,6 +120,12 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
         "--guided",
         action="store_true",
         help="preview a no-prompt setup change; use --apply to persist it",
+    )
+    init_p.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="walk through guided setup interactively on a terminal (implies --guided)",
     )
     init_p.add_argument(
         "--apply",

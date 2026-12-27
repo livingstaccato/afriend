@@ -32,6 +32,7 @@ from ..paths import ADAPTER_DIR
 from ..prompt import available_lenses
 from ..readiness import ReadinessState, assess_all, detect_host, effective_host_inclusion
 from ..rosterfile import default_roster_path, render
+from . import init_wizard
 
 _GUIDED_SETUP_SCHEMA_VERSION = 1
 
@@ -79,7 +80,13 @@ def _was_supplied(args: argparse.Namespace, attribute: str) -> bool:
     return value not in (None, False, (), [])
 
 
+def _is_interactive_tty() -> bool:
+    return init_wizard._is_interactive_tty()
+
+
 def cmd_init(args: argparse.Namespace) -> int:
+    if getattr(args, "interactive", False):
+        return _cmd_interactive_init(args)
     if getattr(args, "guided", False):
         return _cmd_guided_init(args)
     supplied = [flag for attribute, flag in _GUIDED_ONLY_FLAGS if _was_supplied(args, attribute)]
@@ -576,6 +583,66 @@ def _print_guided_summary(
         print("  first review: afriend run <artifact>", file=sys.stderr)
 
 
+def _guided_files_before(plan: _GuidedPlan, target: Path | None) -> dict[Path, bool]:
+    files_before: dict[Path, bool] = {}
+    if plan.default_profile is not None or plan.review_context_changes:
+        session_path = sessionconfig.config_path()
+        files_before[session_path] = session_path.exists()
+    if plan.provider_changes:
+        provider_path = providerconfig.config_path()
+        files_before[provider_path] = provider_path.exists()
+    if target is not None:
+        files_before[target] = target.exists()
+    return files_before
+
+
+def _cmd_interactive_init(args: argparse.Namespace) -> int:
+    """Run the interactive guided-setup wizard on a terminal."""
+    if getattr(args, "json", False):
+        raise UsageError("--interactive cannot be combined with --json")
+    if not _is_interactive_tty():
+        raise UsageError("--interactive requires an interactive terminal (TTY) on stdin")
+
+    registry = load_adapters(ADAPTER_DIR)
+    known = set(registry)
+    current_policy = providerconfig.load(known)
+    current_session = sessionconfig.load()
+    provider_rows = _guided_provider_rows(registry, current_policy)
+
+    def preview(wizard_args: argparse.Namespace) -> None:
+        plan = _build_guided_plan(wizard_args, known)
+        payload, created, changed = _build_guided_payload(
+            registry, known, plan, applying=False, files_before={}
+        )
+        _print_guided_summary(payload, plan, created, changed)
+
+    def apply(wizard_args: argparse.Namespace) -> None:
+        plan = _build_guided_plan(wizard_args, known)
+        prospective_policy = _prospective_provider_policy(
+            current_policy,
+            enabled=plan.enabled,
+            disabled=plan.disabled,
+            ollama_model=plan.ollama_model,
+        )
+        target = _roster_target(wizard_args)
+        files_before = _guided_files_before(plan, target)
+        _apply_guided_changes(wizard_args, registry, known, plan, target, prospective_policy)
+        payload, created, changed = _build_guided_payload(
+            registry, known, plan, applying=True, files_before=files_before
+        )
+        _print_guided_summary(payload, plan, created, changed)
+
+    hooks = init_wizard.WizardHooks(
+        known=known,
+        provider_rows=provider_rows,
+        current_policy=current_policy,
+        current_session=current_session,
+        preview=preview,
+        apply=apply,
+    )
+    return init_wizard.run_init_wizard(args, hooks, is_tty=_is_interactive_tty)
+
+
 def _cmd_guided_init(args: argparse.Namespace) -> int:
     """Preview or persist only explicitly selected, local setup defaults."""
     registry = load_adapters(ADAPTER_DIR)
@@ -592,15 +659,7 @@ def _cmd_guided_init(args: argparse.Namespace) -> int:
 
     applying = bool(getattr(args, "apply", False))
     target = _roster_target(args) if applying else None
-    files_before: dict[Path, bool] = {}
-    if plan.default_profile is not None or plan.review_context_changes:
-        session_path = sessionconfig.config_path()
-        files_before[session_path] = session_path.exists()
-    if plan.provider_changes:
-        provider_path = providerconfig.config_path()
-        files_before[provider_path] = provider_path.exists()
-    if target is not None:
-        files_before[target] = target.exists()
+    files_before = _guided_files_before(plan, target)
 
     if applying:
         assert target is not None

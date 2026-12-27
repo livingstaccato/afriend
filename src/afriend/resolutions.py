@@ -51,18 +51,28 @@ def resolve_form_error(
     disposition: str | None,
     evidence: str | None,
     author: str | None,
+    interactive: bool = False,
 ) -> str | None:
     """Return the missing-or-conflicting contract error for ``resolve``.
 
-    Discovery deliberately has no mutation fields.  The established write
-    form remains all-or-nothing: accepting a partial form would invite a
-    caller to mistake inspection for a recorded attestation.
+    Discovery deliberately has no mutation fields.  Interactive mode picks
+    claims and evidence on a terminal, so it cannot be combined with
+    discovery or explicit resolution fields (``--author`` is still allowed).
+    The established write form remains all-or-nothing: accepting a partial
+    form would invite a caller to mistake inspection for a recorded
+    attestation.
     """
     write_fields = {
         "claim": claim,
         "disposition": disposition,
         "evidence": evidence,
     }
+    if interactive:
+        if discovery:
+            return "--interactive cannot be combined with --list or --next"
+        if any(value is not None for value in write_fields.values()):
+            return "--interactive cannot be combined with --claim, --disposition, or --evidence"
+        return None
     if discovery:
         if any(value is not None for value in write_fields.values()) or author is not None:
             return "--list/--next cannot be combined with resolution write fields"
