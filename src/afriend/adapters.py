@@ -222,6 +222,10 @@ class Adapter:
     readonly: bool | None = None
     self_confines: bool | None = None
     sandbox_readonly_workdir: bool = False
+    # The CLI binds an ephemeral loopback listener (127.0.0.1:0) at startup
+    # on macOS Seatbelt; allows bind + inbound on localhost:* while keeping
+    # outbound connections to localhost:* denied.
+    sandbox_ephemeral_loopback_listen: bool = False
     # Opt in to OS confinement even though this CLI has a read-only mode of
     # its own. A read-only flag stops a friend WRITING; it does nothing about
     # what it can read, so a self-confining CLI can still open ~/.ssh. The
@@ -629,6 +633,11 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
     https_proxy = sandbox_data.get("honors_https_proxy", False)
     if not isinstance(https_proxy, bool):
         raise UsageError(f"{path}: sandbox.honors_https_proxy must be a boolean")
+    ephemeral_loopback_listen = sandbox_data.get("ephemeral_loopback_listen", False)
+    if not isinstance(ephemeral_loopback_listen, bool):
+        raise UsageError(f"{path}: sandbox.ephemeral_loopback_listen must be a boolean")
+    if ephemeral_loopback_listen and not sandbox_confine:
+        raise UsageError(f"{path}: sandbox.ephemeral_loopback_listen requires os_confine=true")
     _validate_external_tool_policy(path, external_tools, deny_argv, probe_argv, probe_markers)
     if external_tools == "isolated-config" and name not in ISOLATED_CONFIG_PROVIDERS:
         raise UsageError(
@@ -661,6 +670,7 @@ def _parse_adapter_table(path: Path, name: str, data: dict[str, Any]) -> Adapter
         readonly=readonly,
         self_confines=self_confines,
         sandbox_readonly_workdir=readonly_workdir,
+        sandbox_ephemeral_loopback_listen=ephemeral_loopback_listen,
         server=server,
         sandbox_udp_resolver=udp_resolver,
         sandbox_https_proxy=https_proxy,

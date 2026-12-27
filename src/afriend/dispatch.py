@@ -31,6 +31,7 @@ from . import (
     providerruntime,
     roundcontrols,
     sandbox,
+    telemetry,
 )
 from .adapters import Adapter, Capability, FriendSpec, build_argv, place_extra_args
 from .authority import (
@@ -412,6 +413,7 @@ def _confined_policy(
         net_ports=netpolicy.allowed_ports(friend_env, (*configured_ports, *server_ports)),
         net_loopback_ports=netpolicy.loopback_ports(friend_env, (*configured_ports, *server_ports)),
         net_listen_ports=server_ports,
+        net_listen_ephemeral=adapter.sandbox_ephemeral_loopback_listen,
         mask_paths=setup.mask_paths,
         mask_keep=setup.mask_keep,
         # UDP is never kept: a UDP-resolver CLI runs behind the netns proxy,
@@ -436,6 +438,108 @@ def _network_of(mechanism: str, policy: sandbox.SandboxPolicy) -> _Network:
         netpolicy.non_tcp_for(
             mechanism, allow_udp=policy.allow_udp, netns_proxy=policy.netns_proxy
         ),
+    )
+
+
+def _execute_and_annotate(
+    runtime: providerruntime.ProviderRuntime,
+    confined_setup: providerruntime.ConfinedSetup | None,
+    server: cliserver.Plan | None,
+    placement: "_Placement",
+    stdin_text: str | None,
+    spec: FriendSpec,
+    adapter: Adapter | None,
+    argv_spec: FriendSpec,
+    cwd: Path,
+    child_env: dict[str, str] | None,
+    abort_event: threading.Event | None,
+    envelope: Envelope | None,
+    structured_output: bool,
+    contract: PayloadContract,
+    authority_policy: AuthorityPolicy,
+    *,
+    os_confined: bool,
+    own_deadline: tuple[str, str],
+) -> SpawnResult:
+    transport = adapter.transport if adapter is not None else "exec"
+    with telemetry.trace_span(
+        "afriend.friend.dispatch",
+        friend=spec.name,
+        provider=spec.cli,
+        lens=spec.lens,
+        model=spec.model,
+        transport=transport,
+    ) as sp:
+        outcome, network = _launch(
+            runtime,
+            confined_setup,
+            server,
+            placement,
+            stdin_text,
+            spec,
+            cwd,
+            child_env,
+            abort_event,
+            envelope,
+            structured_output,
+            contract,
+            own_deadline,
+        )
+        if os_confined and adapter is not None:
+            marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
+            if marker is not None:
+                outcome = dataclasses.replace(
+                    outcome, failure_reason=f"review access failure: {marker}"
+                )
+        outcome.os_confined = os_confined
+        if spec.cli != "fake":
+            outcome.dispatched_effort = argv_spec.effort
+        _record_network(outcome, network)
+        endpoint = (
+            endpointport.configured_port(spec.cli, spec.model, os.environ)
+            if outcome.failure_reason is not None and network[0] in egresshint.FILTERED_EGRESS
+            else None
+        )
+        egresshint.annotate(outcome, authority_policy.provider_ports(spec.cli), endpoint)
+        _record_dispatch_telemetry(sp, spec, adapter, outcome, os_confined=os_confined)
+        return outcome
+
+
+def _record_dispatch_telemetry(
+    sp: object,
+    spec: FriendSpec,
+    adapter: Adapter | None,
+    outcome: SpawnResult,
+    *,
+    os_confined: bool,
+) -> None:
+    transport = adapter.transport if adapter is not None else "exec"
+    succeeded = outcome.failure_reason is None
+    response_bytes = len(outcome.stdout.encode("utf-8", errors="replace"))
+    stderr_bytes = len(outcome.stderr.encode("utf-8", errors="replace"))
+    telemetry.set_span_attrs(
+        sp,
+        os_confined=os_confined,
+        duration_s=round(outcome.duration_s, 3),
+        exit_code=outcome.exit_code,
+        succeeded=succeeded,
+        response_bytes=response_bytes,
+    )
+    telemetry.record_friend_dispatch(
+        friend=spec.name,
+        provider=spec.cli,
+        lens=spec.lens,
+        model=spec.model,
+        transport=transport,
+        os_confined=os_confined,
+        duration_s=outcome.duration_s,
+        exit_code=outcome.exit_code,
+        succeeded=succeeded,
+        timed_out=outcome.timed_out,
+        output_truncated=outcome.output_truncated,
+        response_bytes=response_bytes,
+        stderr_bytes=stderr_bytes,
+        failure_reason=outcome.failure_reason,
     )
 
 
@@ -502,10 +606,15 @@ def _dispatch_http(
     http_transport's module docstring. It returns the same SpawnResult shape,
     so everything downstream stays transport-agnostic."""
     authority = enforce(adapter, provider_policy)
-    return (
-        spec,
-        http_transport.capability_for(adapter, authority),
-        http_transport.run_request(
+    with telemetry.trace_span(
+        "afriend.friend.dispatch",
+        friend=spec.name,
+        provider=spec.cli,
+        lens=spec.lens,
+        model=spec.model,
+        transport=adapter.transport,
+    ) as sp:
+        outcome = http_transport.run_request(
             adapter,
             spec,
             prompt_file,
@@ -513,7 +622,12 @@ def _dispatch_http(
             contract,
             abort_event=abort_event,
             schema_file=schema_file,
-        ),
+        )
+        _record_dispatch_telemetry(sp, spec, adapter, outcome, os_confined=False)
+    return (
+        spec,
+        http_transport.capability_for(adapter, authority),
+        outcome,
         provider_policy,
     )
 
@@ -558,7 +672,7 @@ def _launch(
     runtime: providerruntime.ProviderRuntime,
     confined_setup: providerruntime.ConfinedSetup | None,
     server: cliserver.Plan | None,
-    placement: _Placement,
+    placement: "_Placement",
     stdin_text: str | None,
     spec: FriendSpec,
     cwd: Path,
@@ -693,6 +807,8 @@ def _dispatch(
     runtime = providerruntime.runtime_for(spec.cli)
     confined_setup: providerruntime.ConfinedSetup | None = None
     server: cliserver.Plan | None = None
+    adapter: Adapter | None = None
+    argv_spec = spec
     placement = _Placement(prompt_file)
     if spec.cli == "fake":
         # A spec with cli == "fake" only ever comes from
@@ -944,36 +1060,23 @@ def _dispatch(
         if skipped_sandbox or extra_args:
             capability = dataclasses.replace(capability, readonly=False)
     placement.argv = argv
-    outcome, network = _launch(
+    outcome = _execute_and_annotate(
         runtime,
         confined_setup,
         server,
         placement,
         stdin_text,
         spec,
+        adapter,
+        argv_spec,
         cwd,
         child_env,
         abort_event,
         envelope,
         structured_output,
         contract,
-        _own_deadline(registry.get(spec.cli)),
+        authority_policy,
+        os_confined=os_confined,
+        own_deadline=_own_deadline(registry.get(spec.cli)),
     )
-    if os_confined:
-        marker = sandbox.access_failure(outcome.stderr, adapter.sandbox_access_failure_stderr)
-        if marker is not None:
-            outcome = dataclasses.replace(
-                outcome, failure_reason=f"review access failure: {marker}"
-            )
-    outcome.os_confined = os_confined
-    if spec.cli != "fake":
-        outcome.dispatched_effort = argv_spec.effort
-    _record_network(outcome, network)
-    # Read back, never acted on: only the user can widen a later run's ports.
-    endpoint = (
-        endpointport.configured_port(spec.cli, spec.model, os.environ)
-        if outcome.failure_reason is not None and network[0] in egresshint.FILTERED_EGRESS
-        else None
-    )
-    egresshint.annotate(outcome, authority_policy.provider_ports(spec.cli), endpoint)
     return spec, capability, outcome, provider_policy

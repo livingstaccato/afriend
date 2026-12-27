@@ -336,6 +336,10 @@ class SandboxPolicy:
     # adapter's own server (cliserver). macOS needs a bind and an inbound
     # allow for it; Landlock filters connect only, so Linux needs nothing.
     net_listen_ports: tuple[int, ...] = ()
+    # macOS only: allow bind + inbound on `localhost:*` for CLIs that open an
+    # ephemeral loopback listener (127.0.0.1:0) at startup (e.g. agy 1.6.4).
+    # Outbound connections to localhost:* stay denied.
+    net_listen_ephemeral: bool = False
     # Linux only: keep UDP sockets through the launcher's seccomp filter.
     # Dispatch never sets it (netpolicy.udp_resolver_problem); the launcher
     # mode stays for its own tests and for reading older runs.
@@ -464,7 +468,10 @@ def darwin_profile(policy: SandboxPolicy) -> str:
         "(allow file-read-metadata)",
         "",
         *netpolicy.darwin_rules(
-            policy.net_ports, policy.net_loopback_ports, policy.net_listen_ports
+            policy.net_ports,
+            policy.net_loopback_ports,
+            policy.net_listen_ports,
+            listen_ephemeral=policy.net_listen_ephemeral,
         ),
         "",
         "; Read-only: system paths, plus this CLI's own config and binary.",
@@ -795,6 +802,7 @@ def policy_for(
     net_loopback_ports: tuple[int, ...] = (),
     net_port_ranges: tuple[tuple[int, int], ...] = (),
     net_listen_ports: tuple[int, ...] = (),
+    net_listen_ephemeral: bool = False,
     mask_paths: tuple[str, ...] = (),
     mask_keep: tuple[str, ...] = (),
     allow_udp: bool = False,
@@ -899,6 +907,7 @@ def policy_for(
         net_loopback_ports=tuple(sorted(set(net_loopback_ports))),
         net_port_ranges=tuple(sorted(set(net_port_ranges))),
         net_listen_ports=tuple(sorted(set(net_listen_ports))),
+        net_listen_ephemeral=net_listen_ephemeral,
         allow_udp=allow_udp,
         netns_proxy=netns_proxy,
         # Resolved for SBPL, like every other path; mask_argv skips links.

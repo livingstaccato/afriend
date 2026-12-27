@@ -16,6 +16,7 @@ several of which reach into cli.py's namespace directly (e.g.
 
 import sys
 
+from . import telemetry
 from .chatargs import parse_chat
 from .cliargs import _specs_from_flags, build_parser
 from .commands.chat import cmd_chat
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_chat(parser, argv) if command == "chat" else parser.parse_args(argv)
     if args.command is not None and args.home_json:
         parser.error("--json before a command is for bare `afriend`; put it after the command")
+    telemetry.init_from_env()
     try:
         if args.command is None:
             return cmd_home(args)
@@ -123,3 +125,5 @@ def main(argv: list[str] | None = None) -> int:
     except AfError as exc:
         print(f"afriend: {exc}", file=sys.stderr)
         return exc.exit_code
+    finally:
+        telemetry.shutdown()

@@ -29,7 +29,7 @@ import threading
 import time
 from typing import TextIO
 
-from . import termstyle
+from . import telemetry, termstyle
 from .adapters import FriendSpec
 from .errors import UsageError
 from .estimate import Estimate, describe, total_line
@@ -100,6 +100,8 @@ class Progress:
     _terminal_event_written: bool = field(default=False, repr=False)
     _roster_announced: bool = field(default=False, repr=False)
     _phase: str = field(default="reviewing", init=False)
+    _run_mode: str = field(default="unknown", init=False)
+    _run_profile: str = field(default="unknown", init=False)
 
     # --- writing ----------------------------------------------------------
 
@@ -253,6 +255,10 @@ class Progress:
         repository_scope_mode: str | None = None,
         required: bool = False,
     ) -> None:
+        self._run_mode = mode
+        self._run_profile = profile
+        run_id = self.event_writer.run_id if self.event_writer is not None else "unknown"
+        telemetry.record_run_started(run_id, mode=mode, profile=profile, scope=scope)
         payload: dict[str, object] = {
             "mode": mode,
             "profile": profile,
@@ -281,6 +287,15 @@ class Progress:
         self._event(
             "run_finished",
             {"status": status, "next_action": next_action, "duration_s": duration_s},
+        )
+        run_id = self.event_writer.run_id if self.event_writer is not None else "unknown"
+        telemetry.record_run_finished(
+            run_id,
+            mode=self._run_mode,
+            profile=self._run_profile,
+            status=status,
+            next_action=next_action,
+            duration_s=duration_s,
         )
         if self._color():
             self._emit("")
@@ -320,6 +335,8 @@ class Progress:
         else:
             self._emit(f"afriend: round {round_no} done -- {summary}")
         self._event("round_finished", {"round": round_no, "status": status})
+        run_id = self.event_writer.run_id if self.event_writer is not None else "unknown"
+        telemetry.record_round_finished(run_id, round_no=round_no, kind=self._phase, status=status)
 
     # --- friend lifecycle -------------------------------------------------
 

@@ -38,6 +38,10 @@ classifiers = [
 # alongside any of them without dependency resolution risk.
 dependencies = []
 
+[project.optional-dependencies]
+telemetry = ["provide-telemetry>=0.12.0"]
+telemetry-otel = ["provide-telemetry[otel]>=0.12.0"]
+
 [project.scripts]
 afriend = "afriend.cli:main"
 

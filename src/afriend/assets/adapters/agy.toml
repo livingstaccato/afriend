@@ -155,6 +155,11 @@ sha256 = "947843c36fc8f9e3793a32dccb435037ff3be287d383b0a943f5965e493372ab"
 [sandbox]
 os_confine = true
 readonly_workdir = true
+# Measured against installed agy 1.6.4: even in `--print` mode (and with
+# `--no-server`), agy calls `listen tcp 127.0.0.1:0` at startup. On macOS
+# Seatbelt, bind() checks `network-bind` and listen() checks `network-inbound`
+# on `localhost:*`; outbound connections to `localhost:*` stay denied.
+ephemeral_loopback_listen = true
 
 [effort]
 low = ["--effort", "low"]

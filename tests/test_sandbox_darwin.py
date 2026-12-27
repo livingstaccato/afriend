@@ -107,6 +107,7 @@ def _policy(
     env: dict[str, str] | None = None,
     configured: tuple[int, ...] = (),
     server: tuple[int, ...] = (),
+    listen_ephemeral: bool = False,
     read: tuple[str, ...] = (),
     mask_paths: tuple[str, ...] = (),
     mask_keep: tuple[str, ...] = (),
@@ -122,6 +123,7 @@ def _policy(
         net_ports=netpolicy.allowed_ports(friend_env, ports),
         net_loopback_ports=netpolicy.loopback_ports(friend_env, ports),
         net_listen_ports=server,
+        net_listen_ephemeral=listen_ephemeral,
         mask_paths=mask_paths,
         mask_keep=mask_keep,
     )
@@ -396,6 +398,21 @@ def test_the_server_cannot_listen_on_any_other_port(tmp_path, workdir):
 def test_without_a_server_nothing_can_listen(tmp_path, workdir):
     (result,) = _probe(tmp_path, _policy(workdir), [["bind", cliserver.free_port()]])
     assert "error" in result, result
+
+
+def test_ephemeral_loopback_listen_allows_port_zero_while_denying_outbound(
+    tmp_path, workdir, tcp_listener
+):
+    """agy 1.6.4 calls listen(127.0.0.1:0) at startup. Granting ephemeral
+    bind/listen lets that succeed while keeping outbound loopback TCP denied."""
+    (denied,) = _probe(tmp_path, _policy(workdir), [["bind", 0]])
+    assert "error" in denied, denied
+
+    service = tcp_listener()
+    policy = _policy(workdir, listen_ephemeral=True)
+    bind_res, tcp_res = _probe(tmp_path, policy, [["bind", 0], ["tcp", service.port]])
+    assert bind_res == {"ok": True}
+    assert "error" in tcp_res, tcp_res
 
 
 # --- UDP ------------------------------------------------------------------------------

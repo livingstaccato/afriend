@@ -24,7 +24,7 @@ import tempfile
 import threading
 from typing import Any
 
-from . import gitproc, guarantees, isolation, reportedmodel, usage, worktreeledger
+from . import gitproc, guarantees, isolation, reportedmodel, telemetry, usage, worktreeledger
 from .adapters import Adapter, Capability, FriendSpec, capability_from_authority
 from .authority import DENY_ALL, AuthorityPolicy, ExternalToolPolicy, enforce
 from .ceilings import DEFAULT_MAX_CONCURRENCY
@@ -736,6 +736,16 @@ def persist_result(
         )
     token_usage, reported = reportedmodel.observed_fields(
         outcome.stdout, outcome.usage_log, outcome.usage_log_error, usage_spec, model_spec
+    )
+    usage_map = token_usage.get("usage")
+    telemetry.record_friend_usage(
+        friend=spec.name,
+        provider=spec.cli,
+        round_no=round_no,
+        reported_model=reported.get("reported_model")
+        if isinstance(reported.get("reported_model"), str)
+        else None,
+        usage=usage_map if isinstance(usage_map, dict) else None,
     )
     meta_text += usage.meta_lines(token_usage) + reportedmodel.meta_lines(reported)
     effort = outcome.dispatched_effort or spec.effort

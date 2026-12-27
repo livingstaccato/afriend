@@ -5,8 +5,10 @@ import hashlib
 import json
 from pathlib import Path
 import time
+from time import monotonic as _monotonic
 from typing import Protocol
 
+from .. import telemetry
 from . import messages, rooms, wait
 from .common import RETENTION, ChatError, Context, Fields, new_id
 from .store import transaction
@@ -75,6 +77,37 @@ class LocalChat:
     state_home: Path
 
     def call(
+        self,
+        operation: str,
+        *,
+        session: str | None,
+        fields: Fields,
+        cwd: Path,
+        now: int | None,
+        binding: str | None = None,
+    ) -> Fields:
+        started = _monotonic()
+        succeeded = False
+        try:
+            with telemetry.trace_span("afriend.chat.operation", operation=operation):
+                result = self._call_inner(
+                    operation,
+                    session=session,
+                    fields=fields,
+                    cwd=cwd,
+                    now=now,
+                    binding=binding,
+                )
+                succeeded = True
+                return result
+        finally:
+            telemetry.record_chat_operation(
+                operation=operation,
+                duration_s=_monotonic() - started,
+                succeeded=succeeded,
+            )
+
+    def _call_inner(
         self,
         operation: str,
         *,

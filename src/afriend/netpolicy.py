@@ -381,7 +381,11 @@ DARWIN_RESOLVER_SOCKET = "/private/var/run/mDNSResponder"
 
 
 def darwin_rules(
-    ports: Iterable[int], loopback_ports: Iterable[int], listen_ports: Iterable[int] = ()
+    ports: Iterable[int],
+    loopback_ports: Iterable[int],
+    listen_ports: Iterable[int] = (),
+    *,
+    listen_ephemeral: bool = False,
 ) -> list[str]:
     """SBPL network lines: per-port allows, the localhost deny, loopback
     proxies, and the loopback port an adapter's own server listens on."""
@@ -416,6 +420,13 @@ def darwin_rules(
             "; The server afriend started for this CLI, on the port it chose.",
             f'(allow network-bind (local ip "localhost:{port}"))',
             f'(allow network-inbound (local ip "localhost:{port}"))',
+        ]
+    if listen_ephemeral:
+        lines += [
+            "; Ephemeral loopback listener (bind/listen on 127.0.0.1:0) required at CLI startup;",
+            "; outbound connections to localhost:* remain denied above.",
+            '(allow network-bind (local ip "localhost:*"))',
+            '(allow network-inbound (local ip "localhost:*"))',
         ]
     return lines
 
