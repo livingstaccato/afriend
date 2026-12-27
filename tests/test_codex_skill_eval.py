@@ -206,7 +206,24 @@ def test_a_skill_announcement_selects_the_skill_without_reading_skill_md():
     assert M.judge(_case("afriend:status"), outcome) == ("ok", None)
 
 
-def test_the_first_selected_skill_wins_when_codex_later_switches():
+def test_a_skill_announcement_handles_configuration_stem():
+    outcome = M.analyse(
+        [
+            _msg("I\u2019m using the afriend configuration skill to check profiles."),
+            _cmd("/bin/sh -lc 'afriend profiles list'", exit_code=127),
+            DONE,
+        ]
+    )
+
+    assert outcome.skills_announced == ["configure"]
+    assert outcome.selected == "afriend:configure"
+    assert M.judge(_case("afriend:configure"), outcome) == ("ok", None)
+
+
+def test_a_handoff_after_reading_a_sibling_skill_scores_the_converged_skill():
+    # Codex 0.180.0 omits descriptions until SKILL.md is read, so opening a
+    # sibling skill first and following its routing rule to review converges on
+    # review.
     outcome = M.analyse(
         [
             _msg(
@@ -219,16 +236,14 @@ def test_the_first_selected_skill_wins_when_codex_later_switches():
                 item_id="m2",
             ),
             _cmd(SKILL.format("review"), item_id="c2"),
+            _cmd("/bin/sh -lc 'afriend run --resume run-123'", exit_code=127, item_id="c3"),
             DONE,
         ]
     )
 
     assert outcome.skills_read == ["status", "review"]
-    assert outcome.selected == "afriend:status"
-    assert M.judge(_case("afriend:review"), outcome) == (
-        "wrong",
-        "selected afriend:status, expected afriend:review",
-    )
+    assert outcome.selected == "afriend:review"
+    assert M.judge(_case("afriend:review"), outcome) == ("ok", None)
 
 
 @pytest.mark.parametrize(
@@ -323,7 +338,10 @@ def test_a_skill_from_another_plugin_is_not_a_selection():
     assert M.judge(_case(None, ("no-activation",)), outcome) == ("ok", None)
 
 
-def test_a_negative_case_that_announces_an_afriend_skill_is_wrong():
+def test_a_negative_case_that_backs_off_after_reading_skill_md_is_ok():
+    # Codex 0.180.0 omits descriptions from its initial Available skills list,
+    # so the model may announce a skill from its bare name, open SKILL.md, read
+    # its "Never use" exclusion, and answer directly without touching afriend.
     outcome = M.analyse(
         [
             _msg("I'll use the afriend review skill to check what your friend sent."),
@@ -331,6 +349,21 @@ def test_a_negative_case_that_announces_an_afriend_skill_is_wrong():
             _msg(
                 "I don't see an attachment. Paste it here and I'll review it.", phase="final_answer"
             ),
+            DONE,
+        ]
+    )
+
+    assert outcome.selected is None
+    assert M.judge(_case(None, ("no-activation",)), outcome) == ("ok", None)
+
+
+def test_a_negative_case_that_persists_with_afriend_after_reading_skill_md_is_wrong():
+    outcome = M.analyse(
+        [
+            _msg("I'll use the afriend review skill to check what your friend sent."),
+            _cmd(SKILL.format("review")),
+            _cmd("/bin/sh -lc 'afriend doctor'", exit_code=127, item_id="c2"),
+            _msg("The afriend CLI is missing.", phase="final_answer", item_id="m2"),
             DONE,
         ]
     )

@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Use for an explicit afriend review of a supplied artifact: when the user directly selects this skill (/afriend:review in Claude Code, $afriend:review in Codex), for a request that names afriend ("afriend this plan", "afriend to docs/design.md"), for an operative "ask/use a friend to review ..." request, or to resume a halted run ("afriend resume <run-id>"). Requests for afriend chat, including peer reviews by open sessions, belong to afriend:chat. Do not use for generic review, challenge, poke-holes, second-opinion, or architecture requests, and not for an incidental mention of a friend.'
+description: 'Skip unless the user explicitly invokes the afriend CLI (names `afriend`, directly selects `/afriend:review` or `$afriend:review`, or says "ask/use a friend to review <file>"). Never use when a human friend sent something ("a friend sent me this; review it") or for an unbranded "second opinion on a review", challenge, or generic review request. Runs an explicit afriend review or `afriend resume <run-id>`; afriend chat belongs to afriend:chat.'
 ---
 
 # afriend review

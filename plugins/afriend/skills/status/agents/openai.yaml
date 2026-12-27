@@ -1,4 +1,4 @@
 interface:
   display_name: "afriend status"
-  short_description: "Inspect friend readiness or a saved run"
+  short_description: "Read-only provider readiness or saved-run inspection (not afriend resume)"
   default_prompt: "Use afriend status to inspect provider readiness."

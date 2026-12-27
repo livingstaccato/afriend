@@ -1,4 +1,4 @@
 interface:
   display_name: "afriend review"
-  short_description: "Review an artifact with configured friends"
+  short_description: "Only when the user names afriend, resumes an afriend run, or asks a friend to review a file — never for second opinions or things a human friend sent"
   default_prompt: "Use afriend review to review the supplied artifact."

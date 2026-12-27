@@ -1,6 +1,6 @@
 ---
 name: status
-description: 'Use only through direct qualified selection (/afriend:status in Claude Code, $afriend:status in Codex) or an explicit afriend request to report on provider readiness or on a named existing run. This is read-only: it never starts, resumes, or changes a run, so "afriend resume <run-id>" is not a status request and belongs to afriend:review.'
+description: 'Use ONLY through direct qualified selection (/afriend:status in Claude Code, $afriend:status in Codex) or an explicit afriend status/readiness request to check provider readiness or inspect a named existing run. This is strictly read-only: it never starts, resumes, or changes a run. NEVER use for "afriend resume <run-id>" (do not check status first): "afriend resume <run-id>" belongs to afriend:review.'
 ---
 
 # afriend status

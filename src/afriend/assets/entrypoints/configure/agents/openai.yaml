@@ -1,4 +1,4 @@
 interface:
   display_name: "afriend configure"
-  short_description: "Configure providers, profiles, and setup"
+  short_description: "Inspect or change afriend providers, defaults, and saved profiles (not running a review)"
   default_prompt: "Use afriend configure to inspect settings."

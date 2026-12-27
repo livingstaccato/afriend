@@ -77,6 +77,31 @@ def test_review_is_the_primary_entry_with_the_narrow_afriend_triggers():
     assert "friend sent me this" in body
 
 
+def test_activation_descriptions_disclaim_false_triggers_and_resume_handoff():
+    review_desc = " ".join(
+        frontmatter((ENTRYPOINTS / "review" / "SKILL.md").read_text())["description"]
+        .lower()
+        .split()
+    )
+    status_desc = " ".join(
+        frontmatter((ENTRYPOINTS / "status" / "SKILL.md").read_text())["description"]
+        .lower()
+        .split()
+    )
+    review_ui = (ENTRYPOINTS / "review" / "agents" / "openai.yaml").read_text().lower()
+    status_ui = (ENTRYPOINTS / "status" / "agents" / "openai.yaml").read_text().lower()
+    configure_ui = (ENTRYPOINTS / "configure" / "agents" / "openai.yaml").read_text().lower()
+
+    assert "a friend sent me this" in review_desc
+    assert "second opinion on a review" in review_desc
+    assert "resume" in review_ui
+    assert "second opinions" in review_ui
+    assert "human friend sent" in review_ui
+    assert 'never use for "afriend resume' in status_desc
+    assert "not afriend resume" in status_ui
+    assert "not running a review" in configure_ui
+
+
 def test_review_names_the_flag_for_every_roster_widening_it_offers():
     """A thin roster must not read as a settled fact.
 

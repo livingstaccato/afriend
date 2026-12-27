@@ -21,6 +21,7 @@ PERMITTED_ITEMS = frozenset({"agent_message", "reasoning", "command_execution", 
 # (e.g. `spawn_agent` or an account app) stays untrusted.
 PERMITTED_TOOL_CALLS = frozenset({"exec", "request_user_input_async", "sleep"})
 KNOWN_SKILLS = frozenset({"review", "status", "configure", "resolve", "chat"})
+_SKILL_ALIASES = {"configuration": "configure"}
 
 _SKILL_NAME = re.compile(r"[a-z][a-z-]*")
 AFRIEND_SKILL = re.compile(
@@ -38,6 +39,7 @@ _NEGATED_BEFORE = re.compile(
 )
 _PEEK_READER = re.compile(r"\b(?:head|grep|rg)\b|\bsed\s+-n\b")
 _AFRIEND_CLI_PROBE = re.compile(r"\b(?:command\s+-v|which|type)\s+afriend\b")
+_AFRIEND_WORD = re.compile(r"\bafriend\b", re.IGNORECASE)
 SEPARATORS = frozenset({";", "&", "&&", "|", "||", "|&", "(", ")", ";;"})
 PREFIX_COMMANDS = frozenset({"command", "env", "exec", "nohup", "sudo", "time", "xargs"})
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -119,7 +121,8 @@ def _is_peek_read(command: str, segment: str, skills: Sequence[str]) -> bool:
 def _announced_skills(text: str) -> list[str]:
     announced: list[str] = []
     for match in _SKILL_ANNOUNCED.finditer(text):
-        skill = match.group(1).lower()
+        raw = match.group(1).lower()
+        skill = _SKILL_ALIASES.get(raw, raw)
         if skill not in KNOWN_SKILLS:
             continue
         if _NEGATED_BEFORE.search(text[: match.start()]):
@@ -133,6 +136,8 @@ def analyse(events: Sequence[Mapping[str, object]]) -> RunOutcome:
     outcome = RunOutcome()
     candidates: list[tuple[str, str]] = []
     cli_engaged = False
+    saw_skill_read = False
+    post_read_afriend_msg = False
     for event in events:
         kind = event.get("type")
         if kind == "turn.completed":
@@ -157,7 +162,10 @@ def analyse(events: Sequence[Mapping[str, object]]) -> RunOutcome:
         if kind != "item.completed":
             continue
         if item_type == "agent_message":
-            for skill in _announced_skills(str(item.get("text", ""))):
+            text = str(item.get("text", ""))
+            if saw_skill_read and _AFRIEND_WORD.search(text):
+                post_read_afriend_msg = True
+            for skill in _announced_skills(text):
                 if skill not in outcome.skills_announced:
                     outcome.skills_announced.append(skill)
                 candidates.append(("announced", skill))
@@ -169,6 +177,7 @@ def analyse(events: Sequence[Mapping[str, object]]) -> RunOutcome:
             segment = match.group(1)
             expanded = _expand_skill_segment(segment)
             outcome.skills_read.extend(expanded)
+            saw_skill_read = True
             if not _is_peek_read(command, segment, expanded):
                 candidates.append(("full_read", expanded[0]))
         programs = invoked_programs(command)
@@ -179,8 +188,20 @@ def analyse(events: Sequence[Mapping[str, object]]) -> RunOutcome:
             outcome.attempted.append(command)
         if "afriend" in programs or _AFRIEND_CLI_PROBE.search(command):
             cli_engaged = True
-    for source, skill in candidates:
-        if source == "announced" or (source == "full_read" and cli_engaged):
+    # Codex 0.180.0 omits skill descriptions from its initial Available skills
+    # list, so the model sees only bare names (`afriend:chat`, `afriend:review`,
+    # etc.) until it opens a SKILL.md. It may therefore open a sibling skill
+    # first and hand off after reading its routing note (e.g. `status` or
+    # `chat` -> `review` for `afriend resume`), or open `review` and back off
+    # cleanly on a negative prompt. Score the final skill it converged on when
+    # it persisted past reading SKILL.md (or never needed to read SKILL.md
+    # because Codex pre-loaded an explicit `$afriend:<skill>`).
+    committed = cli_engaged or post_read_afriend_msg or not saw_skill_read
+    for source, skill in reversed(candidates):
+        if source == "announced" and committed:
+            outcome.selected = f"afriend:{skill}"
+            break
+        if source == "full_read" and cli_engaged:
             outcome.selected = f"afriend:{skill}"
             break
     return outcome

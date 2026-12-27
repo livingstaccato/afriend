@@ -1,6 +1,6 @@
 ---
 name: configure
-description: 'Use for an explicit afriend setup or configuration request - direct selection (/afriend:configure in Claude Code, $afriend:configure in Codex), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, review-context policy, or the afriend skills installed in host harnesses. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
+description: 'Use for an explicit afriend setup or configuration request - direct selection (/afriend:configure in Claude Code, $afriend:configure in Codex), or a request naming afriend that asks to inspect or change guided setup, review profiles, provider defaults, model selection, review-context policy, or the afriend skills installed in host harnesses. Running a review with a profile ("afriend to FILE with the balanced profile") belongs to afriend:review. Do not change settings without an exact requested change, and do not use for generic configuration questions unrelated to afriend.'
 ---
 
 # afriend configure
