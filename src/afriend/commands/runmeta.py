@@ -47,7 +47,12 @@ from ..usage import summarize as summarize_usage
 from ..verdicts import judges_for, loop_should_terminate
 from .exits import decide_exit
 from .runmeta_checkpoint import _checkpoint_themes as _checkpoint_themes
-from .runmeta_outcome import _terminal_event_summary, build_terminal_outcome, finalize_meta
+from .runmeta_outcome import (
+    _terminal_event_summary,
+    build_terminal_outcome,
+    finalize_meta,
+    run_summary,
+)
 from .runmeta_restore import restore_args as _restore_args
 from .runmeta_schema import validated_meta as validated_meta
 
@@ -451,7 +456,12 @@ def finish_run(
     store.write_terminal_artifacts(meta, report)
     if reporter is not None:
         event_status, next_action = _terminal_event_summary(outcome.stop_reason.value)
-        reporter.run_finished(event_status, next_action, duration_s=outcome.duration_s)
+        reporter.run_finished(
+            event_status,
+            next_action,
+            duration_s=outcome.duration_s,
+            summary=run_summary(outcome, review, cross, len(blocking)),
+        )
     if args.json:
         # The path is still what a shell pipeline wants; --json is for a
         # caller that would otherwise have to read run.json itself.

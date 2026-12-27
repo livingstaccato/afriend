@@ -26,6 +26,7 @@ import shlex
 import sys
 from typing import Any
 
+from .. import telemetry
 from ..errors import UsageError
 from ..ids import parse_claim_id
 from ..jsonio import MAX_JSON_FILE_BYTES, decode_json_object
@@ -390,12 +391,33 @@ def _cmd_interactive_resolve(args: argparse.Namespace, run_dir: Path, root: Path
                     file=sys.stderr,
                 )
             print(f"{resolution.claim_id} {disposition} ({verified})")
-            return _unresolved_claims(locked_review, locked_meta)
+            remaining = _unresolved_claims(locked_review, locked_meta)
+            _record_resolution(
+                run_dir.name, resolution, interactive=True, still_unresolved=remaining
+            )
+            return remaining
         finally:
             store.release_lock()
 
     hooks = resolve_picker.PickerHooks(verify=verify, record=record)
     return resolve_picker.run_resolve_picker(claims, hooks)
+
+
+def _record_resolution(
+    run_id: str,
+    resolution: Resolution,
+    *,
+    interactive: bool,
+    still_unresolved: list[Claim],
+) -> None:
+    """Tell telemetry one claim was resolved and how many that left open."""
+    telemetry.record_resolution(
+        run_id,
+        disposition=resolution.disposition,
+        verified=resolution.verified,
+        interactive=interactive,
+        unresolved_after=len(still_unresolved),
+    )
 
 
 def cmd_resolve(args: argparse.Namespace) -> int:
@@ -470,6 +492,7 @@ def cmd_resolve(args: argparse.Namespace) -> int:
         blocking = review.blocking(states)
 
         print(f"{resolution.claim_id} {args.disposition} ({verified})")
+        _record_resolution(run_dir.name, resolution, interactive=False, still_unresolved=blocking)
         if blocking:
             print(
                 f"afriend: gate blocked -- {len(blocking)} claim(s) still need a "

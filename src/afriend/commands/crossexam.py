@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any
 
-from .. import verdicts as vd
+from .. import telemetry, verdicts as vd
 from ..adapters import Adapter, FriendSpec, independent_friend_keys
 from ..authority import DENY_ALL, AuthorityPolicy
 from ..ceilings import BUDGET_EXHAUSTED, Budget
@@ -252,12 +252,27 @@ def run_rounds(
             break
         if outcome.dispatch_error is not None:
             break
+        telemetry.record_round_claims(
+            reporter.run_id if reporter is not None else "",
+            round_no=round_no,
+            kind="judging",
+            claims_total=len(outcome.claims),
+            severity_added={},
+            states_now=_state_counts(outcome.states),
+        )
         round_no += 1
 
     if budget.exhausted_by:
         outcome.ceiling_hit = BUDGET_EXHAUSTED
         outcome.downgrades.append(f"{BUDGET_EXHAUSTED}: {budget.exhausted_by}")
     return outcome
+
+
+def _state_counts(states: dict[str, str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for state in states.values():
+        counts[state] = counts.get(state, 0) + 1
+    return counts
 
 
 def _settle_round(

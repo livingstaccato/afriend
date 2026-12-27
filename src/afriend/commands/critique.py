@@ -17,7 +17,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from .. import reportedmodel
+from .. import reportedmodel, telemetry
 from ..adapters import Adapter, FriendSpec, friend_key
 from ..authority import DENY_ALL, AuthorityPolicy
 from ..dispatch import argv_size_warning
@@ -292,6 +292,13 @@ def _raise_if_extraction_needed(
     )
 
 
+def _severity_counts(claims: list[Claim]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for claim in claims:
+        counts[claim.severity] = counts.get(claim.severity, 0) + 1
+    return counts
+
+
 def _record_round_results(
     results: list[RoundResult],
     *,
@@ -489,6 +496,13 @@ def run_critique(
         registry=registry,
         merge=merge,
         outcome=outcome,
+    )
+    telemetry.record_round_claims(
+        run_id,
+        round_no=round_no,
+        kind="critique",
+        claims_total=len(all_claims),
+        severity_added=_severity_counts(all_claims[len(known_claims) :]),
     )
     _raise_if_extraction_needed(outcome, unparseable, store=store, round_no=round_no, run_id=run_id)
     return outcome, all_claims, counter

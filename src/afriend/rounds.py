@@ -22,6 +22,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from typing import Any
 
 from . import gitproc, guarantees, isolation, reportedmodel, telemetry, usage, worktreeledger
@@ -230,6 +231,7 @@ def _prepare_isolation_dirs(
         if abort_event.is_set():
             break
         dest = iso_root / spec.name
+        setup_started = time.monotonic()
         if spec.scope == "repo":
             # A spec only reaches scope="repo" when repo_root was not
             # None (the caller downgrades to "doc" otherwise), and
@@ -247,6 +249,11 @@ def _prepare_isolation_dirs(
             )
         else:
             isolation.doc_scope_dir(dest, artifact)
+        telemetry.record_setup_duration(
+            stage="worktree" if spec.scope == "repo" else "doc_copy",
+            duration_s=time.monotonic() - setup_started,
+            scope=spec.scope,
+        )
         cwd_for[spec.name] = dest
 
 
@@ -436,6 +443,17 @@ def _run_pool(
     on_pool(pool)
     futures: list[concurrent.futures.Future[_DispatchAttempt | None]] = []
     round_error: BaseException | None = None
+    # A worker thread does not inherit this thread's context, so the span a
+    # dispatch opens would be a new root beside its round. Running each
+    # worker under the round's span is what nests it. Taken once, before
+    # any submit: the handle is the same object for every worker.
+    round_span = report.round_span(round_no)
+    round_handle = round_span.handle if round_span is not None else None
+
+    def nested_worker(spec: FriendSpec) -> _DispatchAttempt | None:
+        with telemetry.worker_span(round_handle):
+            return worker(spec)
+
     try:
         # Append immediately after each successful submit. If the
         # next submit itself is interrupted, already-started futures
@@ -443,7 +461,7 @@ def _run_pool(
         for spec in dispatch_specs:
             if abort_event.is_set():
                 break
-            futures.append(pool.submit(worker, spec))
+            futures.append(pool.submit(nested_worker, spec))
         pending: set[concurrent.futures.Future[_DispatchAttempt | None]] = set(futures)
         shutdown_requested = False
         while pending:
@@ -537,6 +555,10 @@ def _classify_round_outcomes(
         # because a false auth classification ends the whole run.
         adapter = registry.get(spec.cli)
         verdict = classify(outcome, adapter)
+        if outcome.failure_reason is not None:
+            telemetry.record_friend_verdict(
+                friend=spec.name, provider=spec.cli, lens=spec.lens, verdict=verdict
+            )
         if auth_abort is None and spec.independent and verdict == AUTH:
             auth_abort = auth_abort_message(spec.name, adapter)
         elif verdict == QUOTA:
@@ -744,6 +766,7 @@ def persist_result(
         outcome.stdout, outcome.usage_log, outcome.usage_log_error, usage_spec, model_spec
     )
     usage_map = token_usage.get("usage")
+    usage_missing = token_usage.get("usage_unavailable")
     telemetry.record_friend_usage(
         friend=spec.name,
         provider=spec.cli,
@@ -752,6 +775,7 @@ def persist_result(
         if isinstance(reported.get("reported_model"), str)
         else None,
         usage=usage_map if isinstance(usage_map, dict) else None,
+        usage_unavailable=usage_missing if isinstance(usage_missing, str) else None,
     )
     meta_text += usage.meta_lines(token_usage) + reportedmodel.meta_lines(reported)
     effort = outcome.dispatched_effort or spec.effort

@@ -27,7 +27,7 @@ import shlex
 import sys
 import threading
 import time
-from typing import TextIO
+from typing import Any, TextIO
 
 from . import telemetry, termstyle
 from .adapters import FriendSpec
@@ -102,8 +102,17 @@ class Progress:
     _phase: str = field(default="reviewing", init=False)
     _run_mode: str = field(default="unknown", init=False)
     _run_profile: str = field(default="unknown", init=False)
+    _run_id: str = field(default="unknown", init=False)
+    _probe: bool = field(default=False, init=False)
+    _run_span: telemetry.SpanScope | None = field(default=None, init=False, repr=False)
+    _round_spans: dict[int, telemetry.SpanScope] = field(default_factory=dict, repr=False)
 
     # --- writing ----------------------------------------------------------
+
+    @property
+    def run_id(self) -> str:
+        """The run this reporter speaks for, cached at `run_started`."""
+        return self._run_id
 
     def _color(self) -> bool:
         return termstyle.wants_color(self.stream)
@@ -257,8 +266,15 @@ class Progress:
     ) -> None:
         self._run_mode = mode
         self._run_profile = profile
+        self._probe = telemetry.is_probe()
         run_id = self.event_writer.run_id if self.event_writer is not None else "unknown"
-        telemetry.record_run_started(run_id, mode=mode, profile=profile, scope=scope)
+        self._run_id = run_id
+        self._run_span = telemetry.SpanScope(
+            "afriend.run", run_id=run_id, mode=mode, profile=profile, scope=scope
+        )
+        telemetry.record_run_started(
+            run_id, mode=mode, profile=profile, scope=scope, probe=self._probe
+        )
         payload: dict[str, object] = {
             "mode": mode,
             "profile": profile,
@@ -278,7 +294,14 @@ class Progress:
         except Exception as exc:
             raise UsageError(f"cannot persist the initial lifecycle event: {exc}") from exc
 
-    def run_finished(self, status: str, next_action: str, *, duration_s: float) -> None:
+    def run_finished(
+        self,
+        status: str,
+        next_action: str,
+        *,
+        duration_s: float,
+        summary: telemetry.RunSummary | None = None,
+    ) -> None:
         """Persist the one terminal record for this invocation."""
         with self._lock:
             if self._terminal_event_written:
@@ -288,15 +311,19 @@ class Progress:
             "run_finished",
             {"status": status, "next_action": next_action, "duration_s": duration_s},
         )
-        run_id = self.event_writer.run_id if self.event_writer is not None else "unknown"
         telemetry.record_run_finished(
-            run_id,
+            self._run_id,
             mode=self._run_mode,
             profile=self._run_profile,
             status=status,
             next_action=next_action,
             duration_s=duration_s,
+            probe=self._probe,
+            summary=summary,
         )
+        if self._run_span is not None:
+            self._run_span.close(status=status, next_action=next_action, duration_s=duration_s)
+            self._run_span = None
         if self._color():
             self._emit("")
             badge = termstyle.status_badge(status, enabled=True)
@@ -312,6 +339,9 @@ class Progress:
 
     def round_started(self, round_no: int, kind: str, names: list[str]) -> None:
         self._phase = "judging" if kind == "judging" else "reviewing"
+        self._round_spans[round_no] = telemetry.SpanScope(
+            "afriend.round", round=round_no, kind=kind, friends=len(names)
+        )
         for name in names:
             self._event("friend_activity", {"friend": name, "round": round_no, "status": "waiting"})
         friends = ", ".join(names)
@@ -327,6 +357,9 @@ class Progress:
 
     def round_finished(self, round_no: int, summary: str, *, status: str = "completed") -> None:
         self._stop_heartbeat()
+        round_span = self._round_spans.pop(round_no, None)
+        if round_span is not None:
+            round_span.close(status=status)
         if self._color():
             self._emit(
                 f"  {termstyle.paint(f'Round {round_no} done', termstyle.BLUE, enabled=True, bold=True)}"
@@ -335,10 +368,15 @@ class Progress:
         else:
             self._emit(f"afriend: round {round_no} done -- {summary}")
         self._event("round_finished", {"round": round_no, "status": status})
-        run_id = self.event_writer.run_id if self.event_writer is not None else "unknown"
-        telemetry.record_round_finished(run_id, round_no=round_no, kind=self._phase, status=status)
+        telemetry.record_round_finished(
+            self._run_id, round_no=round_no, kind=self._phase, status=status
+        )
 
     # --- friend lifecycle -------------------------------------------------
+
+    def round_span(self, round_no: int) -> Any | None:
+        """The open span for `round_no`, for a worker to open its dispatch under."""
+        return self._round_spans.get(round_no)
 
     def friend_dispatched(
         self,
@@ -486,6 +524,14 @@ class Progress:
         """Stop the heartbeat. Safe to call more than once, and safe to call
         on a reporter whose round never started."""
         self._stop_heartbeat()
+        # A reporter closed with spans still open belongs to a run that
+        # stopped without reaching `run_finished` (a signal, a crash).
+        for span in self._round_spans.values():
+            span.close(status="interrupted")
+        self._round_spans.clear()
+        if self._run_span is not None:
+            self._run_span.close(status="interrupted")
+            self._run_span = None
 
 
 def disabled() -> Progress:

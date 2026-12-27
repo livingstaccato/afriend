@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 
 from . import (
     childenv,
@@ -274,6 +275,29 @@ def _exception_outcome(argv: list[str], exc: BaseException) -> SpawnResult:
     )
 
 
+def _refused(
+    spec: FriendSpec,
+    capability: Capability,
+    outcome: SpawnResult,
+    provider_policy: ExternalToolPolicy,
+) -> _DispatchResult:
+    """Record a launch the runner refused, then return it as that friend's result.
+
+    No process started, so nothing else will report this friend: without
+    this a refused friend is invisible to telemetry until its row is read.
+    Both callers refused because the friend could not be confined, so the
+    stage is that one. The reason itself is free text and stays out of the
+    metric.
+    """
+    telemetry.record_friend_refused(
+        friend=spec.name,
+        provider=spec.cli,
+        lens=spec.lens,
+        stage="confinement",
+    )
+    return spec, capability, outcome, provider_policy
+
+
 def _refused_unsandboxed(argv: list[str], spec: FriendSpec, adapter: Adapter) -> SpawnResult:
     """The refusal: this friend cannot confine itself and the OS offers
     no way to confine it.
@@ -501,7 +525,9 @@ def _execute_and_annotate(
             else None
         )
         egresshint.annotate(outcome, authority_policy.provider_ports(spec.cli), endpoint)
-        _record_dispatch_telemetry(sp, spec, adapter, outcome, os_confined=os_confined)
+        _record_dispatch_telemetry(
+            sp, spec, adapter, outcome, os_confined=os_confined, prompt_file=placement.prompt_file
+        )
         return outcome
 
 
@@ -512,11 +538,15 @@ def _record_dispatch_telemetry(
     outcome: SpawnResult,
     *,
     os_confined: bool,
+    prompt_file: Path | None = None,
 ) -> None:
     transport = adapter.transport if adapter is not None else "exec"
     succeeded = outcome.failure_reason is None
     response_bytes = len(outcome.stdout.encode("utf-8", errors="replace"))
     stderr_bytes = len(outcome.stderr.encode("utf-8", errors="replace"))
+    # The prompt is the runner's own text; its size is a cost signal, never
+    # recorded as content. Read once here, after the friend consumed it.
+    prompt_bytes = _prompt_bytes(prompt_file)
     telemetry.set_span_attrs(
         sp,
         os_confined=os_confined,
@@ -524,6 +554,12 @@ def _record_dispatch_telemetry(
         exit_code=outcome.exit_code,
         succeeded=succeeded,
         response_bytes=response_bytes,
+        prompt_bytes=prompt_bytes,
+        failure_category=telemetry.failure_category(
+            failure_reason=outcome.failure_reason,
+            timed_out=outcome.timed_out,
+            output_truncated=outcome.output_truncated,
+        ),
     )
     telemetry.record_friend_dispatch(
         friend=spec.name,
@@ -540,7 +576,17 @@ def _record_dispatch_telemetry(
         response_bytes=response_bytes,
         stderr_bytes=stderr_bytes,
         failure_reason=outcome.failure_reason,
+        prompt_bytes=prompt_bytes,
     )
+
+
+def _prompt_bytes(prompt_file: Path | None) -> int | None:
+    if prompt_file is None:
+        return None
+    try:
+        return prompt_file.stat().st_size
+    except OSError:
+        return None
 
 
 def _record_network(outcome: SpawnResult, network: _Network) -> None:
@@ -623,7 +669,9 @@ def _dispatch_http(
             abort_event=abort_event,
             schema_file=schema_file,
         )
-        _record_dispatch_telemetry(sp, spec, adapter, outcome, os_confined=False)
+        _record_dispatch_telemetry(
+            sp, spec, adapter, outcome, os_confined=False, prompt_file=prompt_file
+        )
     return (
         spec,
         http_transport.capability_for(adapter, authority),
@@ -938,11 +986,8 @@ def _dispatch(
                 # refusing it there would ground a friend that is no worse
                 # off than it was before the opt-in existed.
                 if not self_confines and not allow_unsandboxed:
-                    return (
-                        spec,
-                        capability,
-                        _refused_unsandboxed(argv, spec, adapter),
-                        provider_policy,
+                    return _refused(
+                        spec, capability, _refused_unsandboxed(argv, spec, adapter), provider_policy
                     )
             else:
                 # The prompt and schema are written to the RUN directory,
@@ -963,7 +1008,9 @@ def _dispatch(
                     child_env,
                 )
                 if udp_problem is not None:
-                    return spec, capability, _early_failure(argv, 0.0, udp_problem), provider_policy
+                    return _refused(
+                        spec, capability, _early_failure(argv, 0.0, udp_problem), provider_policy
+                    )
                 inputs = tuple(str(f) for f in (prompt_file, schema_file) if f and Path(f).exists())
                 # Created before the policy is built: the write grant below
                 # resolves the path, and on macOS an isolation directory is
@@ -971,6 +1018,7 @@ def _dispatch(
                 # does not exist yet would grant the unresolved form the
                 # kernel never sees.
                 private_root = childenv.private_root_for(cwd)
+                sandbox_started = time.monotonic()
                 confined_setup = runtime.prepare_confined(
                     adapter,
                     child_env,
@@ -978,6 +1026,11 @@ def _dispatch(
                     executable,
                     private_root,
                     isolate_external_tools=isolate,
+                )
+                telemetry.record_setup_duration(
+                    stage="sandbox",
+                    duration_s=time.monotonic() - sandbox_started,
+                    scope=spec.scope,
                 )
                 # Built per server port (see _Placement), from the
                 # environment as it is now.

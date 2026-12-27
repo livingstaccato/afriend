@@ -8,7 +8,9 @@ only write is the one new file the caller named, created exclusively.
 import argparse
 import json
 from pathlib import Path
+import time
 
+from .. import telemetry
 from ..errors import UsageError
 from ..reviewrender import render_export
 from ..secureio import secure_create_bytes
@@ -40,10 +42,17 @@ def cmd_export(args: argparse.Namespace) -> int:
     if args.output == "":
         raise UsageError("--output needs a file name; omit it to print to stdout")
     target = _output_target(args.output, run_dir) if args.output is not None else None
+    started = time.monotonic()
     export = render_export(run_dir, root=root)
     payload = (json.dumps(export, indent=2) + "\n").encode("utf-8")
     if target is None:
         print(payload.decode("utf-8"), end="")
+        telemetry.record_export(
+            run_dir.name,
+            duration_s=time.monotonic() - started,
+            wrote_file=False,
+            bytes_out=len(payload),
+        )
         return 0
     try:
         secure_create_bytes(target, payload, root=target.parent)
@@ -51,4 +60,7 @@ def cmd_export(args: argparse.Namespace) -> int:
         raise UsageError(f"{target} already exists; refusing to overwrite it") from exc
     except OSError as exc:
         raise UsageError(f"cannot write export {target}: {exc}") from exc
+    telemetry.record_export(
+        run_dir.name, duration_s=time.monotonic() - started, wrote_file=True, bytes_out=len(payload)
+    )
     return 0

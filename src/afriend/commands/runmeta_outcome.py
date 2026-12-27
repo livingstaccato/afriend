@@ -1,13 +1,19 @@
 """Construct terminal run outcomes from completed review state."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import stopadvice
 from ..ceilings import BUDGET_EXHAUSTED, Budget
 from ..ledger import Claim
 from ..outcomes import RunOutcome, terminal_outcome
+from ..telemetry import RunSummary
 from ..verdicts import TERMINAL_STATES, judges_for
+
+if TYPE_CHECKING:
+    from ..reviewstate import ReviewState
 
 # Modes whose terminal outcome claims a complete independent review. Loop is
 # excluded: its streak already resets on a failed round, so it cannot converge
@@ -130,6 +136,28 @@ def build_terminal_outcome(
         repeat_tracker=repeat_tracker,
     )
     return outcome, quorum_failed
+
+
+def run_summary(outcome: RunOutcome, review: ReviewState, cross: Any, blocking: int) -> RunSummary:
+    """The finished run's gate, ceiling and ledger counts, for telemetry.
+
+    A claim with no state recorded (a plain `report` run judges nothing) is
+    not unresolved: it was never up for a decision.
+    """
+    states = cross.states if cross is not None else {}
+    unresolved = sum(
+        1
+        for claim in review.claims
+        if claim.id in states and states[claim.id] not in TERMINAL_STATES
+    )
+    return RunSummary(
+        ceiling_hit=outcome.ceiling_hit,
+        gate_decision=outcome.gate_decision,
+        blocking_count=blocking,
+        rounds_run=outcome.rounds_run,
+        claims_total=len(review.claims),
+        unresolved_count=unresolved,
+    )
 
 
 def _terminal_event_summary(stop_reason: str) -> tuple[str, str]:

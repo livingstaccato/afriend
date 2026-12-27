@@ -41,6 +41,15 @@ Telemetry stays off even when installed unless you opt in via the environment:
   `OPENOBSERVE_STREAM`) and `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, `afriend`
   derives the OpenObserve OTLP endpoint and Basic auth header automatically.
 
+Spans nest as `afriend.run` -> `afriend.round` -> `afriend.friend.dispatch`, so
+one trace shows a whole review with each friend's call under its round.
+Metrics and events cover run and round outcomes (status, gate decision,
+ceiling hit, claims by severity and cross-examination state), each friend
+dispatch (duration, prompt and response size, a bounded failure category,
+whether it ran OS-confined), declared token usage and reported model, claim
+resolutions (`afriend resolve`) and exports (`afriend export`). A
+`doctor --probe` run is tagged `kind=probe` so it stays out of review totals.
+
 All telemetry hooks are best-effort and never block, abort, or alter `--json`
 stdout output.
 
@@ -50,7 +59,8 @@ stdout output.
 controls it can enforce. `ready` is only a lookup. `afriend doctor --probe` runs
 one small test review through each friend, confined as a real run confines it,
 so a CLI that cannot start under the sandbox shows up before a review does. The
-probe makes real model calls on your own logins.
+probe makes real model calls on your own logins. Each friend's line reports how
+long it took; a friend the runner refused before launch has no duration.
 
 ## Add the skills to a host
 

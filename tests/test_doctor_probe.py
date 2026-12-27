@@ -16,8 +16,8 @@ from afriend.commands import doctor, doctorprobe
 from afriend.errors import AfError
 
 
-def _fake_run(friends, code=0):
-    """Stand in for `afriend run`: write the run.json a real run leaves."""
+def _fake_run(friends, code=0, durations=None):
+    """Stand in for `afriend run`: write the run.json (and .meta files) it leaves."""
     seen: dict[str, object] = {}
 
     def run(args: argparse.Namespace) -> int:
@@ -26,6 +26,12 @@ def _fake_run(friends, code=0):
         run_dir = Path(args.out) / "run-1"
         run_dir.mkdir(parents=True)
         (run_dir / "run.json").write_text(json.dumps({"friends": friends}), encoding="utf-8")
+        for name, seconds in (durations or {}).items():
+            meta = run_dir / "round-1" / f"{name}.meta"
+            meta.parent.mkdir(parents=True, exist_ok=True)
+            meta.write_text(
+                f"argv=['x']\nexit=0\nduration_s={seconds:.2f}\ntimed_out=False\n", encoding="utf-8"
+            )
         print(run_dir)
         return code
 
@@ -64,6 +70,40 @@ def test_the_probe_is_one_report_round_and_names_who_answered(monkeypatch, capsy
     assert capsys.readouterr().out == ""
     # A probe is not a review: it leaves no run behind.
     assert not Path(args.out).exists()
+
+
+def test_each_friend_reports_how_long_it_took(monkeypatch):
+    run, _seen = _fake_run(
+        [
+            {"name": "codex-a-0", "cli": "codex", "status": "ok", "os_confined": True, "model": None,
+             "round": 1},
+            {"name": "pi-o-1", "cli": "pi", "os_confined": True, "model": None,
+             "status": "failed: exit 1", "round": 1},
+        ],
+        durations={"codex-a-0": 75.4, "pi-o-1": 3.2},
+    )  # fmt: skip
+    monkeypatch.setattr(doctorprobe, "cmd_run", run)
+
+    result = doctorprobe.probe(profile=None, timeout=60, pass_env=[])
+
+    assert [row["duration_s"] for row in result["friends"]] == [75.4, 3.2]
+    assert doctorprobe.lines(result)[:2] == [
+        "probe: codex-a-0 (codex) answered, OS-confined in 1m15s",
+        "probe: pi-o-1 (pi) failed: exit 1 in 3s",
+    ]
+
+
+def test_a_friend_the_runner_refused_before_launch_has_no_duration(monkeypatch):
+    run, _seen = _fake_run(
+        [{"name": "codex-a-0", "cli": "codex", "status": "failed: no sandbox", "model": None,
+          "round": 1}],
+    )  # fmt: skip
+    monkeypatch.setattr(doctorprobe, "cmd_run", run)
+
+    result = doctorprobe.probe(profile=None, timeout=60, pass_env=[])
+
+    assert result["friends"][0]["duration_s"] is None
+    assert doctorprobe.lines(result)[0] == "probe: codex-a-0 (codex) failed: no sandbox"
 
 
 def test_a_run_that_is_refused_is_reported_not_raised(monkeypatch):
