@@ -84,8 +84,8 @@ def test_current_docs_describe_the_five_skills_and_stable_cli():
 
 
 def test_current_docs_explain_profiles_guided_setup_events_and_run_status():
-    """The public README is the CLI's current user-facing contract."""
-    readme = REPO.joinpath("README.md").read_text()
+    """The documentation index lists the everyday commands and profiles."""
+    index = REPO.joinpath("docs", "README.md").read_text(encoding="utf-8")
     for phrase in (
         "`quick`",
         "`balanced`",
@@ -98,7 +98,7 @@ def test_current_docs_explain_profiles_guided_setup_events_and_run_status():
         "afriend resolve <run-id> --list",
         "afriend resolve <run-id> --next",
     ):
-        assert phrase in readme, phrase
+        assert phrase in index, phrase
 
 
 def test_skill_routing_diagram_labels_all_skills_and_commands():

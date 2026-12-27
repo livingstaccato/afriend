@@ -25,6 +25,57 @@ what the reviewers will see before they start.
 
 ---
 
+## Everyday commands
+
+None of these start a review. The [modes reference](../src/afriend/assets/entrypoints/review/references/modes.md#everything-else)
+explains each one.
+
+```bash
+# Interactive-safe guided setup preview and apply
+afriend init --guided
+afriend init --guided --apply --default-profile balanced --enable-provider claude
+
+# Persistent provider defaults & live model discovery
+afriend providers list
+afriend providers models            # asks installed CLIs; never guesses
+afriend providers models omp --json
+afriend providers enable claude
+afriend providers disable opencode
+afriend providers set-model ollama qwen3:8b
+afriend providers clear-model ollama
+
+# Safe named profiles (built-ins: quick, balanced, thorough)
+afriend profiles list
+afriend profiles create focused --base quick --timeout 300
+afriend profiles set-default focused
+
+# Inspect runs, stream events, generate a fix plan, or prune old terminal runs
+afriend status <run-id-or-path>
+afriend status <run-id-or-path> --watch
+afriend status <run-id-or-path> --json
+afriend runs list
+afriend runs prune --older-than 30             # preview only
+afriend runs prune --older-than 30 --confirm   # explicit deletion
+afriend plan <run-id-or-path>                  # writes PLAN.md for a finished run
+afriend export <run-id-or-path>                # JSON + Markdown for posting a finished run on a PR or MR
+
+# Answer the claims that hold up a gate
+afriend resolve <run-id> --list
+afriend resolve <run-id> --next
+afriend resolve <run-id> --claim c-0001@1 \
+    --disposition fixed --evidence src/auth.py:38
+```
+
+The built-in profiles pick a mode: `quick` runs `report`, `balanced` runs
+`crossexam` and `thorough` runs `loop`. `--watch` follows the run's
+`events.jsonl`. `fixed` is accepted only if the location you name has changed
+since the review.
+
+`--friend` replaces automatic discovery instead of adding to it. A third part
+names a model: `--friend ollama:security:qwen3:0.6b`.
+
+---
+
 ## Local chat
 
 The [README's three-session example](../README.md#chat-between-open-sessions) uses

@@ -8,6 +8,26 @@ Choose what you need in each terminal.
 - `afriend chat setup --install` adds chat receivers for supported CLIs on
   PATH. You can use chat without installing the full plugin.
 
+## Other ways to install the CLI
+
+```bash
+# Directly from git
+uv tool install git+https://github.com/livingstaccato/afriend
+
+# From a local checkout
+git clone https://github.com/livingstaccato/afriend
+cd afriend
+uv tool install .
+```
+
+## Check that a friend can start
+
+`afriend doctor` gives the full detail for each provider: its readiness and the
+controls it can enforce. `ready` is only a lookup. `afriend doctor --probe` runs
+one small test review through each friend, confined as a real run confines it,
+so a CLI that cannot start under the sandbox shows up before a review does. The
+probe makes real model calls on your own logins.
+
 ## Add the skills to a host
 
 The Python wheel carries the whole skill payload, host manifests included.
@@ -59,9 +79,10 @@ in its inbox. See [the delivery guide](README.md#automatic-notices).
 
 ## Keeping host skills on the CLI's version
 
-Upgrading the CLI does not touch the skills a host loads. Afterwards:
+The CLI and the skills a host loads are installed separately. Upgrade both:
 
 ```bash
+uv tool upgrade afriend
 afriend skills                    # read-only status per host
 afriend skills update --dry-run   # each command and file change, none run
 afriend skills update             # refresh hosts that already have afriend

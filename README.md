@@ -1,387 +1,227 @@
-![afriend](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/brand/afriend-banner.png)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/brand/afriend-banner.png" alt="A raccoon, an opossum and a skunk reviewing each other's code" width="480">
+</p>
 
-# afriend
+<h1 align="center">A Friend</h1>
 
-> Ask agents in open terminals to work together, or send a spec, plan or
-> diff to fresh reviewers and have them challenge each other's findings.
+<p align="center">
+  <strong>Because even your favorite coding agent needs a second opinion —<br>
+  bring in the other agents on your machine (and yourself) to argue it out before you ship.</strong>
+</p>
 
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
-[![Dependencies](https://img.shields.io/badge/runtime%20deps-none-brightgreen)](pyproject.toml)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4912-brightgreen)](tests/)
+<p align="center">
+  <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+"></a>
+  <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-none-brightgreen" alt="No runtime dependencies"></a>
+  <a href="https://github.com/livingstaccato/afriend/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-4916-brightgreen" alt="4916 tests"></a>
+</p>
 
-Use **chat** when another session already has the context you need.
-Use **run** for an independent review. You get a ranked report and an
-append-only claim ledger that records what each reviewer found and how
-the other reviewers judged it.
+One model reviewing a plan gives you confident, polite prose. Several models
+reviewing it separately — without peeking at each other's notes — give you
+claims you can actually put on trial. **A Friend** (`afriend`) sends a spec,
+plan, or diff to the other agent CLIs already sitting on your machine, like
+Claude Code and Codex. These **friends** poke holes independently, cross-examine
+each other's findings, and leave the human in charge with one ranked report.
 
----
+![Claude and Codex review a payment retry plan, then judge each other's findings](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/review.gif)
 
-## Contents
-
-- [Install](#install)
-- [Quickstart](#quickstart)
-- [Chat between open sessions](#chat-between-open-sessions)
-- [Modes](#modes)
-- [Supported friends](#supported-friends)
-- [How it works](#how-it-works)
-- [Lenses & output](#lenses--output)
-- [Using afriend inside an agent host](#using-afriend-inside-an-agent-host)
-- [Documentation](#documentation)
-- [Development](#development)
-
----
+<sub>An excerpt from a real run. Waits are cut and some findings skipped (⋮), but the wording is
+untouched. Both agents catch the double charge. Codex won't back one of Claude's other claims,
+because the code doesn't prove it.</sub>
 
 ## Install
 
-Requires **Python 3.11+**. Local chat uses Python's SQLite support.
-Running a review with `afriend run` requires at least one installed agent CLI. Judging modes
-(`crossexam`, `gate`, `loop`) require two independent non-host friends. The
-runner itself is **stdlib-only** — zero runtime dependencies on Linux, macOS,
-and Windows.
+You need Python 3.11 or newer and at least one supported agent CLI, signed in.
 
 ```bash
 uv tool install afriend
 afriend
 ```
 
-Run bare, `afriend` prints a home screen: each friend on this machine with a
-short readiness label, what a plain `afriend run FILE` would dispatch, and the
-commands to reach for (`afriend --json` gives the same as JSON):
+The second command shows which agents are ready on this machine and what a
+review would use. For other ways to install, upgrading and Windows, see
+[installation](docs/installation-troubleshooting.md).
 
-```text
-Friends on this machine  (host: claude, detected)
-  ready      codex      schema enforced   read-only
-  ready      pi         schema prompt     read-only   model verda/kimi-k3-1-pro
-  host       claude     left out (you're running inside it) — add a fresh worker: --friend
-                        claude:LENS --fresh-host-worker
-  off        agy        disabled — enable: afriend providers enable agy
-
-A plain `afriend run FILE` here would use:
-  codex-assumptions, pi-kimi-ops
-  mode report · profile quick · roster discovery · egress landlock, ports 53,443
-```
-
-`afriend doctor` gives the full detail for each provider: its readiness and the
-controls it can enforce. `ready` is only a lookup. `afriend doctor --probe` runs
-one small test review through each friend, confined as a real run confines it,
-so a CLI that cannot start under the sandbox shows up before a review does. The
-probe makes real model calls on your own logins.
-
-**Upgrading.** The CLI and the skills a host loads are installed separately.
-After upgrading the CLI, refresh the hosts that already have afriend:
+## Your first review
 
 ```bash
-uv tool upgrade afriend
-afriend skills update --dry-run   # show every change, make none
-afriend skills update
+afriend run docs/my-plan.md
 ```
 
-See [installation](docs/installation-troubleshooting.md) for adding the skills
-to a host, moving a host off a Git checkout, and recovery.
+Reviews run in parallel on your own logins and usually take a few minutes.
+Progress appears as each reviewer finishes. The last line is the folder holding
+the results: open `report.md` there (findings come first, ahead of run
+metadata), or run bare `afriend status` to inspect the latest run. To watch
+findings arrive, run the `afriend status … --watch --details` command it prints
+in a second terminal.
 
-<details>
-<summary>Other install methods &amp; platform notes</summary>
+**From inside an agent.** [Add the skills](docs/installation-troubleshooting.md#add-the-skills-to-a-host)
+once, then type `/afriend:review docs/my-plan.md` in Claude Code,
+`$afriend:review docs/my-plan.md` in Codex, or just ask: "afriend this plan".
+Your agent says what it will send and to whom, then waits for your go-ahead
+before inviting anyone to the table.
+
+## Pick how hard to push
+
+| Mode | Use it when you want to know | What happens |
+|---|---|---|
+| `report` | What might be wrong? | Everyone reviews once. This is the default. |
+| `crossexam` | Which findings are real? | Reviewers then judge each other's claims without seeing who wrote them. |
+| `gate` | Is it safe to continue? | Exits `1` until you have answered every blocking claim. |
+| `loop` | Did we find everything? | Repeats until two rounds in a row find nothing new. |
 
 ```bash
-# Directly from git
-uv tool install git+https://github.com/livingstaccato/afriend
-
-# From a local checkout
-git clone https://github.com/livingstaccato/afriend
-cd afriend
-uv tool install .
-
-# Without installing
-python -m afriend doctor
+afriend run docs/my-plan.md --mode crossexam
+afriend run docs/my-plan.md --friend claude:ops --friend codex:security
 ```
 
-Linux and macOS confine friends with `bwrap` and `sandbox-exec`. Windows has
-neither, so most friends need `--allow-unsandboxed-friend` there. See the
-[Windows notes](docs/installation-troubleshooting.md#windows-notes).
+When judges still disagree at the end, the claim is marked `deadlocked` and the
+report quotes both sides. `afriend` never picks a winner for you — that's what
+the human is for.
 
-</details>
+The last three modes need two independent friends, and the agent you are running
+inside doesn't count. With fewer they stop with exit 3 before a run directory is
+created. A `report` with one friend still runs, as a recorded downgrade.
 
----
+[Modes and flags](src/afriend/assets/entrypoints/review/references/modes.md)
+covers limits, budgets, answering claims and
+[exit codes](src/afriend/assets/entrypoints/review/references/modes.md#exit-codes).
 
-## Quickstart
+[![Interactive CLI tour: afriend overview, bare afriend status, interactive claim resolution, and guided init](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/workflow.gif)](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/workflow.gif)
 
-Run a review — **stdout** prints one path (the run directory), while progress
-streams to **stderr**:
-
-```bash
-# Default review (report mode, auto-discovered friends)
-afriend run docs/my-design.md
-
-# Print the ranked report directly
-cat "$(afriend run docs/my-design.md --mode report)/report.md"
-
-# Pick specific friends, lenses, and optional requested models
-afriend run spec.md --friend codex:security --friend omp:ops
-afriend run spec.md --friend ollama:security:qwen3:0.6b
-```
-
-Configure persistent defaults, inspect available models, or manage runs without
-dispatching anything:
-
-```bash
-# Interactive-safe guided setup preview and apply
-afriend init --guided
-afriend init --guided --apply --default-profile balanced --enable-provider claude
-
-# Persistent provider defaults & live model discovery
-afriend providers list
-afriend providers models            # asks installed CLIs; never guesses
-afriend providers models omp --json
-afriend providers enable claude
-afriend providers disable opencode
-afriend providers set-model ollama qwen3:8b
-afriend providers clear-model ollama
-
-# Safe named profiles (built-ins: quick, balanced, thorough)
-afriend profiles list
-afriend profiles create focused --base quick --timeout 300
-afriend profiles set-default focused
-
-# Inspect runs, stream events, generate a fix plan, or prune old terminal runs
-afriend status <run-id-or-path>
-afriend status <run-id-or-path> --watch
-afriend status <run-id-or-path> --json
-afriend runs list
-afriend runs prune --older-than 30             # preview only
-afriend runs prune --older-than 30 --confirm   # explicit deletion
-afriend plan <run-id-or-path>                  # writes PLAN.md for a finished run
-afriend export <run-id-or-path>                # JSON + Markdown for posting a finished run on a PR or MR
-```
-
-> **Note:** `--friend` **replaces** automatic discovery. A `report` with one friend
-> runs as a recorded downgrade in `run.json` and `report.md`;
-> `crossexam`, `gate`, and `loop` require at least two independent non-host
-> friends and refuse with exit 3 before a run directory is created.
-
----
+<sub>Day-to-day CLI flow on a real run: bare <code>afriend</code> shows ready friends, bare
+<code>afriend status</code> opens the latest run, <code>afriend resolve RUN -i</code> verifies a
+fix against the git diff before recording it, and <code>afriend init -i</code> previews config
+changes without writing until you confirm.</sub>
 
 ## Chat between open sessions
 
-Suppose Codex has a proposal and you want Claude Code and OMP to critique
-it. You can send the proposal once and see both replies in one terminal.
-Use the same account on one machine and the same checkout or linked
-worktrees. For separate clones, ask everyone to join the same named room.
+Use chat when another coding agent (or another terminal you already have open)
+has the context you need. Agents in separate sessions can swap notes, ask each
+other sharp questions, and settle design calls — while you watch from the
+sidelines or jump right in.
 
-**Set up once.** Preview the changes, install the receivers you want, then
-reload those hosts. Leave out the host flags to install for every supported
-CLI on PATH. Installation alone starts no conversations.
+[![Codex reads Claude's review finding and replies live in afriend chat while afriend chat watch shows the review and chat together](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/team.gif)](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/team.gif)
 
-```sh
-afriend chat setup
+<sub>One live recording, with the waiting sped up. On the right, <code>afriend chat watch --run
+… --details</code> shows color-coded review badges (<code>▲ High</code>, <code>▲ Upheld</code>,
+<code>✎ Amended</code>) alongside Claude's question in room <code>payments</code>. On the left, a
+live Codex session reads the finding and <code>payments.py</code>, then posts its fix directly into
+the room. Click to enlarge.</sub>
+
+Set up the agents you want, then restart them:
+
+```bash
+afriend chat setup                    # preview
 afriend chat setup --install --host codex --host claude --host omp
-afriend doctor --chat
 ```
 
-**Watch a shared discussion.** Run `afriend chat watch` in another terminal
-in the checkout. Then give these instructions to each session, in order.
-Wait for each session to confirm before moving on. A notice may start a
-paid turn. If either listener times out, ask that session to listen again
-before sending the question.
+Run `afriend chat watch` in a spare terminal in your project. Then give each
+session its instruction, waiting for each one to confirm:
 
-| Session | Prompt |
+| Session | Say this |
 |---|---|
 | Codex | Use afriend chat to join as codex. Tell me when you've joined and wait for my next instruction. |
 | Claude Code | Use afriend chat to join as claude. Enable one automatic notice for two minutes and answer one question from codex about the proposal. |
 | oh-my-pi | Use afriend chat to join as omp. Enable one automatic notice for two minutes and answer one question from codex about the proposal. |
 | Codex | Broadcast your last proposal to this afriend room. Ask for critiques, wait up to two minutes for both replies and post your decision in the same thread. |
 
-Any session can lead. The host selects the text and keeps track of IDs.
-Group replies are visible to the original audience. For separate critiques
-of a frozen file, use `afriend chat review`. These answers are advisory and
-never clear a gate.
+An automatic notice can start a paid turn. Chat stays on this machine, but any
+program running under your account can read it. Chat answers are advice: they
+never count as an independent review.
 
-**Keep a discussion private.** Ask Codex to send only to claude and omp
-instead of broadcasting. The room view omits targeted messages. To see them,
-run `afriend chat watch --session ID` with your own participating session ID.
-Anyone with access to the same OS account can read the local database.
-
-The [chat guide](docs/README.md#local-chat) covers direct CLI use, delivery
-options for each host, following a review alongside the conversation, storage
-and cleanup. To see chat without setting anything up, run
-`python3 evals/chat/replay.py` in a checkout: it replays a recorded exchange
-and calls no model.
-
----
-
-## Modes
-
-| Mode | Profile | What it does |
-|---|---|---|
-| `report` | `quick` *(default)* | Parallel critique fan-out; identical claims merge into one ranked report. |
-| `crossexam` | `balanced` | Friends judge claims they did not write, blind, for three total rounds by default until each settles or deadlocks. |
-| `gate` | — | Fails with exit `1` while any non-advisory claim remains unresolved; clear claims explicitly with `afriend resolve`. |
-| `loop` | `thorough` | Repeats for a maximum of five iterations by default until two consecutive dry rounds surface nothing new. |
-
-```bash
-afriend run docs/design.md --mode crossexam
-afriend run docs/design.md --mode gate       # exit 1 while anything blocks
-afriend resolve <run-id> --list
-afriend resolve <run-id> --next
-afriend resolve <run-id> --claim c-0001@1 \
-    --disposition fixed --evidence src/auth.py:38
-```
-
-Disagreement is preserved rather than averaged away: two judges who still
-disagree at `--max-rounds` leave a claim `deadlocked`, and the report quotes
-both sides verbatim. `--disposition fixed` is accepted only when the location
-you name has changed since the run's snapshot.
-
-The built-in profiles select a mode: `quick`, `balanced` and `thorough`.
-[Modes and flags](src/afriend/assets/entrypoints/review/references/modes.md) covers claim states, ceilings, token budgets,
-rosters, merge adjudication, resuming and [exit codes](src/afriend/assets/entrypoints/review/references/modes.md#exit-codes).
-
----
-
-## Supported friends
-
-| Friend | CLI | Needs OS sandbox | External tools | Notes |
-|---|---|---|---|---|
-| `claude` | Claude Code | no, confines its own writes | denied | Can read outside the review directory |
-| `codex` | Codex | yes | denied | Runs in a private `CODEX_HOME` |
-| `omp` | oh-my-pi | yes | denied | Runs on a private copy of its settings and login |
-| `pi` | pi | yes | denied | Runs on private copies of its login and model list |
-| `agy` | Google Antigravity | yes | need your grant | Its built-in web and messaging tools cannot be turned off |
-| `opencode` | OpenCode | yes | denied | Has no read-only mode, so it reviews the document alone by default |
-| `kimi` | Kimi Code | yes | denied | Takes its prompt as an argument, so very large reviews are refused |
-| `ollama` | local HTTP endpoint | no, gets only the document | none | Needs an explicit model |
-
-The reference covers what differs between them:
-
-- [how each one denies external tools](src/afriend/assets/entrypoints/review/references/troubleshooting.md#a-provider-is-policy-blocked-for-external-tools), and how to grant them
-- [output schema, effort and token usage](src/afriend/assets/entrypoints/review/references/troubleshooting.md#which-guarantees-a-friend-had)
-- [which model a friend reported](src/afriend/assets/entrypoints/review/references/troubleshooting.md#which-model-a-friend-reported)
-- [what the sandbox allows, network ports included](src/afriend/assets/entrypoints/review/references/troubleshooting.md#the-sandbox-breaks-a-friend-that-used-to-work)
-
----
-
-## How it works
-
-![module architecture](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/architecture/components.png)
-
-A single reviewer produces confident prose; independent reviewers produce
-claims that can be compared and corroborated. Every friend gets its **own**
-prompt built from its **own** lens, runs in its **own** isolated directory, and
-runs in its **own** process group (or Windows Job Object):
-
-| Stage | What happens |
-|---|---|
-| **Resolve** | Discover ready CLIs on `PATH`, enforce qualification & authority policy, round-robin lenses |
-| **Prompt** | Build a per-friend prompt: contract header + lens prose + boundary-framed artifact |
-| **Isolate** | Each friend's effective scope selects its isolation directory: repo scope gets a private `git worktree` from one shared snapshot (including untracked files, without touching your working tree), while doc scope gets an artifact-only directory. Adapter read-only controls and, where required, OS confinement (`sandbox-exec` / `bwrap`) are then applied separately — or the friend is refused. Codex uses the outer OS policy as its read-only control because macOS cannot nest its command sandbox inside that policy |
-| **Deny authority** | External tools are denied by default. Any adapter that cannot neutralize provider-managed tools, plugins, apps, MCP servers, or built-in browser/computer/web-search tools is `policy-blocked` unless `--allow-external-tools=PROVIDER` opts it in for that run, or a standing grant in the user's own configuration does. OpenCode and Kimi Code are denied by launching them on a private seeded configuration |
-| **Stage harnesses** | Digest-pinned workspace assets (Antigravity's `--agent afriend-reviewer` with `--disable-slash-commands` and `--sandbox`; Kimi's reviewer profile) are copied into each isolated workspace; confined friends that need their own settings get private per-run copies, wiped on exit |
-| **Dispatch** | Parallel, one thread per friend, each in its own process group / Job Object with `--timeout + 60s` kill grace |
-| **Normalize** | Unwrap the CLI's JSON/NDJSON envelope, strip ANSI, recover JSON, validate against the claim schema |
-| **Merge** | Exact-merge identical claims (whitespace/case) into aliases, accumulating origins so corroboration survives |
-| **Report** | Rank findings, render `report.md`, write `run.json`, `events.jsonl`, and append-only `claims.jsonl` |
+The [chat guide](docs/README.md#local-chat) covers private messages, separate
+clones, direct commands and cleanup. To see a saved conversation without calling
+a model, run `python3 evals/chat/replay.py` in a checkout.
 
 <details>
-<summary>Visual diagrams: run flow, claim lifecycle, cross-examination states, and gate loop</summary>
+<summary>Watch a 3-agent design thread in <code>afriend chat watch</code> (codex, claude, omp)</summary>
 
-### Run flow
+<br>
 
-![run flow](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/architecture/run-flow.png)
+[![Three-agent design thread in afriend chat watch with live spotlight, slam, heart, and confetti effects](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/chat-replay.gif)](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/chat-replay.gif)
 
-### Claim lifecycle &amp; corroboration
-
-![claim lifecycle](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/architecture/claim-lifecycle.png)
-
-### Claim states in cross-examination
-
-![crossexam states](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/architecture/crossexam-states.png)
-
-### The gate loop
-
-![gate workflow](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/architecture/gate-workflow.png)
+<sub>Recorded directly from <code>python3 evals/chat/replay.py</code> — a real captured three-agent
+discussion (<code>codex</code>, <code>claude</code>, <code>omp</code>) settling inbox read-receipt
+semantics, played through the truecolor terminal viewer.</sub>
 
 </details>
 
----
+## Who can review
 
-## Lenses & output
+Bring whoever is already signed in on your machine — mix cloud agents and local
+models so nobody grades their own homework.
 
-A lens is prose injected into a friend's prompt so each reviewer hunts for a
-different class of defect:
+[![Codex, OpenCode, and local Ollama cross-examine a plan side-by-side with afriend chat watch showing Agreed and Split badges](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/allstar.gif)](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/allstar.gif)
 
-| Lens | Default scope | Requires failure scenario |
+<sub>Cloud meets local in one real completed run: <code>codex</code> (<code>gpt-6.3-astra</code>),
+<code>opencode</code> (<code>deepseek-v4.1-flash-free</code>), and local <code>ollama</code>
+(<code>gemma4:latest</code>) cross-examine <code>retry-plan.md</code> across two rounds — lighting
+up multi-judge <code>▲ Agreed · Upheld</code> and <code>⚡ Split</code> badges in
+<code>afriend chat watch</code> on the right while color-coded round progress streams on the left.
+Click to enlarge.</sub>
+
+| Friend | Agent | Runs in an OS sandbox | Good to know |
+|---|---|---|---|
+| `claude` | Claude Code | no, limits its own writes | Can read outside the review directory |
+| `codex` | Codex | yes | Runs in a private `CODEX_HOME` |
+| `omp` | oh-my-pi | yes | Runs on a private copy of its settings and login |
+| `pi` | pi | yes | Runs on private copies of its login and model list |
+| `kimi` | Kimi Code | yes | Very large reviews are refused |
+| `opencode` | OpenCode | yes | Sees only the document by default |
+| `agy` | Google Antigravity | yes | Needs your permission first: its web and messaging tools can't be turned off |
+| `ollama` | Local models | no, gets only the document | You must name a model |
+
+Friends can't use external tools such as web search or MCP servers unless you
+[allow it](src/afriend/assets/entrypoints/review/references/troubleshooting.md#a-provider-is-policy-blocked-for-external-tools).
+On Windows there is no OS sandbox, so
+[most friends need an extra flag](docs/installation-troubleshooting.md#windows-notes).
+What else differs:
+[output and token reporting](src/afriend/assets/entrypoints/review/references/troubleshooting.md#which-guarantees-a-friend-had),
+[models](src/afriend/assets/entrypoints/review/references/troubleshooting.md#which-model-a-friend-reported) and
+[sandbox limits](src/afriend/assets/entrypoints/review/references/troubleshooting.md#the-sandbox-breaks-a-friend-that-used-to-work).
+
+## What they look for
+
+Each friend gets a **lens**, so they don't all pile onto the same typo while
+missing the 3am outage. Choose one with `--friend NAME:LENS`, or let `afriend`
+deal them out.
+
+| Lens | Looks for | Reads |
 |---|---|---|
-| `assumptions` | doc | Yes |
-| `security` | repo | Yes |
-| `ops` | repo | Yes |
-| `testability` | repo | Yes |
-| `spec-vs-reality` | repo | Yes |
-| `scope` | doc | No — advisory only |
+| `assumptions` | Things the document takes for granted | document |
+| `security` | Ways in for an attacker, and leaked secrets | repository |
+| `ops` | What breaks at 3am: retries, timeouts, half-finished work | repository |
+| `testability` | Behavior no test could prove right or wrong | repository |
+| `spec-vs-reality` | Claims the existing code contradicts | repository |
+| `scope` | Parts you may not need. Advice only, never blocks | document |
 
-Runs land under `${XDG_STATE_HOME:-~/.local/state}/afriend/runs/` (or `--out`):
+## What you get
+
+Every review gets its own folder under `~/.local/state/afriend/runs/`:
 
 ```text
-<run-dir>/
-├── report.md          # ranked findings, corroboration, downgrades
-├── run.json           # machine-readable run metadata & outcome
-├── events.jsonl       # append-only safe lifecycle events
-├── claims.jsonl       # append-only claim, alias, verdict & resolution ledger
-├── artifact/          # frozen, hashed copy of the reviewed artifact
-└── round-1/
-    ├── <friend>.prompt
-    ├── <friend>.raw
-    ├── <friend>.err
-    ├── <friend>.meta
-    └── <friend>.sandbox
+report.md       ranked findings and what the judges said
+claims.jsonl    every claim and verdict, append-only
+run.json        settings and outcome, for scripts
+artifact/       a frozen copy of what was reviewed
+round-1/        exactly what each friend was asked and answered
 ```
 
-Everything a friend was asked and everything it returned stays on disk for
-auditability.
+`afriend export RUN` prints the findings as Markdown and JSON for a pull request.
 
----
+[![Findings-first report.md and afriend export producing PR-ready Markdown and JSON](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/export.gif)](https://raw.githubusercontent.com/livingstaccato/afriend/main/docs/images/demo/export.gif)
 
-## Using afriend inside an agent host
+<sub>Real run folder, findings-first <code>report.md</code> (Outcome, Cross-examination, Unsettled,
+and Findings ahead of run metadata), and <code>afriend export</code> emitting structured
+<code>afriend.review-export/1</code> JSON plus a ready-to-post PR/MR summary table.</sub>
 
-Five skills cover the surface: `review`, `status`, `configure`, `resolve` and
-`chat`. Select one directly, for example `/afriend:review` in Claude Code or
-`$afriend:review` in Codex, or ask in words: "afriend this plan". Phrases such
-as `afriend review` select a skill and are not executable aliases. The
-command is `afriend run`.
+## Learn more
 
-Before the first review in a task, the host states what it will send, to whom
-and in which mode, and waits for you. The host is excluded from its own roster
-by default, because it wrote or is about to act on the work under review. It
-never grants external tools on your behalf.
+- [Everyday commands](docs/README.md#everyday-commands): defaults, models, profiles, past runs
+- [How a review works](docs/architecture/README.md), with diagrams
+- [Troubleshooting a review](src/afriend/assets/entrypoints/review/references/troubleshooting.md)
+- [All documentation](docs/README.md)
+- [Contributing](AGENTS.md): start with `make install`, then `make quality`
 
-[Add the skills to a host](docs/installation-troubleshooting.md#add-the-skills-to-a-host)
-once, then `afriend skills update` keeps them on the CLI's version.
-
----
-
-## Documentation
-
-The [documentation index](docs/README.md) lists everything. Start with:
-
-- [Modes and flags](src/afriend/assets/entrypoints/review/references/modes.md)
-- [Chat guide](docs/README.md#local-chat)
-- [Installation and platforms](docs/installation-troubleshooting.md)
-- [Runtime troubleshooting](src/afriend/assets/entrypoints/review/references/troubleshooting.md)
-
----
-
-## Development
-
-```bash
-make install    # uv sync
-make test       # pytest
-make quality    # every portable CI gate, wheel checks, and tests
-```
-
-CI runs on Linux, macOS (Apple silicon and Intel) and Windows. See
-[AGENTS.md](AGENTS.md) for the layout, the gates and the live evals.
-
----
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+MIT licensed. Good friends tell you before prod does. See [LICENSE](LICENSE).

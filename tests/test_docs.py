@@ -18,9 +18,17 @@ AFRIEND = ENTRYPOINTS / "review"
 OPERATOR_DOCS = [AFRIEND / "SKILL.md", *(AFRIEND / "references").glob("*.md")]
 
 
+def _readme_images() -> list[str]:
+    """Every image target in the README, in Markdown or HTML form."""
+    text = REPO.joinpath("README.md").read_text(encoding="utf-8")
+    return re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text) + re.findall(
+        r'<img\b[^>]*\bsrc="([^"]+)"', text
+    )
+
+
 def test_readme_leads_with_the_banner():
-    first = REPO.joinpath("README.md").read_text().splitlines()[0]
-    assert first.startswith("![afriend]")
+    text = REPO.joinpath("README.md").read_text(encoding="utf-8")
+    assert text.index("afriend-banner.png") < text.index("<h1")
 
 
 def test_scope_selection_docs_explain_artifact_location_and_snapshot_rules():
@@ -72,10 +80,9 @@ def test_readme_image_links_are_absolute():
     Absolute https URLs all satisfy that, so third-party badge hosts are
     fine; what must never appear is `![x](docs/...)`.
     """
-    import re
-
-    text = REPO.joinpath("README.md").read_text()
-    for target in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text):
+    targets = _readme_images()
+    assert targets
+    for target in targets:
         assert target.startswith("https://"), target
 
 
@@ -83,13 +90,8 @@ def test_readme_repo_hosted_images_use_raw_githubusercontent():
     """Images served out of this repository (brand assets, rendered
     diagrams) must go through raw.githubusercontent.com specifically --
     a github.com/blob URL serves an HTML page, not an image."""
-    import re
-
-    text = REPO.joinpath("README.md").read_text()
     repo_hosted = [
-        t
-        for t in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text)
-        if "livingstaccato/afriend" in t and "shields.io" not in t
+        t for t in _readme_images() if "livingstaccato/afriend" in t and "shields.io" not in t
     ]
     assert repo_hosted, "expected the README to embed repo-hosted images"
     for target in repo_hosted:
@@ -101,11 +103,8 @@ def test_readme_repo_hosted_images_use_raw_githubusercontent():
 def test_readme_embedded_diagrams_exist_on_disk():
     """The README embeds rendered PNGs by absolute URL, so a missing or
     unrendered file is invisible locally and 404s only once pushed."""
-    import re
-
-    text = REPO.joinpath("README.md").read_text()
     prefix = "https://raw.githubusercontent.com/livingstaccato/afriend/main/"
-    for target in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text):
+    for target in _readme_images():
         if not target.startswith(prefix):
             continue
         assert (REPO / target[len(prefix) :]).exists(), target
@@ -529,7 +528,9 @@ def test_rendered_run_flow_shows_the_one_friend_mode_contract():
 
 
 def test_live_docs_describe_scope_based_isolation_and_exec_environment_filtering():
-    readme = " ".join(REPO.joinpath("README.md").read_text().lower().split())
+    architecture = " ".join(
+        REPO.joinpath("docs/architecture/README.md").read_text().lower().split()
+    )
     modes = " ".join((AFRIEND / "references" / "modes.md").read_text().lower().split())
     diagram = " ".join(
         REPO.joinpath("docs/architecture/run-flow.puml")
@@ -539,9 +540,9 @@ def test_live_docs_describe_scope_based_isolation_and_exec_environment_filtering
         .split()
     )
 
-    assert "each friend's effective scope selects its isolation directory" in readme
-    assert "doc scope gets an artifact-only directory" in readme
-    assert "adapter read-only controls and, where required, os confinement" in readme
+    assert "each friend's effective scope selects its isolation directory" in architecture
+    assert "doc scope gets an artifact-only directory" in architecture
+    assert "adapter read-only controls and, where required, os confinement" in architecture
     assert "every executable friend process" in modes
     assert "effective friend scope is repo?" in diagram
     assert "artifact-only directory" in diagram

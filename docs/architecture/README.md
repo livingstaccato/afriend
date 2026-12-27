@@ -1,8 +1,7 @@
 # Architecture Diagrams
 
 Each diagram has a `.puml` source plus committed `.png` and `.svg` renders.
-The renders are committed because `README.md` embeds them by
-[absolute URL](../images/README.md).
+The renders are committed so the links below open without a build step.
 
 | Diagram | Source | What it answers |
 |---|---|---|
@@ -13,6 +12,23 @@ The renders are committed because `README.md` embeds them by
 | [Claim lifecycle](claim-lifecycle.svg) | [Source](claim-lifecycle.puml) | How do two reports of the same defect keep both authors? |
 | [Cross-examination](crossexam-states.svg) | [Source](crossexam-states.puml) | What happens when reviewers disagree or nobody can judge a claim? |
 | [Gate workflow](gate-workflow.svg) | [Source](gate-workflow.puml) | Which findings need a decision, and how do I record it? |
+
+## How a review runs
+
+Every friend gets its own prompt, lens, isolated directory and process group
+(a Job Object on Windows).
+
+| Stage | What happens |
+|---|---|
+| **Resolve** | Discover ready CLIs on `PATH`, enforce qualification & authority policy, round-robin lenses |
+| **Prompt** | Build a per-friend prompt: contract header + lens prose + boundary-framed artifact |
+| **Isolate** | Each friend's effective scope selects its isolation directory: repo scope gets a private `git worktree` from one shared snapshot (including untracked files, without touching your working tree), while doc scope gets an artifact-only directory. Adapter read-only controls and, where required, OS confinement (`sandbox-exec` / `bwrap`) are then applied separately — or the friend is refused. Codex uses the outer OS policy as its read-only control because macOS cannot nest its command sandbox inside that policy |
+| **Deny authority** | External tools are denied by default. Any adapter that cannot neutralize provider-managed tools, plugins, apps, MCP servers, or built-in browser/computer/web-search tools is `policy-blocked` unless `--allow-external-tools=PROVIDER` opts it in for that run, or a standing grant in the user's own configuration does. OpenCode and Kimi Code are denied by launching them on a private seeded configuration |
+| **Stage harnesses** | Digest-pinned workspace assets (Antigravity's `--agent afriend-reviewer` with `--disable-slash-commands` and `--sandbox`; Kimi's reviewer profile) are copied into each isolated workspace; confined friends that need their own settings get private per-run copies, wiped on exit |
+| **Dispatch** | Parallel, one thread per friend, each in its own process group / Job Object with `--timeout + 60s` kill grace |
+| **Normalize** | Unwrap the CLI's JSON/NDJSON envelope, strip ANSI, recover JSON, validate against the claim schema |
+| **Merge** | Exact-merge identical claims (whitespace/case) into aliases, accumulating origins so corroboration survives |
+| **Report** | Rank findings, render `report.md`, write `run.json`, `events.jsonl`, and append-only `claims.jsonl` |
 
 ## Following a review
 
