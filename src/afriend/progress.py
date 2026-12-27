@@ -29,6 +29,7 @@ import threading
 import time
 from typing import TextIO
 
+from . import termstyle
 from .adapters import FriendSpec
 from .errors import UsageError
 from .estimate import Estimate, describe, total_line
@@ -102,6 +103,9 @@ class Progress:
 
     # --- writing ----------------------------------------------------------
 
+    def _color(self) -> bool:
+        return termstyle.wants_color(self.stream)
+
     def _emit(self, line: str) -> None:
         """One line, flushed.
 
@@ -131,7 +135,15 @@ class Progress:
         if root is not None:
             command.extend(["--out", str(root)])
         if all(part.isprintable() for part in command):
-            self.note(f"watch in another terminal: {shlex.join(command)}")
+            joined = shlex.join(command)
+            if self._color():
+                self._emit("")
+                self._emit(
+                    f"  {termstyle.dim('watch:', enabled=True)} "
+                    f"{termstyle.paint(joined, termstyle.BLUE, enabled=True)}"
+                )
+            else:
+                self.note(f"watch in another terminal: {joined}")
 
     def resolved_roster(
         self,
@@ -154,6 +166,33 @@ class Progress:
         if self._roster_announced or not specs:
             return
         self._roster_announced = True
+        if self._color():
+            self._emit("")
+            self._emit(termstyle.heading("◆ Friends ready", enabled=True))
+            for spec in specs:
+                source = _MODEL_SOURCE_LABELS[spec.model_source]
+                if spec.model is None:
+                    display = _PROVIDER_DISPLAY_NAMES.get(spec.cli, spec.cli.title())
+                    model = f"{display} default"
+                else:
+                    model = spec.model
+                self._emit(
+                    f"  {termstyle.paint('●', termstyle.MINT, enabled=True)} "
+                    f"{termstyle.bold(spec.name, enabled=True)} "
+                    f"{termstyle.dim(f'({spec.cli}) · {model} [{source}]', enabled=True)}"
+                )
+            if qualification is not None:
+                state = (
+                    termstyle.paint("qualified", termstyle.MINT, enabled=True)
+                    if qualification.qualified
+                    else termstyle.paint("not qualified", termstyle.AMBER, enabled=True)
+                )
+                fams = ", ".join(qualification.provider_families) or "none"
+                self._emit(
+                    f"  {termstyle.dim('qualification:', enabled=True)} "
+                    f"{qualification.policy} ({state}) · {termstyle.dim(fams, enabled=True)}"
+                )
+            return
         self._emit("afriend: friends ready:")
         for spec in specs:
             source = _MODEL_SOURCE_LABELS[spec.model_source]
@@ -243,6 +282,15 @@ class Progress:
             "run_finished",
             {"status": status, "next_action": next_action, "duration_s": duration_s},
         )
+        if self._color():
+            self._emit("")
+            badge = termstyle.status_badge(status, enabled=True)
+            self._emit(
+                f"{termstyle.paint('◆ Run', termstyle.BLUE, enabled=True, bold=True)} {badge}  "
+                f"{termstyle.dim(f'({format_duration(duration_s)})', enabled=True)}  "
+                f"{termstyle.dim('next:', enabled=True)} {termstyle.bold(next_action, enabled=True)}"
+            )
+            return
         self._emit(f"afriend: run {status} -- next action: {next_action}")
 
     # --- round lifecycle --------------------------------------------------
@@ -252,12 +300,25 @@ class Progress:
         for name in names:
             self._event("friend_activity", {"friend": name, "round": round_no, "status": "waiting"})
         friends = ", ".join(names)
-        self._emit(f"afriend: round {round_no} ({kind}): {len(names)} friends -- {friends}")
+        if self._color():
+            self._emit("")
+            self._emit(
+                f"{termstyle.heading(f'◆ Round {round_no} ({kind})', enabled=True)}  "
+                f"{termstyle.dim(f'{len(names)} friends · {friends}', enabled=True)}"
+            )
+        else:
+            self._emit(f"afriend: round {round_no} ({kind}): {len(names)} friends -- {friends}")
         self._start_heartbeat()
 
     def round_finished(self, round_no: int, summary: str, *, status: str = "completed") -> None:
         self._stop_heartbeat()
-        self._emit(f"afriend: round {round_no} done -- {summary}")
+        if self._color():
+            self._emit(
+                f"  {termstyle.paint(f'Round {round_no} done', termstyle.BLUE, enabled=True, bold=True)}"
+                f"  {termstyle.dim(summary, enabled=True)}"
+            )
+        else:
+            self._emit(f"afriend: round {round_no} done -- {summary}")
         self._event("round_finished", {"round": round_no, "status": status})
 
     # --- friend lifecycle -------------------------------------------------
@@ -297,7 +358,19 @@ class Progress:
             record = self._in_flight.pop(name, None)
         elapsed_s = time.monotonic() - record.started if record else 0.0
         elapsed = format_duration(elapsed_s) if record else "?"
-        self._emit(f"afriend:   {name} {outcome} in {elapsed}")
+        if self._color():
+            icon = (
+                termstyle.paint("✓", termstyle.MINT, enabled=True, bold=True)
+                if succeeded
+                else termstyle.paint("✗", termstyle.PINK, enabled=True, bold=True)
+            )
+            body = outcome if succeeded else termstyle.paint(outcome, termstyle.PINK, enabled=True)
+            self._emit(
+                f"  {icon} {termstyle.bold(name, enabled=True)} {body} "
+                f"{termstyle.dim(f'({elapsed})', enabled=True)}"
+            )
+        else:
+            self._emit(f"afriend:   {name} {outcome} in {elapsed}")
         self._event(
             "friend_finished" if succeeded else "friend_failed",
             {
@@ -374,6 +447,15 @@ class Progress:
         """
         with self._lock:
             outstanding = sorted(self._in_flight.items(), key=lambda kv: kv[1].started)
+        if self._color():
+            return [
+                termstyle.dim(
+                    f"  ⋯ waiting on {name} "
+                    f"({format_duration(now - rec.started)} / {format_duration(rec.timeout_s)})",
+                    enabled=True,
+                )
+                for name, rec in outstanding
+            ]
         return [
             f"afriend:   still waiting: {name} "
             f"({format_duration(now - rec.started)} elapsed, "

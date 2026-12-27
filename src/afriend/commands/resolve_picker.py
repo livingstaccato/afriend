@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import sys
 from typing import TextIO
 
+from .. import termstyle
 from ..ledger import Claim
 from ..reportescape import _sanitize_display
 from ..resolutions import Location, parse_location, rejection_reason
@@ -74,12 +75,31 @@ def _prompt_yes_no(
 
 
 def _print_claims(claims: list[Claim], *, err: TextIO) -> None:
+    color = termstyle.wants_color(err)
     print("", file=err)
+    if color:
+        print(
+            f"{termstyle.heading('Unresolved claims', enabled=True)}  "
+            f"{termstyle.dim(f'({len(claims)} remaining)', enabled=True)}",
+            file=err,
+        )
+        print(termstyle.rule(60, enabled=True), file=err)
     for index, claim in enumerate(claims, start=1):
         loc = claim.location or "not recorded"
-        print(f"{index}) {claim.id} [{claim.severity}] {_display(claim.claim)}", file=err)
-        print(f"   location: {_display(loc)}", file=err)
-        print(f"   evidence: {_display(claim.evidence)}", file=err)
+        if color:
+            num = termstyle.paint(f"{index:>2})", termstyle.BLUE, enabled=True, bold=True)
+            cid = termstyle.bold(claim.id, enabled=True)
+            sev = termstyle.severity_badge(claim.severity, enabled=True)
+            print(f"{num} {cid}  {sev}  {_display(claim.claim)}", file=err)
+            print(termstyle.dim(f"    location: {_display(loc)}", enabled=True), file=err)
+            print(
+                termstyle.dim(f"    evidence: {_display(claim.evidence)}", enabled=True), file=err
+            )
+            print("", file=err)
+        else:
+            print(f"{index}) {claim.id} [{claim.severity}] {_display(claim.claim)}", file=err)
+            print(f"   location: {_display(loc)}", file=err)
+            print(f"   evidence: {_display(claim.evidence)}", file=err)
 
 
 def _prompt_claim_index(
@@ -88,7 +108,9 @@ def _prompt_claim_index(
     input_fn: Callable[[str], str],
     err: TextIO,
 ) -> int | None:
-    prompt = f"Select claim [1-{count}] (or q to quit): "
+    color = termstyle.wants_color(err)
+    raw_prompt = f"Select claim [1-{count}] (or q to quit): "
+    prompt = termstyle.paint(raw_prompt, termstyle.GOLD, enabled=color, bold=True)
     while True:
         raw = _prompt(prompt, input_fn=input_fn, err=err).strip().lower()
         if not raw or raw in {"q", "quit"}:
@@ -97,7 +119,8 @@ def _prompt_claim_index(
             choice = int(raw)
             if 1 <= choice <= count:
                 return choice - 1
-        print(f"  invalid selection {raw!r}; enter 1-{count} or q to quit.", file=err)
+        msg = f"  invalid selection {raw!r}; enter 1-{count} or q to quit."
+        print(termstyle.paint(msg, termstyle.PINK, enabled=color), file=err)
 
 
 def _prompt_disposition(
@@ -105,7 +128,9 @@ def _prompt_disposition(
     input_fn: Callable[[str], str],
     err: TextIO,
 ) -> str | None:
-    prompt = "Disposition [1=fixed, 2=rejected, 3=accepted-risk, b=back]: "
+    color = termstyle.wants_color(err)
+    raw_prompt = "Disposition [1=fixed, 2=rejected, 3=accepted-risk, b=back]: "
+    prompt = termstyle.paint(raw_prompt, termstyle.GOLD, enabled=color, bold=True)
     while True:
         raw = _prompt(prompt, input_fn=input_fn, err=err).strip().lower()
         if raw in {"b", "back"}:
@@ -113,10 +138,8 @@ def _prompt_disposition(
         mapped = _DISPOSITION_MAP.get(raw)
         if mapped is not None:
             return mapped
-        print(
-            f"  invalid disposition {raw!r}; choose 1/fixed, 2/rejected, 3/accepted-risk, or b.",
-            file=err,
-        )
+        msg = f"  invalid disposition {raw!r}; choose 1/fixed, 2/rejected, 3/accepted-risk, or b."
+        print(termstyle.paint(msg, termstyle.PINK, enabled=color), file=err)
 
 
 def _prompt_evidence(
@@ -125,8 +148,10 @@ def _prompt_evidence(
     input_fn: Callable[[str], str],
     err: TextIO,
 ) -> tuple[str, Location] | None:
+    color = termstyle.wants_color(err)
     example = _display(claim.location) if claim.location else "src/file.py:10"
-    prompt = f"Evidence location (PATH[:LINE], e.g. {example}, b=back): "
+    raw_prompt = f"Evidence location (PATH[:LINE], e.g. {example}, b=back): "
+    prompt = termstyle.paint(raw_prompt, termstyle.GOLD, enabled=color, bold=True)
     while True:
         raw = _prompt(prompt, input_fn=input_fn, err=err).strip()
         if raw.lower() in {"b", "back"}:
@@ -134,11 +159,11 @@ def _prompt_evidence(
         location = parse_location(raw)
         if location is not None:
             return raw, location
-        print(
+        msg = (
             "  evidence must name a location (e.g. src/auth.py:38); "
-            "a resolution with no location cannot be checked.",
-            file=err,
+            "a resolution with no location cannot be checked."
         )
+        print(termstyle.paint(msg, termstyle.PINK, enabled=color), file=err)
 
 
 @dataclass(frozen=True)
@@ -156,6 +181,7 @@ def _resolve_one_claim(
     input_fn: Callable[[str], str],
     err: TextIO,
 ) -> list[Claim] | None:
+    color = termstyle.wants_color(err)
     while True:
         disposition = _prompt_disposition(input_fn=input_fn, err=err)
         if disposition is None:
@@ -167,20 +193,33 @@ def _resolve_one_claim(
         verified = hooks.verify(location)
         refusal = rejection_reason(disposition, verified)
         if refusal is not None:
-            print(f"afriend: {refusal}", file=err)
+            print(termstyle.paint(f"afriend: {refusal}", termstyle.PINK, enabled=color), file=err)
             continue
-        print(
-            f"{claim.id} {disposition} ({verified}) -- evidence: {_display(raw_evidence)}",
-            file=err,
-        )
+        if color:
+            print("", file=err)
+            print(
+                f"  {termstyle.paint('✓', termstyle.MINT, enabled=True, bold=True)} "
+                f"{termstyle.bold(claim.id, enabled=True)}  "
+                f"{termstyle.status_badge(disposition, enabled=True)} "
+                f"{termstyle.dim(f'({verified})', enabled=True)}  "
+                f"{termstyle.dim('evidence:', enabled=True)} {_display(raw_evidence)}",
+                file=err,
+            )
+        else:
+            print(
+                f"{claim.id} {disposition} ({verified}) -- evidence: {_display(raw_evidence)}",
+                file=err,
+            )
         confirmed = _prompt_yes_no(
-            "Record this resolution? [y/N]: ",
+            termstyle.paint(
+                "Record this resolution? [y/N]: ", termstyle.GOLD, enabled=color, bold=True
+            ),
             default=False,
             input_fn=input_fn,
             err=err,
         )
         if not confirmed:
-            print("not recorded", file=err)
+            print(termstyle.dim("not recorded", enabled=color), file=err)
             return None
         return hooks.record(claim.id, disposition, raw_evidence, location, verified)
 

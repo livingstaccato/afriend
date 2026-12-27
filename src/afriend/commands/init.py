@@ -23,7 +23,7 @@ import sys
 import tempfile
 from typing import Any
 
-from .. import execresolve, providerconfig, reviewprofiles, sandbox, sessionconfig
+from .. import execresolve, providerconfig, reviewprofiles, sandbox, sessionconfig, termstyle
 from ..adapters import Adapter, load_adapters
 from ..authority import AuthorityPolicy
 from ..errors import NoFriendsError, UsageError
@@ -526,31 +526,67 @@ def _print_guided_summary(
     created: list[str],
     changed: list[str],
 ) -> None:
+    color = termstyle.wants_color(sys.stderr)
     profiles = payload["profiles"]
     host = payload["host"]
     providers = payload["providers"]
     assert isinstance(profiles, list)
     assert isinstance(providers, list)
     phase = "applied" if payload["apply"] else "preview"
-    print(f"guided setup {phase}:", file=sys.stderr)
-    print(f"  schema version: {_GUIDED_SETUP_SCHEMA_VERSION}", file=sys.stderr)
+    if color:
+        print(
+            f"{termstyle.heading(f'Guided setup {phase}', enabled=True)}  "
+            f"{termstyle.dim(f'(schema v{_GUIDED_SETUP_SCHEMA_VERSION})', enabled=True)}",
+            file=sys.stderr,
+        )
+    else:
+        print(f"guided setup {phase}:", file=sys.stderr)
+        print(f"  schema version: {_GUIDED_SETUP_SCHEMA_VERSION}", file=sys.stderr)
     profile_text = ", ".join(f"{item['name']} ({item['mode']})" for item in profiles)
-    print(f"  profiles: {profile_text}", file=sys.stderr)
+    if color:
+        print(f"  {termstyle.dim('profiles:', enabled=True)} {profile_text}", file=sys.stderr)
+    else:
+        print(f"  profiles: {profile_text}", file=sys.stderr)
     if isinstance(host, dict):
         print(
             f"  host: {host['provider']} ({host['role']}; excluded by default; "
             "--include-self adds it as an advisory friend)",
             file=sys.stderr,
         )
-    print("  providers:", file=sys.stderr)
-    for row in providers:
-        print(
-            f"    {row['name']}: {row['readiness']} "
-            f"(enabled={row['enabled']}; discovered={row['discovered']})",
-            file=sys.stderr,
-        )
+    if color:
+        print(f"  {termstyle.dim('providers:', enabled=True)}", file=sys.stderr)
+        for row in providers:
+            readiness = str(row["readiness"])
+            icon = (
+                termstyle.paint("●", termstyle.MINT, enabled=True)
+                if readiness == "available"
+                else termstyle.paint("◌", termstyle.AMBER, enabled=True)
+                if readiness == "not-probed"
+                else termstyle.paint("○", termstyle.MUTED, enabled=True)
+            )
+            name = termstyle.bold(f"{row['name']!s:<10}", enabled=True)
+            badge = termstyle.status_badge(f"{readiness:<11}", enabled=True)
+            meta = termstyle.dim(
+                f"enabled={row['enabled']}  discovered={row['discovered']}", enabled=True
+            )
+            print(f"    {icon} {name} {badge}  {meta}", file=sys.stderr)
+    else:
+        print("  providers:", file=sys.stderr)
+        for row in providers:
+            print(
+                f"    {row['name']}: {row['readiness']} "
+                f"(enabled={row['enabled']}; discovered={row['discovered']})",
+                file=sys.stderr,
+            )
     if plan.default_profile is not None:
-        print(f"  default profile: {plan.default_profile}", file=sys.stderr)
+        if color:
+            print(
+                f"  {termstyle.dim('default profile:', enabled=True)} "
+                f"{termstyle.paint(plan.default_profile, termstyle.BLUE, enabled=True, bold=True)}",
+                file=sys.stderr,
+            )
+        else:
+            print(f"  default profile: {plan.default_profile}", file=sys.stderr)
     for key, label in (
         ("enabled", "review context enabled"),
         ("sources", "review context sources"),

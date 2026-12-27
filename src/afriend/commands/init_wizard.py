@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import sys
 from typing import Any, TextIO
 
-from .. import providerconfig, reviewprofiles, sessionconfig
+from .. import providerconfig, reviewprofiles, sessionconfig, termstyle
 from ..errors import UsageError
 
 
@@ -157,13 +157,34 @@ def _prompt_profile(
     input_fn: Callable[[str], str],
     err: TextIO,
 ) -> str | None:
+    color = termstyle.wants_color(err)
     all_names = sorted({*reviewprofiles.names(), *session.profiles})
-    print(f"\nProfiles (current default: {session.default_profile}):", file=err)
+    if color:
+        print(
+            f"\n{termstyle.heading('Profiles', enabled=True)}  "
+            f"{termstyle.dim(f'(current default: {session.default_profile})', enabled=True)}",
+            file=err,
+        )
+    else:
+        print(f"\nProfiles (current default: {session.default_profile}):", file=err)
     for name in all_names:
         resolved = reviewprofiles.resolve(name, session.profiles)
         assert resolved is not None
-        print(f"  {name} ({resolved.mode})", file=err)
-    prompt = f"Default profile [Enter to keep '{session.default_profile}']: "
+        if color:
+            marker = (
+                termstyle.paint("●", termstyle.MINT, enabled=True)
+                if name == session.default_profile
+                else termstyle.dim("·", enabled=True)
+            )
+            print(
+                f"  {marker} {termstyle.paint(f'{name:<10}', termstyle.BLUE, enabled=True, bold=True)} "
+                f"{termstyle.dim(resolved.mode, enabled=True)}",
+                file=err,
+            )
+        else:
+            print(f"  {name} ({resolved.mode})", file=err)
+    raw_prompt = f"Default profile [Enter to keep '{session.default_profile}']: "
+    prompt = termstyle.paint(raw_prompt, termstyle.GOLD, enabled=color, bold=True)
     while True:
         raw = _prompt(prompt, input_fn=input_fn, err=err).strip()
         if not raw:
@@ -222,15 +243,42 @@ def _prompt_review_context(
 
 
 def _display_providers(provider_rows: list[dict[str, object]], *, err: TextIO) -> None:
-    print("Providers:", file=err)
-    for row in provider_rows:
-        model = row.get("model")
-        model_suffix = f"; model={model}" if model is not None else ""
+    color = termstyle.wants_color(err)
+    if color:
         print(
-            f"  {row['name']}: {row['readiness']} "
-            f"(enabled={row['enabled']}; discovered={row['discovered']}{model_suffix})",
+            f"{termstyle.paint('◆ A Friend · guided setup', termstyle.BLUE, enabled=True, bold=True)}",
             file=err,
         )
+        print("", file=err)
+        print(termstyle.heading("Providers", enabled=True), file=err)
+    else:
+        print("Providers:", file=err)
+    for row in provider_rows:
+        model = row.get("model")
+        if color:
+            readiness = str(row["readiness"])
+            icon = (
+                termstyle.paint("●", termstyle.MINT, enabled=True)
+                if readiness == "available"
+                else termstyle.paint("◌", termstyle.AMBER, enabled=True)
+                if readiness == "not-probed"
+                else termstyle.paint("○", termstyle.MUTED, enabled=True)
+            )
+            name = termstyle.bold(f"{row['name']!s:<10}", enabled=True)
+            badge = termstyle.status_badge(f"{readiness:<11}", enabled=True)
+            meta = f"enabled={row['enabled']}  discovered={row['discovered']}"
+            if model is not None:
+                meta += f"  model={model}"
+            print(f"  {icon} {name} {badge}  {termstyle.dim(meta, enabled=True)}", file=err)
+        else:
+            model_suffix = f"; model={model}" if model is not None else ""
+            print(
+                f"  {row['name']}: {row['readiness']} "
+                f"(enabled={row['enabled']}; discovered={row['discovered']}{model_suffix})",
+                file=err,
+            )
+    if color:
+        print("", file=err)
 
 
 @dataclass(frozen=True)
@@ -314,10 +362,15 @@ def run_init_wizard(
     out_err = sys.stderr if err is None else err
     try:
         wizard_args = _collect_choices(args, hooks, input_fn=reader, err=out_err)
+        color = termstyle.wants_color(out_err)
         print("", file=out_err)
+        if color:
+            print(termstyle.rule(56, enabled=True), file=out_err)
         hooks.preview(wizard_args)
         confirmed = _prompt_yes_no(
-            "\nApply these changes now? [y/N]: ",
+            termstyle.paint(
+                "\nApply these changes now? [y/N]: ", termstyle.GOLD, enabled=color, bold=True
+            ),
             default=False,
             input_fn=reader,
             err=out_err,

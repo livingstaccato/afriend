@@ -5,10 +5,11 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 import json
 from pathlib import Path
+import sys
 import time
 from typing import Any, NamedTuple
 
-from .. import egresshint, reportedmodel, stopadvice
+from .. import egresshint, reportedmodel, stopadvice, termstyle
 from ..dispatch import sanitize_display
 from ..errors import UsageError
 from ..events import EventRecord, read_events
@@ -723,7 +724,9 @@ def watch_events(
         time.sleep(poll_s)
 
 
-def _render(summary: dict[str, object]) -> str:
+def _render(summary: dict[str, object], *, color: bool = False) -> str:
+    if color:
+        return _render_pretty(summary)
     outcome = f" ({summary['outcome']})" if summary["outcome"] else ""
     claims = summary["claims"]
     assert isinstance(claims, dict)
@@ -798,6 +801,126 @@ def _render(summary: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
+def _render_pretty(summary: dict[str, object]) -> str:
+    """Colorized, spaced terminal status view for interactive TTYs."""
+    run_id = str(summary["run_id"])
+    state = str(summary["state"])
+    outcome = str(summary["outcome"]) if summary["outcome"] else ""
+    badge = termstyle.status_badge(outcome or state, enabled=True)
+    header = (
+        f"{termstyle.paint('◆', termstyle.BLUE, enabled=True, bold=True)} "
+        f"{termstyle.bold(run_id, enabled=True)}  {badge}"
+    )
+    if outcome and outcome != state:
+        header += f"  {termstyle.dim(f'({state})', enabled=True)}"
+    meta = termstyle.dim(
+        f"  mode {summary['mode'] or 'unknown'} · profile {summary['profile'] or 'none'} · scope {summary['scope']}",
+        enabled=True,
+    )
+    claims = summary["claims"]
+    assert isinstance(claims, dict)
+    by_status = claims["by_status"]
+    assert isinstance(by_status, dict)
+    claim_text = ", ".join(f"{name}={count}" for name, count in by_status.items()) or "none"
+    lines = [
+        header,
+        meta,
+        f"  {termstyle.dim('claims:', enabled=True)} {claims['total']} ({claim_text})",
+    ]
+    rounds = summary["rounds"]
+    if isinstance(rounds, dict):
+        lines.append(
+            f"  {termstyle.dim('rounds:', enabled=True)} {rounds['current']}/{rounds['final']}"
+        )
+    qualification = summary.get("qualification")
+    if isinstance(qualification, dict):
+        q_label = (
+            termstyle.paint("qualified", termstyle.MINT, enabled=True)
+            if qualification["qualified"]
+            else termstyle.paint("not qualified", termstyle.AMBER, enabled=True)
+        )
+        lines.append(
+            f"  {termstyle.dim('qualification:', enabled=True)} {qualification['policy']} · {q_label}"
+        )
+    triage = summary.get("triage")
+    if isinstance(triage, dict):
+        findings = triage.get("final_findings")
+        unresolved = triage.get("unresolved_count")
+        if isinstance(findings, list) and isinstance(unresolved, int):
+            lines.append("")
+            lines.append(
+                f"{termstyle.heading('Findings', enabled=True)}  "
+                f"{termstyle.dim(f'({len(findings)} total · {unresolved} unresolved)', enabled=True)}"
+            )
+            if findings:
+                for finding in findings:
+                    if not isinstance(finding, dict):
+                        continue
+                    cid = finding.get("id")
+                    sev = finding.get("severity")
+                    st = finding.get("status")
+                    if isinstance(cid, str) and isinstance(sev, str) and isinstance(st, str):
+                        lines.append(
+                            f"  {termstyle.bold(f'{cid:<10}', enabled=True)} "
+                            f"{termstyle.severity_badge(sev, enabled=True)}  "
+                            f"{termstyle.status_badge(st, enabled=True)}"
+                        )
+            else:
+                lines.append(termstyle.dim("  none", enabled=True))
+    friends = summary["friends"]
+    if isinstance(friends, dict) and isinstance(friends.get("rows"), list):
+        lines.append("")
+        lines.append(termstyle.heading("Friends", enabled=True))
+        for row in friends["rows"]:
+            if isinstance(row, dict) and isinstance(row.get("status"), str):
+                st = row["status"]
+                icon = (
+                    termstyle.paint("✓", termstyle.MINT, enabled=True, bold=True)
+                    if st == "succeeded"
+                    else termstyle.paint("✗", termstyle.PINK, enabled=True, bold=True)
+                    if st == "failed"
+                    else termstyle.paint("·", termstyle.MUTED, enabled=True)
+                )
+                name = termstyle.bold(f"{row['name']:<22}", enabled=True)
+                status_txt = termstyle.status_badge(st, enabled=True)
+                suffix = termstyle.dim(
+                    f"scope={row['scope']}  round={row['round']}{reportedmodel.status_suffix(row)}",
+                    enabled=True,
+                )
+                lines.append(f"  {icon} {name} {status_txt}  {suffix}")
+                blocked = row.get("blocked_ports")
+                if isinstance(blocked, list) and blocked:
+                    configured = row.get("provider_ports")
+                    kept = configured if isinstance(configured, list) else []
+                    note = egresshint.hint(
+                        blocked, row.get("provider"), kept, source=row.get("blocked_ports_source")
+                    )
+                    lines.append(termstyle.paint(f"    {note}", termstyle.AMBER, enabled=True))
+    review_completeness = summary["review_completeness"]
+    if isinstance(review_completeness, dict):
+        message = review_completeness.get("message")
+        if isinstance(message, str):
+            lines.append("")
+            lines.append(
+                termstyle.paint(f"Note: {sanitize_display(message)}", termstyle.AMBER, enabled=True)
+            )
+    downgrades = summary["downgrades"]
+    if isinstance(downgrades, list) and downgrades:
+        lines.append("")
+        lines.append(termstyle.dim("Downgrades", enabled=True))
+        lines.extend(
+            termstyle.dim(f"  · {sanitize_display(str(item))}", enabled=True) for item in downgrades
+        )
+    lines.append("")
+    lines.append(
+        f"{termstyle.paint('Next:', termstyle.MINT, enabled=True, bold=True)} "
+        f"{termstyle.bold(str(summary['next_action']), enabled=True)}"
+    )
+    for step in stopadvice.step_lines(summary):
+        lines.append(termstyle.dim(f"  {step}", enabled=True))
+    return "\n".join(lines)
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     watch = getattr(args, "watch", False)
     details = getattr(args, "details", False)
@@ -812,7 +935,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     if machine:
         print(json.dumps(summary, indent=2, sort_keys=True))
     else:
-        print(_render(summary), flush=watch)
+        print(_render(summary, color=termstyle.wants_color(sys.stdout)), flush=watch)
     if not watch:
         return 0
     from ..reviewwatch import follow

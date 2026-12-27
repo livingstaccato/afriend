@@ -278,6 +278,8 @@ class _Tty(io.StringIO):
 
 
 def test_colour_only_on_a_tty_without_no_color(fake_survey, capsys, monkeypatch):
+    import re
+
     _, plain = _bare(capsys)
     assert "\x1b[" not in plain
 
@@ -285,13 +287,12 @@ def test_colour_only_on_a_tty_without_no_color(fake_survey, capsys, monkeypatch)
     monkeypatch.setattr("sys.stdout", tty)
     assert main([]) == 0
     coloured = tty.getvalue()
-    assert "  \x1b[32mready     \x1b[0m codex" in coloured
-    assert "\x1b[31mmissing   \x1b[0m" in coloured
-    assert "\x1b[2mhost      \x1b[0m" in coloured
-    # Only the labels are coloured: strip the codes and the text is the plain screen.
-    stripped = coloured
-    for code in ("\x1b[32m", "\x1b[31m", "\x1b[2m", "\x1b[0m"):
-        stripped = stripped.replace(code, "")
+    assert "\x1b[" in coloured
+    assert "ready     \x1b[0m" in coloured
+    assert "missing   \x1b[0m" in coloured
+    assert "host      \x1b[0m" in coloured
+    # Strip every ANSI SGR sequence and the text matches the plain screen verbatim.
+    stripped = re.sub(r"\x1b\[[0-9;]*m", "", coloured)
     assert stripped == plain
 
     monkeypatch.setenv("NO_COLOR", "1")

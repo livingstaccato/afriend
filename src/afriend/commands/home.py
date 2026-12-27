@@ -15,7 +15,7 @@ import textwrap
 from typing import Any, TextIO
 from urllib.parse import urlsplit
 
-from .. import __version__, skillsync
+from .. import __version__, skillsync, termstyle
 from ..commandhelp import HOME_COMMANDS
 from ..errors import AfError
 from ..readiness import detect_host
@@ -160,11 +160,34 @@ def _detail(entry: dict[str, Any]) -> str:
 
 def _provider_lines(entry: dict[str, Any], colour: bool) -> list[str]:
     label = f"{entry['label']:<{_LABEL_WIDTH}}"
-    prefix = f"  {label} {entry['name']:<{_NAME_WIDTH}} "
+    name = f"{entry['name']:<{_NAME_WIDTH}}"
+    prefix = f"  {label} {name} "
     lines = _wrap(_detail(entry), " " * len(prefix), prefix)
-    code = _COLOURS.get(entry["label"])
-    if colour and code:
-        lines[0] = f"  \x1b[{code}m{label}\x1b[0m{lines[0][2 + len(label) :]}"
+    if colour:
+        status_color = {
+            "ready": termstyle.MINT,
+            "needs model": termstyle.AMBER,
+            "host": termstyle.AMBER,
+            "blocked": termstyle.PINK,
+            "missing": termstyle.PINK,
+            "off": termstyle.MUTED,
+        }.get(entry["label"])
+        colored_label = (
+            termstyle.paint(label, status_color, enabled=True, bold=entry["label"] == "ready")
+            if status_color
+            else label
+        )
+        colored_name = (
+            termstyle.bold(name, enabled=True)
+            if entry["label"] == "ready"
+            else termstyle.dim(name, enabled=True)
+        )
+        detail = lines[0][2 + len(label) + 1 + len(name) :]
+        if entry["label"] != "ready":
+            detail = termstyle.dim(detail, enabled=True)
+        lines[0] = f"  {colored_label} {colored_name}{detail}"
+        for idx in range(1, len(lines)):
+            lines[idx] = termstyle.dim(lines[idx], enabled=True)
     return [line.rstrip() for line in lines]
 
 
@@ -197,7 +220,20 @@ def render(view: dict[str, Any], colour: bool = False) -> str:
     """The home screen text for `overview(...)`."""
     host = view["host"]
     where = f"host: {host}, detected" if host else "no host detected"
-    lines = [f"afriend {view['version']} — {TAGLINE}", "", f"Friends on this machine  ({where})"]
+    ver = view["version"]
+    title = (
+        f"{termstyle.paint(f'afriend {ver}', termstyle.BLUE, enabled=True, bold=True)}"
+        f" — {termstyle.dim(TAGLINE, enabled=True)}"
+        if colour
+        else f"afriend {ver} — {TAGLINE}"
+    )
+    friends_hdr = (
+        f"{termstyle.heading('Friends on this machine', enabled=True)}"
+        f"  {termstyle.dim(f'({where})', enabled=True)}"
+        if colour
+        else f"Friends on this machine  ({where})"
+    )
+    lines = [title, "", friends_hdr]
     if view["problem"]:
         lines += _wrap("Cannot check them:", "  ")
         lines += _wrap(str(view["problem"]), "    ")
@@ -220,14 +256,40 @@ def render(view: dict[str, Any], colour: bool = False) -> str:
         run = [f"A plain `afriend run FILE` here would refuse (exit {code}) for the same reason."]
     else:
         run = _run_lines(view["planned_run"])
+        if colour and run:
+            run = [termstyle.heading(run[0], enabled=True)] + [
+                termstyle.paint(row, termstyle.BLUE, enabled=True)
+                if i == 1 and view["planned_run"]["ok"]
+                else termstyle.dim(row, enabled=True)
+                for i, row in enumerate(run[1:], start=1)
+            ]
     lines += ["", *run]
     skills_line = skillsync.behind_line(view.get("skills_behind") or [])
     if skills_line:
         lines += ["", *_wrap(skills_line, "  ", "")]
-    lines += ["", "Commands"]
-    lines += [f"  {usage:<15} {text}" for usage, text in HOME_COMMANDS]
-    lines += ["  More: afriend -h lists every command, including runs, plan, context and skills."]
-    lines += ["", f"Next: {view['next']}"]
+    lines += ["", termstyle.heading("Commands", enabled=colour)]
+    if colour:
+        lines += [
+            f"  {termstyle.paint(f'{usage:<15}', termstyle.BLUE, enabled=True, bold=True)} {text}"
+            for usage, text in HOME_COMMANDS
+        ]
+        lines += [
+            termstyle.dim(
+                "  More: afriend -h lists every command, including runs, plan, context and skills.",
+                enabled=True,
+            )
+        ]
+        lines += [
+            "",
+            f"{termstyle.paint('Next:', termstyle.MINT, enabled=True, bold=True)} "
+            f"{termstyle.bold(str(view['next']), enabled=True)}",
+        ]
+    else:
+        lines += [f"  {usage:<15} {text}" for usage, text in HOME_COMMANDS]
+        lines += [
+            "  More: afriend -h lists every command, including runs, plan, context and skills."
+        ]
+        lines += ["", f"Next: {view['next']}"]
     return "\n".join(lines) + "\n"
 
 
