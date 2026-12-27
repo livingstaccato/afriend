@@ -12,9 +12,6 @@ source = { editable = "." }
 
 [package.optional-dependencies]
 telemetry = [
-    { name = "provide-telemetry" },
-]
-telemetry-otel = [
     { name = "provide-telemetry", extra = ["otel"] },
 ]
 
@@ -27,11 +24,8 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "provide-telemetry", marker = "extra == 'telemetry'", specifier = ">=0.12.0" },
-    { name = "provide-telemetry", extras = ["otel"], marker = "extra == 'telemetry-otel'", specifier = ">=0.12.0" },
-]
-provides-extras = ["telemetry", "telemetry-otel"]
+requires-dist = [{ name = "provide-telemetry", extras = ["otel"], marker = "extra == 'telemetry'", specifier = ">=0.12.0" }]
+provides-extras = ["telemetry"]
 
 [package.metadata.requires-dev]
 dev = [

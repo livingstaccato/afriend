@@ -23,13 +23,13 @@ def _clean_telemetry():
     telemetry.reset_for_tests()
 
 
-def test_pyproject_keeps_base_zero_dependency_and_declares_telemetry_extras() -> None:
+def test_pyproject_keeps_base_zero_dependency_and_declares_telemetry_extra() -> None:
     data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     project = data["project"]
     assert project["dependencies"] == []
     extras = project["optional-dependencies"]
-    assert any(dep.startswith("provide-telemetry") for dep in extras["telemetry"])
-    assert any(dep.startswith("provide-telemetry[otel]") for dep in extras["telemetry-otel"])
+    assert list(extras) == ["telemetry"]
+    assert any(dep.startswith("provide-telemetry[otel]") for dep in extras["telemetry"])
 
 
 def test_is_requested_opt_in_and_explicit_disable() -> None:

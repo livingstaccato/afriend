@@ -39,8 +39,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-telemetry = ["provide-telemetry>=0.12.0"]
-telemetry-otel = ["provide-telemetry[otel]>=0.12.0"]
+telemetry = ["provide-telemetry[otel]>=0.12.0"]
 
 [project.scripts]
 afriend = "afriend.cli:main"

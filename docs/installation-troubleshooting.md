@@ -27,11 +27,7 @@ want structured events, spans, and metrics for runs, rounds, friend dispatches,
 and local chat operations via `provide-telemetry`, install the optional extra:
 
 ```bash
-# Local structured telemetry (console/file/metrics via provide-telemetry)
 uv tool install "afriend[telemetry]"
-
-# With OpenTelemetry OTLP export support
-uv tool install "afriend[telemetry-otel]"
 ```
 
 Telemetry stays off even when installed unless you opt in via the environment:
