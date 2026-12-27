@@ -207,6 +207,70 @@ def prune_candidates(root: Path, *, older_than_days: int) -> list[dict[str, obje
     return _candidates(root.resolve(), older_than_days=older_than_days)[0]
 
 
+def _run_mtime_ns(run_dir: Path) -> int:
+    mtimes: list[int] = []
+    for candidate in (run_dir / "run.json", run_dir / "events.jsonl", run_dir):
+        try:
+            mtimes.append(os.lstat(candidate).st_mtime_ns)
+        except OSError:
+            continue
+    return max(mtimes, default=0)
+
+
+def _run_recency_key(root: Path, name: str) -> tuple[int, datetime, int, str] | None:
+    run_dir = root / name
+    secure_validate_directory(run_dir, root=root)
+    if not _has_run_artifact(run_dir, root=root):
+        return None
+    try:
+        meta: dict[str, Any] | None = _metadata(run_dir, root=root)
+    except FileNotFoundError:
+        meta = None
+    _raw, ts = _timestamp(meta) if meta is not None else (None, None)
+    if meta is None or meta.get("finished_at") is None:
+        events = status._read_events(run_dir / "events.jsonl", root=root)
+        if meta is None and not events:
+            return None
+        for event in reversed(events):
+            _ev_raw, parsed = _parse_timestamp(event.timestamp)
+            if parsed is not None:
+                ts = parsed if ts is None else max(ts, parsed)
+                break
+    mtime_ns = _run_mtime_ns(run_dir)
+    if ts is not None:
+        return (1, ts, mtime_ns, name)
+    return (0, datetime.min.replace(tzinfo=UTC), mtime_ns, name)
+
+
+def find_latest_run(out: str | None) -> tuple[Path, Path]:
+    """Return the most recent valid run in ``out`` (or the default run root)."""
+    root = _root(out)
+    no_runs_msg = (
+        f"no runs found in {root}. Start a review with `afriend run <file>`, "
+        "or check setup with `afriend doctor`."
+    )
+    try:
+        secure_validate_directory(root, root=root)
+    except FileNotFoundError:
+        raise UsageError(no_runs_msg) from None
+    except OSError as exc:
+        raise UsageError(f"cannot inspect run directory {root}: {exc}") from exc
+    names, _warnings = _directory_names(root)
+    best: tuple[tuple[int, datetime, int, str], Path] | None = None
+    for name in names:
+        if name == _ROOT_LOCK_NAME or name.startswith(_STAGING_PREFIX):
+            continue
+        try:
+            key = _run_recency_key(root, name)
+        except (OSError, UsageError, ValueError, TypeError):
+            continue
+        if key is not None and (best is None or key > best[0]):
+            best = (key, root / name)
+    if best is None:
+        raise UsageError(no_runs_msg)
+    return best[1], root
+
+
 def _open_child_dir_for_remove(parent_fd: int, name: str) -> int:
     try:
         child = os.open(name, _DIR_OPEN_FLAGS, dir_fd=parent_fd)

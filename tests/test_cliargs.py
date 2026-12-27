@@ -259,3 +259,111 @@ def test_failure_summary_rejects_unknown_policy():
         cliargs.build_parser().parse_args(["run", "spec.md", "--failure-summary", "quiet"])
 
     assert raised.value.code == 2
+
+
+def test_run_help_groups_options_into_clear_sections():
+    parser = cliargs.build_parser()
+    subcommands = next(
+        action
+        for action in parser._actions
+        if isinstance(action, cliargs.argparse._SubParsersAction)
+    )
+    help_text = subcommands.choices["run"].format_help()
+
+    headings = ("Common:", "Roster & models:", "Budgets & limits:", "Safety & advanced:")
+    positions = [help_text.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+
+    sections = {}
+    for index, heading in enumerate(headings):
+        start = positions[index]
+        end = positions[index + 1] if index + 1 < len(headings) else len(help_text)
+        sections[heading] = help_text[start:end]
+
+    for flag in ("--mode", "--profile", "--preset", "--resume", "--out", "--repo", "--json"):
+        assert flag in sections["Common:"], flag
+    for flag in (
+        "--friend",
+        "--roster",
+        "--lens",
+        "--model",
+        "--effort",
+        "--include-self",
+        "--exclude-self",
+        "--enable-provider",
+        "--disable-provider",
+    ):
+        assert flag in sections["Roster & models:"], flag
+    for flag in (
+        "--timeout",
+        "--max-rounds",
+        "--max-calls",
+        "--max-wall-clock",
+        "--max-loop-iterations",
+        "--max-tokens",
+        "--critique-tool-budget",
+    ):
+        assert flag in sections["Budgets & limits:"], flag
+    for flag in (
+        "--qualification-policy",
+        "--merge",
+        "--attributed",
+        "--pass-env",
+        "--allow-port",
+        "--allow-external-tools",
+        "--allow-unsandboxed-friend",
+        "--unsafe-extra-args",
+        "--i-accept-unsandboxed",
+    ):
+        assert flag in sections["Safety & advanced:"], flag
+
+
+def test_run_profile_help_mentions_built_in_or_custom_profiles():
+    parser = cliargs.build_parser()
+    subcommands = next(
+        action
+        for action in parser._actions
+        if isinstance(action, cliargs.argparse._SubParsersAction)
+    )
+    help_text = " ".join(subcommands.choices["run"].format_help().split())
+    assert "use a built-in or custom review profile for this run" in help_text
+
+
+def test_run_self_selection_remains_mutually_exclusive_when_grouped():
+    parser = cliargs.build_parser()
+    assert parser.parse_args(["run", "spec.md"]).include_self is None
+    assert parser.parse_args(["run", "spec.md", "--include-self"]).include_self is True
+    assert parser.parse_args(["run", "spec.md", "--exclude-self"]).include_self is False
+    with pytest.raises(SystemExit) as raised:
+        parser.parse_args(["run", "spec.md", "--include-self", "--exclude-self"])
+    assert raised.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_hint"),
+    [
+        (["resume"], "Did you mean: afriend run --resume <run-id>"),
+        (["resume", "run-123"], "Did you mean: afriend run --resume <run-id>"),
+        (["review"], "Did you mean: afriend run <file>"),
+        (["review", "spec.md"], "Did you mean: afriend run <file>"),
+    ],
+)
+def test_conversational_aliases_exit_2_with_friendly_hint(capsys, argv, expected_hint):
+    with pytest.raises(SystemExit) as raised:
+        cliargs.build_parser().parse_args(argv)
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert "invalid choice" in err
+    assert expected_hint in err
+
+
+def test_unrelated_unknown_subcommand_and_nested_errors_emit_no_alias_hint(capsys):
+    parser = cliargs.build_parser()
+    for argv in (["nonsense"], ["run", "spec.md", "--mode", "review"]):
+        with pytest.raises(SystemExit) as raised:
+            parser.parse_args(argv)
+        assert raised.value.code == 2
+        err = capsys.readouterr().err
+        assert "invalid choice" in err
+        assert "Did you mean:" not in err
+    assert parser.parse_args(["run", "review"]).artifact == "review"

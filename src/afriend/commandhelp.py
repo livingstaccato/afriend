@@ -33,9 +33,10 @@ COMMAND_HELP: dict[str, str] = {
 # The home screen's command list: (usage, description), in the order shown.
 HOME_COMMANDS: tuple[tuple[str, str], ...] = (
     ("run FILE", COMMAND_HELP["run"]),
-    ("status RUN", COMMAND_HELP["status"]),
+    ("status [RUN]", COMMAND_HELP["status"]),
     ("export RUN", COMMAND_HELP["export"]),
     ("resolve RUN", COMMAND_HELP["resolve"]),
+    ("chat", COMMAND_HELP["chat"]),
     ("doctor", COMMAND_HELP["doctor"]),
     ("providers", COMMAND_HELP["providers"]),
     ("profiles", COMMAND_HELP["profiles"]),

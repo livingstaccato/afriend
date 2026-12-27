@@ -33,6 +33,18 @@ def test_unknown_subcommand_exits_2():
     assert result.returncode == 2
     # Distinguishes parser rejection from `python3 <missing-file>`, which also exits 2.
     assert "invalid choice" in result.stderr
+    assert "Did you mean:" not in result.stderr
+
+
+def test_conversational_aliases_exit_2_with_cli_hint():
+    for argv, expected_hint in (
+        (["review", "spec.md"], "Did you mean: afriend run <file>"),
+        (["resume", "run-123"], "Did you mean: afriend run --resume <run-id>"),
+    ):
+        result = subprocess.run([str(AF), *argv], capture_output=True, text=True)
+        assert result.returncode == 2
+        assert "invalid choice" in result.stderr
+        assert expected_hint in result.stderr
 
 
 def test_status_subcommand_is_available(tmp_path):

@@ -148,6 +148,17 @@ def test_the_planned_run_and_commands_are_shown(fake_survey, capsys):
     assert "afriend -h lists every command, including runs, plan, context and skills." in out
 
 
+def test_bare_afriend_overview_includes_chat_command(fake_survey, capsys):
+    _, out = _bare(capsys)
+    assert f"  {'chat':<15} {COMMAND_HELP['chat']}\n" in out
+    assert all(len(line) <= home.WIDTH for line in out.splitlines())
+
+    code, json_out = _bare(capsys, "--json")
+    assert code == 0
+    payload = json.loads(json_out)
+    assert {"usage": "chat", "description": COMMAND_HELP["chat"]} in payload["commands"]
+
+
 def test_a_refused_run_shows_the_reason_and_the_fix(fake_survey, capsys):
     fake_survey["survey"] = _survey(ok=False)
     code, out = _bare(capsys)

@@ -907,3 +907,116 @@ def test_watch_events_still_yields_a_finish_written_just_before_the_lock_dropped
     )
 
     assert [event.type for event in observed] == ["run_started", "run_finished"]
+
+
+def _named_run(
+    root: Path,
+    name: str,
+    *,
+    started_at: str | None = None,
+    finished_at: str | None = None,
+    events: list[tuple[str, dict[str, object], str]] | None = None,
+    write_meta: bool = True,
+) -> Path:
+    run = root / name
+    run.mkdir(parents=True)
+    if write_meta:
+        meta: dict[str, object] = {
+            "lifecycle_state": "terminal",
+            "mode": "report",
+            "profile": "quick",
+            "friends": [{"name": "fake-security-0", "status": "ok"}],
+        }
+        if started_at is not None:
+            meta["started_at"] = started_at
+        if finished_at is not None:
+            meta["finished_at"] = finished_at
+        (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    if events is not None:
+        lines = [
+            json.dumps(
+                EventRecord.create(event_type, payload, run_id=name, timestamp=timestamp).to_dict()
+            )
+            for event_type, payload, timestamp in events
+        ]
+        (run / "events.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return run
+
+
+def test_bare_status_inspects_the_most_recent_run_by_timestamp(tmp_path, capsys):
+    root = tmp_path / "runs"
+    _named_run(
+        root,
+        "z-older-run",
+        started_at="2026-09-01T10:00:00Z",
+        finished_at="2026-09-01T10:05:00Z",
+    )
+    _named_run(
+        root,
+        "a-newer-run",
+        started_at="2026-09-03T12:00:00Z",
+        finished_at="2026-09-03T12:05:00Z",
+    )
+
+    assert cli.main(["status", "--out", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "a-newer-run"
+
+
+def test_bare_status_prefers_newer_event_first_run_over_older_terminal_run(tmp_path, capsys):
+    root = tmp_path / "runs"
+    _named_run(
+        root,
+        "older-terminal",
+        started_at="2026-09-01T10:00:00Z",
+        finished_at="2026-09-01T10:05:00Z",
+    )
+    _named_run(
+        root,
+        "event-first-newer",
+        write_meta=False,
+        events=[
+            (
+                "run_started",
+                {"mode": "report", "profile": "quick", "status": "started"},
+                "2026-09-04T09:00:00Z",
+            )
+        ],
+    )
+
+    assert cli.main(["status", "--out", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "event-first-newer"
+
+
+def test_bare_status_skips_non_run_dirs_and_uses_mtime_when_timestamps_absent(tmp_path, capsys):
+    import os
+
+    root = tmp_path / "runs"
+    (root / "empty-dir").mkdir(parents=True)
+    corrupt = root / "corrupt-dir"
+    corrupt.mkdir()
+    (corrupt / "run.json").write_text("{not-json", encoding="utf-8")
+    older = _named_run(root, "z-first")
+    newer = _named_run(root, "a-second")
+    os.utime(older / "run.json", (1_700_000_000, 1_700_000_000))
+    os.utime(older, (1_700_000_000, 1_700_000_000))
+    os.utime(newer / "run.json", (1_800_000_000, 1_800_000_000))
+    os.utime(newer, (1_800_000_000, 1_800_000_000))
+
+    assert cli.main(["status", "--out", str(root), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run_id"] == "a-second"
+
+
+@pytest.mark.parametrize("create_root", [False, True], ids=["missing-root", "empty-root"])
+def test_bare_status_with_no_runs_exits_2_with_actionable_hint(tmp_path, capsys, create_root):
+    root = tmp_path / "runs"
+    if create_root:
+        root.mkdir()
+        (root / "not-a-run").mkdir()
+
+    assert cli.main(["status", "--out", str(root)]) == 2
+    err = capsys.readouterr().err
+    assert "afriend run <file>" in err
+    assert "afriend doctor" in err

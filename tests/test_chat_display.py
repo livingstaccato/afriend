@@ -21,6 +21,35 @@ def test_chat_help_shows_how_to_start(capsys):
     assert "manual" in out
 
 
+def test_chat_help_groups_every_operation_by_workflow(capsys):
+    from afriend import cliargs
+
+    parser = cliargs.build_parser()
+    top_sub = next(
+        action
+        for action in parser._actions
+        if isinstance(action, cliargs.argparse._SubParsersAction)
+    )
+    chat_parser = top_sub.choices["chat"]
+    chat_sub = next(
+        action
+        for action in chat_parser._actions
+        if isinstance(action, cliargs.argparse._SubParsersAction)
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main(["chat", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+
+    assert "Operations by workflow:" in out
+    overview = out.split("Operations by workflow:", 1)[1].split("\n\n", 1)[0]
+    for heading in ("Setup:", "Messaging:", "Task handoffs:", "Peer review:"):
+        assert heading in overview
+    for operation_name in chat_sub.choices:
+        assert re.search(rf"\b{re.escape(operation_name)}\b", overview), operation_name
+
+
 @pytest.mark.parametrize(
     "source", [["--stdin", "SECRET"], ["--file", "PATH", "SECRET"], ["SECRET", "EXTRA"]]
 )

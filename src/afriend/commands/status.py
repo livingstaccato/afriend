@@ -804,7 +804,10 @@ def cmd_status(args: argparse.Namespace) -> int:
     machine = getattr(args, "json", False)
     if details and (not watch or machine):
         raise UsageError("--details requires --watch and is incompatible with --json")
-    run_dir, root = find_run(args.run_id, getattr(args, "out", None))
+    from .runs import find_latest_run
+
+    run_id, out = getattr(args, "run_id", None), getattr(args, "out", None)
+    run_dir, root = find_latest_run(out) if run_id is None else find_run(run_id, out)
     summary = summarize(run_dir, root=root)
     if machine:
         print(json.dumps(summary, indent=2, sort_keys=True))

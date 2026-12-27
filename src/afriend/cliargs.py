@@ -6,15 +6,10 @@ Split out of cli.py.
 
 import argparse
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, NoReturn
 
 from . import __version__
 from .adapters import Adapter, FriendSpec
-from .ceilings import (
-    DEFAULT_MAX_LOOP_ITERATIONS,
-    DEFAULT_MAX_ROUNDS,
-    DEFAULT_MAX_WALL_CLOCK_S,
-)
 from .chatargs import configure_chat
 from .commandhelp import _command
 from .doctorargs import configure_doctor_parser
@@ -23,6 +18,7 @@ from .ids import validate_friend_name
 from .presets import PRESETS
 from .qualification import QUALIFICATION_POLICIES
 from .resolutions import DISPOSITIONS, resolve_form_error
+from .runargs import configure_run_parser
 from .trust import MODEL_RE, validate_lens
 
 RUN_MODES = ("report", "crossexam", "gate", "loop")
@@ -30,42 +26,10 @@ MERGE_CHOICES = ("exact", "orchestrator")
 REVIEW_CONTEXT_SOURCES = ("current-task", "recent-session")
 REVIEW_CONTEXT_AMBIGUITIES = ("ask", "newest", "refuse")
 MAX_PRUNE_AGE_DAYS = 365_000
-
-
-class _ExplicitModeAction(argparse.Action):
-    """Remember that a caller chose ``--mode`` instead of accepting its default."""
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: object,
-        option_string: str | None = None,
-    ) -> None:
-        del parser, option_string
-        setattr(namespace, self.dest, values)
-        namespace._mode_explicit = True
-
-
-class _ExplicitProfileSettingAction(argparse.Action):
-    """Track a run flag so profile defaults cannot replace an explicit choice."""
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: object,
-        option_string: str | None = None,
-    ) -> None:
-        del parser, option_string
-        current = getattr(namespace, self.dest, None)
-        if isinstance(current, list):
-            setattr(namespace, self.dest, [*current, values])
-        else:
-            setattr(namespace, self.dest, values)
-        explicit = set(getattr(namespace, "_profile_settings_explicit", set()))
-        explicit.add(self.dest)
-        namespace._profile_settings_explicit = explicit
+_COMMAND_HINTS: dict[str, str] = {
+    "resume": "Did you mean: afriend run --resume <run-id>",
+    "review": "Did you mean: afriend run <file>",
+}
 
 
 def _resolve_form_error(args: argparse.Namespace) -> str | None:
@@ -88,14 +52,16 @@ def _nonnegative_days(value: str) -> int:
     return days
 
 
-def _tcp_port(value: str) -> int:
-    if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 65535:
-        raise argparse.ArgumentTypeError("must be an integer from 1 to 65535")
-    return int(value)
-
-
 class _AfArgumentParser(argparse.ArgumentParser):
     """Keep cross-flag CLI contracts as ordinary argparse errors."""
+
+    def error(self, message: str) -> NoReturn:
+        if self.prog == "afriend":
+            for alias, hint in _COMMAND_HINTS.items():
+                if message.startswith(f"argument COMMAND: invalid choice: {alias!r}"):
+                    message = f"{message}\n{hint}"
+                    break
+        super().error(message)
 
     def parse_args(self, args: Iterable[str] | None = None, namespace: Any = None) -> Any:
         parsed = super().parse_args(args, namespace)
@@ -116,259 +82,6 @@ class _AfArgumentParser(argparse.ArgumentParser):
             if not parsed.worktree_diff and not parsed.ranges:
                 self.error("context compose requires --worktree-diff or at least one --range")
         return parsed
-
-
-def _add_run_selection_args(run_p: argparse.ArgumentParser) -> None:
-    # Optional: `--resume` names a run directory that already knows its
-    # artifact, so requiring one again would invite passing a different
-    # file than the run actually reviewed.
-    run_p.add_argument("artifact", nargs="?", default=None)
-    run_p.set_defaults(_mode_explicit=False, _profile_settings_explicit=set())
-    run_p.add_argument(
-        "--mode",
-        default="report",
-        choices=list(RUN_MODES),
-        action=_ExplicitModeAction,
-    )
-    run_p.add_argument(
-        "--profile",
-        default=None,
-        metavar="NAME",
-        help="use a built-in review profile for this run",
-    )
-    run_p.add_argument(
-        "--qualification-policy",
-        choices=list(QUALIFICATION_POLICIES),
-        default=None,
-        action=_ExplicitProfileSettingAction,
-        help="evidence rule for judging modes; defaults to cross-provider",
-    )
-    # The default depends on the mode (gate defaults to thorough), so
-    # it is resolved after parsing rather than baked in here -- None means
-    # "the operator did not say".
-    run_p.add_argument(
-        "--preset", default=None, choices=list(PRESETS), action=_ExplicitProfileSettingAction
-    )
-    run_p.add_argument(
-        "--friend",
-        action="append",
-        default=[],
-        help="cli:lens[:model], repeatable; overrides discovery",
-    )
-    self_selection = run_p.add_mutually_exclusive_group()
-    self_selection.add_argument("--include-self", dest="include_self", action="store_true")
-    self_selection.add_argument("--exclude-self", dest="include_self", action="store_false")
-    run_p.set_defaults(include_self=None)
-    run_p.add_argument(
-        "--host-provider",
-        default=None,
-        metavar="NAME",
-        help="explicitly identify the provider hosting this run",
-    )
-    run_p.add_argument(
-        "--fresh-host-worker",
-        action="store_true",
-        help="treat explicitly named host-provider friends as fresh workers, not advisory host review",
-    )
-    run_p.add_argument(
-        "--enable-provider",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="enable a provider for this run (repeatable)",
-    )
-    run_p.add_argument(
-        "--disable-provider",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="disable a provider for this run (repeatable)",
-    )
-    # `exact` always reaches a terminal state unaided, which is what
-    # makes the documented CLI usable from a plain shell; `orchestrator`
-    # halts with exit 10 for judgment the runner cannot make.
-    run_p.add_argument("--merge", default="exact", choices=list(MERGE_CHOICES))
-    # An explicitly named roster may live anywhere, including inside the
-    # repository -- naming it is the operator's act. Only the trusted
-    # user-level path is ever picked up automatically.
-    run_p.add_argument("--roster", default=None, metavar="FILE")
-    # Invocation flags outrank everything, including a
-    # roster entry's own values.
-    run_p.add_argument("--model", default=None, help="override every friend's model")
-    run_p.add_argument("--effort", default=None, help="override every friend's effort")
-    run_p.add_argument(
-        "--judging-effort",
-        default=None,
-        metavar="LEVEL",
-        action=_ExplicitProfileSettingAction,
-        help="effort for judging rounds only; 'inherit' drops an adapter default",
-    )
-    run_p.add_argument(
-        "--critique-tool-budget",
-        type=int,
-        default=None,
-        metavar="N",
-        action=_ExplicitProfileSettingAction,
-        help="ask critique-round friends for at most N tool calls; 0 drops an adapter default",
-    )
-    # Shape discovery without naming individual friends.
-    run_p.add_argument(
-        "--lens",
-        action=_ExplicitProfileSettingAction,
-        default=[],
-        help="restrict discovery to these lenses",
-    )
-    run_p.add_argument(
-        "--max-friends", type=int, default=None, metavar="N", action=_ExplicitProfileSettingAction
-    )
-    # A floor, not a ceiling. Without it, a run where 1 of 50 friends
-    # answered (everyone else misconfigured, rate-limited, or down) exits 0
-    # the same as a run where 50 of 50 did -- the report says plainly that
-    # it reflects one opinion rather than disagreement between several, but
-    # nothing in the exit code carries that, so a CI wrapper reading only
-    # the exit code cannot tell the two apart. Opt-in and unenforced by
-    # default: a fresh checkout with one CLI installed is a normal use of
-    # this tool, not a degraded one, and a floor nobody asked for would
-    # fail that case for no reason.
-    run_p.add_argument(
-        "--require-friends",
-        type=int,
-        default=None,
-        metavar="N",
-        action=_ExplicitProfileSettingAction,
-        help="fail the run (exit 12) if fewer than N friends produce a usable answer",
-    )
-
-
-def _add_run_execution_args(run_p: argparse.ArgumentParser) -> None:
-    # Worktrees and the run directory are removed at run end unless
-    # asked otherwise. Keeping them is how you inspect what a friend saw.
-    run_p.add_argument("--keep", action="store_true", help="keep friend worktrees for inspection")
-    run_p.add_argument("--json", action="store_true", help="print run.json instead of the path")
-    run_p.add_argument(
-        "--failure-summary",
-        choices=["terminal", "report-only"],
-        default="terminal",
-        help="where to show a zero-response review summary (default: terminal)",
-    )
-    # The escape hatch -- and the only way arbitrary flags ever reach a
-    # friend. Command line ONLY -- never from any file -- and only together
-    # with the acknowledgement below.
-    run_p.add_argument(
-        "--unsafe-extra-args",
-        default=None,
-        metavar="'...'",
-        # Use the = form: argparse only accepts a dash-leading VALUE when it
-        # contains a space, so `--unsafe-extra-args --foo` is parsed as two
-        # flags while `--unsafe-extra-args '--foo --bar'` happens to work.
-        # Saying so here beats letting an operator discover it.
-        help="extra flags for every friend, e.g. --unsafe-extra-args='--foo'; "
-        "requires --i-accept-unsandboxed",
-    )
-    run_p.add_argument("--i-accept-unsandboxed", action="store_true")
-    # Every executable friend gets an allowlisted environment. This is for
-    # the operator who knows a variable their CLI needs that its adapter
-    # does not declare -- the alternative is a friend that fails to
-    # authenticate with no useful error.
-    run_p.add_argument(
-        "--pass-env",
-        action="append",
-        default=[],
-        metavar="VAR",
-        help="also pass VAR to every executable friend process (repeatable)",
-    )
-    run_p.add_argument(
-        "--allow-port",
-        action="append",
-        default=[],
-        type=_tcp_port,
-        metavar="PORT",
-        help="also let friends under an OS sandbox connect to TCP PORT on any "
-        "host, for this run only (repeatable)",
-    )
-    run_p.add_argument(
-        "--resume",
-        default=None,
-        metavar="RUN_ID",
-        help="continue a run that halted for the orchestrator (exit 10)",
-    )
-    # A friend with no read-only mode of its own is refused when the
-    # OS offers no way to confine it; this accepts that risk explicitly and
-    # stamps every affected friend in the report.
-    run_p.add_argument(
-        "--allow-unsandboxed-friend",
-        action="store_true",
-        help="fallback-only when no OS confinement mechanism is available: permit a provider "
-        "without a read-only mode to run without confinement; it never disables an available "
-        "bwrap or sandbox-exec. On fallback, it retains same-user filesystem read access",
-    )
-    run_p.add_argument(
-        "--allow-external-tools",
-        action="append",
-        default=[],
-        metavar="PROVIDER",
-        help="allow provider-managed tools for PROVIDER (repeatable; '*' allows all)",
-    )
-    run_p.add_argument("--timeout", type=int, default=900, action=_ExplicitProfileSettingAction)
-    run_p.add_argument("--out", default=None)
-    run_p.add_argument(
-        "--repo",
-        default=None,
-        metavar="PATH",
-        help="explicit Git worktree root whose code friends may inspect; does not grant authority",
-    )
-    # Progress is ON by default and goes to stderr. A crossexam is silent
-    # for tens of minutes otherwise, and a silent run cannot be told from a
-    # hung one -- measured here at 357s for a single friend in a single
-    # round, against a 900s default timeout.
-    #
-    # Default-on is safe for scripts because stdout is untouched: it still
-    # carries the run directory and nothing else. Opting out exists for a
-    # caller that captures both streams together and wants only the result.
-    run_p.add_argument(
-        "--no-progress",
-        action="store_true",
-        help="suppress per-friend progress on stderr (stdout is unaffected)",
-    )
-    run_p.add_argument(
-        "--attributed",
-        action="store_true",
-        help="show judges who wrote each claim (judging is blind by default)",
-    )
-    # Run ceilings. --max-calls defaults to None rather than a number
-    # because its default is DERIVED from the roster size (see
-    # ceilings.derive_max_calls): a constant here is exactly the bug of
-    # a shipped default that trips its own ceiling mid-run.
-    run_p.add_argument(
-        "--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS, action=_ExplicitProfileSettingAction
-    )
-    run_p.add_argument("--max-calls", type=int, default=None, action=_ExplicitProfileSettingAction)
-    run_p.add_argument(
-        "--max-wall-clock",
-        type=int,
-        default=DEFAULT_MAX_WALL_CLOCK_S,
-        action=_ExplicitProfileSettingAction,
-    )
-    run_p.add_argument(
-        "--max-loop-iterations",
-        type=int,
-        default=DEFAULT_MAX_LOOP_ITERATIONS,
-        action=_ExplicitProfileSettingAction,
-    )
-    # No default here: unset, a profile's max_tokens applies, then the user
-    # configuration's (`providers set-run-max-tokens`), then none.
-    run_p.add_argument(
-        "--max-tokens",
-        type=int,
-        metavar="N",
-        action=_ExplicitProfileSettingAction,
-        help="no new round past N tokens; spend ending past N stops it (running calls finish)",
-    )
-
-
-def _configure_run_parser(run_p: argparse.ArgumentParser) -> None:
-    _add_run_selection_args(run_p)
-    _add_run_execution_args(run_p)
 
 
 def _configure_resolve_parser(resolve_p: argparse.ArgumentParser) -> None:
@@ -486,7 +199,13 @@ def _configure_init_parser(init_p: argparse.ArgumentParser) -> None:
 
 
 def _configure_status_parser(status_p: argparse.ArgumentParser) -> None:
-    status_p.add_argument("run_id", metavar="RUN_ID_OR_PATH")
+    status_p.add_argument(
+        "run_id",
+        nargs="?",
+        default=None,
+        metavar="RUN_ID_OR_PATH",
+        help="run id or path (defaults to the most recent run)",
+    )
     status_p.add_argument("--out", default=None, help="run root, if not the default")
     status_p.add_argument("--json", action="store_true", help="machine-readable output")
     status_p.add_argument("--watch", action="store_true", help="follow live review progress")
@@ -674,7 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    _configure_run_parser(_command(sub, "run"))
+    configure_run_parser(_command(sub, "run"), run_modes=RUN_MODES, merge_choices=MERGE_CHOICES)
     configure_chat(_command(sub, "chat"))
     _configure_resolve_parser(_command(sub, "resolve"))
     _configure_init_parser(_command(sub, "init"))

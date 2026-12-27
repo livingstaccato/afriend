@@ -4,6 +4,15 @@ import argparse
 
 from .chat.common import EFFECTS, NOTICE_HOSTS
 
+_DESCRIPTION = """Exchange messages with open sessions on this machine. Delivery starts manual.
+Peers can also start a bounded listener to receive host notices.
+
+Operations by workflow:
+  Setup:         setup, mcp, join, listen, unlisten, peers, checkin, leave, watch, prune
+  Messaging:     send, inbox, ack, reply, thread, wait
+  Task handoffs: offer, accept, decline, progress, complete, fail, cancel, status
+  Peer review:   review, submit, result"""
+
 _EXAMPLES = """Start in separate terminals in the same repository
   afriend chat join --name runner --harness codex
   afriend chat join --name tests --harness claude
@@ -107,10 +116,7 @@ def _setup_options(setup: argparse.ArgumentParser) -> None:
 
 
 def configure_chat(parser: argparse.ArgumentParser) -> None:
-    parser.description = (
-        "Exchange messages with open sessions on this machine. Delivery starts manual.\n"
-        "Peers can also start a bounded listener to receive host notices."
-    )
+    parser.description = _DESCRIPTION
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
     parser.epilog = _EXAMPLES
     parser.allow_abbrev = False
