@@ -236,12 +236,13 @@ def test_secure_directory_open_closes_descriptor_when_fstat_fails(tmp_path, monk
         captured.append(descriptor)
         return descriptor
 
+    def failing_fstat(descriptor):
+        if descriptor in captured:
+            raise OSError("directory fstat boom")
+        return real_fstat(descriptor)
+
     monkeypatch.setattr(secureio.os, "open", recording_open)
-    monkeypatch.setattr(
-        secureio.os,
-        "fstat",
-        lambda _fd: (_ for _ in ()).throw(OSError("directory fstat boom")),
-    )
+    monkeypatch.setattr(secureio.os, "fstat", failing_fstat)
     with pytest.raises(OSError, match="directory fstat boom"):
         secureio.secure_open_directory(tmp_path, root=tmp_path)
     with pytest.raises(OSError):
