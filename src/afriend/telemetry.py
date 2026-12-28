@@ -348,6 +348,24 @@ def set_span_attrs(sp: Any, **attrs: Any) -> None:
         setter(sp, **clean)
 
 
+def mark_span_error(sp: Any, description: str) -> None:
+    """Record a failure on an open span so it stops reading as a success.
+
+    A span's status is what trace backends alert and filter on. Without this
+    a dispatch that failed is stored as `UNSET`, indistinguishable from one
+    that answered, however many failure attributes it carries. The message
+    names the friend and the bounded failure category, never its raw output.
+    """
+    if sp is None or not is_active():
+        return
+    with suppress(Exception):
+        api = _otel_api()
+        if api is None:
+            return
+        otel_trace = api[1]
+        sp.set_status(otel_trace.StatusCode.ERROR, description)
+
+
 class SpanScope:
     """A span whose lifetime is bound to an object rather than a `with` block.
 
@@ -550,6 +568,7 @@ def failure_category(
     output_truncated: bool,
     verdict: str | None = None,
     spawned: bool = True,
+    exit_code: int | None = None,
 ) -> str:
     """A bounded label for why a friend did not answer.
 
@@ -557,6 +576,9 @@ def failure_category(
     the runner sets itself feed this; the failure text is never mined for
     keywords, so a provider's wording cannot widen the vocabulary or leak a
     credential into a metric attribute.
+
+    `exit_code` separates a friend that exited with an error from one that
+    exited cleanly and still produced nothing usable.
     """
     if failure_reason is None:
         return "none"
@@ -570,6 +592,8 @@ def failure_category(
         return "output_truncated"
     if not spawned:
         return "refused_before_spawn"
+    if exit_code not in (None, 0):
+        return "process_error"
     return "unusable_output"
 
 
@@ -598,6 +622,7 @@ def record_friend_dispatch(
         failure_reason=failure_reason,
         timed_out=timed_out,
         output_truncated=output_truncated,
+        exit_code=exit_code,
     )
     _inc(
         "afriend.friend.dispatches.total",

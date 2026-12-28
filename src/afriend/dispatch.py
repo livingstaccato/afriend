@@ -547,6 +547,12 @@ def _record_dispatch_telemetry(
     # The prompt is the runner's own text; its size is a cost signal, never
     # recorded as content. Read once here, after the friend consumed it.
     prompt_bytes = _prompt_bytes(prompt_file)
+    category = telemetry.failure_category(
+        failure_reason=outcome.failure_reason,
+        timed_out=outcome.timed_out,
+        output_truncated=outcome.output_truncated,
+        exit_code=outcome.exit_code,
+    )
     telemetry.set_span_attrs(
         sp,
         os_confined=os_confined,
@@ -555,12 +561,12 @@ def _record_dispatch_telemetry(
         succeeded=succeeded,
         response_bytes=response_bytes,
         prompt_bytes=prompt_bytes,
-        failure_category=telemetry.failure_category(
-            failure_reason=outcome.failure_reason,
-            timed_out=outcome.timed_out,
-            output_truncated=outcome.output_truncated,
-        ),
+        failure_category=category,
     )
+    if not succeeded:
+        # The span's status is what a backend alerts on; the attributes alone
+        # left a failed dispatch stored as a clean span.
+        telemetry.mark_span_error(sp, f"dispatch failed ({category}): {spec.name}")
     telemetry.record_friend_dispatch(
         friend=spec.name,
         provider=spec.cli,

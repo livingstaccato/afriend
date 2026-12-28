@@ -13,7 +13,7 @@
   <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+"></a>
   <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-none-brightgreen" alt="No runtime dependencies"></a>
   <a href="https://github.com/livingstaccato/afriend/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
-  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-4944-brightgreen" alt="4944 tests"></a>
+  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-4946-brightgreen" alt="4946 tests"></a>
 </p>
 
 One model reviewing a plan gives you confident, polite prose. Several models

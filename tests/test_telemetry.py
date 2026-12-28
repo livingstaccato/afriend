@@ -522,6 +522,85 @@ def test_reporter_spans_follow_the_run_and_round_lifecycle(monkeypatch) -> None:
     assert attributes["afriend.run"]["run_id"] == "unknown"
 
 
+def test_a_failed_dispatch_marks_its_span_as_an_error(monkeypatch) -> None:
+    """A dispatch that failed must not be stored as a clean span.
+
+    Trace backends alert and filter on span status. The failure was recorded
+    only as attributes, so a failed friend read as a success to anything that
+    looked at status.
+    """
+    from afriend import dispatch
+    from afriend.adapters import FriendSpec
+    from afriend.normalize import NormalizeResult
+    from afriend.spawn import SpawnResult
+
+    exporter = _real_backend(monkeypatch)
+    spec = FriendSpec("codex-ops-0", "codex", "ops", None, None, "doc", 60)
+
+    def record(failure_reason: str | None, stdout: str) -> None:
+        outcome = SpawnResult(
+            argv=["codex"],
+            exit_code=1 if failure_reason else 0,
+            stdout=stdout,
+            stderr="",
+            duration_s=1.5,
+            timed_out=False,
+            result=NormalizeResult(None, [], True),
+            failure_reason=failure_reason,
+            orphans_suspected=False,
+        )
+        with telemetry.trace_span("afriend.friend.dispatch", friend=spec.name) as sp:
+            dispatch._record_dispatch_telemetry(sp, spec, None, outcome, os_confined=True)
+
+    record("the CLI reported an error in place of an answer", "secret friend output")
+    record(None, '{"claims": []}')
+    failed, answered = sorted(exporter.get_finished_spans(), key=lambda s: s.start_time)
+    from opentelemetry.trace import StatusCode
+
+    assert failed.status.status_code is StatusCode.ERROR
+    assert failed.status.description == "dispatch failed (process_error): codex-ops-0"
+    assert failed.attributes["succeeded"] is False
+    assert failed.attributes["failure_category"] == "process_error"
+    # The friend's own output is never copied into the status message.
+    assert "secret friend output" not in (failed.status.description or "")
+    assert answered.status.status_code is StatusCode.UNSET
+    assert answered.attributes["succeeded"] is True
+
+
+def test_a_successful_dispatch_leaves_its_span_unmarked(monkeypatch) -> None:
+    from afriend import dispatch
+    from afriend.adapters import FriendSpec
+    from afriend.normalize import NormalizeResult
+    from afriend.spawn import SpawnResult
+
+    exporter = _real_backend(monkeypatch)
+    outcome = SpawnResult(
+        argv=["codex"],
+        exit_code=0,
+        stdout="{}",
+        stderr="",
+        duration_s=1.0,
+        timed_out=False,
+        result=NormalizeResult(None, [], True),
+        failure_reason=None,
+        orphans_suspected=False,
+    )
+    with telemetry.trace_span("afriend.friend.dispatch", friend="codex-ops-0") as sp:
+        dispatch._record_dispatch_telemetry(
+            sp,
+            FriendSpec("codex-ops-0", "codex", "ops", None, None, "doc", 60),
+            None,
+            outcome,
+            os_confined=True,
+        )
+
+    from opentelemetry.trace import StatusCode
+
+    (span,) = exporter.get_finished_spans()
+    assert span.status.status_code is StatusCode.UNSET
+    assert span.attributes["succeeded"] is True
+
+
 def test_dispatch_round_nests_each_friends_span_under_the_round(monkeypatch, tmp_path) -> None:
     """The real pool path: `_run_pool` runs each worker under the round's span.
 
@@ -708,6 +787,19 @@ def test_failure_category_comes_from_flags_and_declared_verdicts_only() -> None:
             failure_reason="Error: quota exceeded for this key",
             timed_out=False,
             output_truncated=False,
+        )
+        == "unusable_output"
+    )
+    # A friend that exited with an error is not one that answered unusably.
+    assert (
+        telemetry.failure_category(
+            failure_reason="exit 1", timed_out=False, output_truncated=False, exit_code=1
+        )
+        == "process_error"
+    )
+    assert (
+        telemetry.failure_category(
+            failure_reason="no verdict", timed_out=False, output_truncated=False, exit_code=0
         )
         == "unusable_output"
     )
