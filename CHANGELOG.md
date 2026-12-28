@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.19.1
+
+No breaking changes. A patch release for the optional telemetry.
+
+### Telemetry
+
+- A friend call that failed is now marked as an error on its trace span, so
+  trace backends can filter and alert on failed calls. Before, a failed call
+  was stored with the same status as one that answered. The status message
+  names the friend and the kind of failure; the friend's own output is never
+  copied into it.
+- A friend that exited with an error is now reported as `process_error`.
+  Before, it was reported as `unusable_output`, the label for a friend that
+  exited cleanly and produced nothing usable.
+
 ## 0.19.0
 
 No breaking changes. This release adds hierarchical traces and richer run
