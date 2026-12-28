@@ -296,6 +296,17 @@ def _select_explicit_specs(
         # reach a worker that was just marked fresh: that spec is a
         # separately launched execution, not the invoking harness.
         kept = [spec for spec in specs if spec.cli != host or spec.fresh_host_worker]
+        if kept and len(kept) < len(specs):
+            # The host was one of several named friends. It is left out like
+            # any other dropped flag would be, and said here for the same
+            # reason --lens and --roster are: a friend the operator named
+            # that never ran should not disappear without a word.
+            dropped = sorted(spec.name for spec in specs if spec.cli == host)
+            downgrades.append(
+                f"--friend named {', '.join(dropped)}, the host running afriend;"
+                " it was left out. Re-run with --include-self to add it as an"
+                " advisory host reviewer."
+            )
         if not kept and specs and getattr(args, "include_self", None) is None:
             # Every named friend was the host: the explicit form of the
             # host-only machine, handled by the same rule under every host.

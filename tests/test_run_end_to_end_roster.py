@@ -287,6 +287,55 @@ def test_naming_only_the_host_runs_a_fresh_worker_in_report(monkeypatch, tmp_pat
     assert any(f"every --friend named {host}" in note for note in downgrades)
 
 
+def test_naming_the_host_among_other_friends_says_it_was_left_out(monkeypatch, tmp_path):
+    """A `--friend` naming the host is dropped when others are named too.
+
+    That drop is correct, but it used to happen without a word: the run
+    then reviewed with fewer friends than the operator asked for and said
+    nothing about which one, or how to get it back.
+    """
+    from afriend.cliargs import build_parser
+    from afriend.readiness import HOST_ENV_MARKERS
+
+    registry, friends_module = _selection_fixture(
+        monkeypatch, enabled={"codex", "kimi"}, executables={"codex", "kimi"}
+    )
+    for name in HOST_ENV_MARKERS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CODEX_SESSION_ID", "session")
+    args = build_parser().parse_args(
+        ["run", str(_artifact(tmp_path)), "--friend", "codex:ops", "--friend", "kimi:scope"]
+    )
+    downgrades: list[str] = []
+
+    resolved = friends_module.resolve_friends(args, registry, None, downgrades)
+
+    assert [spec.cli for spec in resolved.specs] == ["kimi"]
+    assert downgrades == [
+        "--friend named codex-ops-0, the host running afriend; it was left out."
+        " Re-run with --include-self to add it as an advisory host reviewer."
+    ]
+
+    # Asking for it explicitly keeps it, and then there is nothing to explain.
+    with_self = build_parser().parse_args(
+        [
+            "run",
+            str(_artifact(tmp_path)),
+            "--friend",
+            "codex:ops",
+            "--friend",
+            "kimi:scope",
+            "--include-self",
+        ]
+    )
+    silent: list[str] = []
+
+    kept = friends_module.resolve_friends(with_self, registry, None, silent)
+
+    assert sorted(spec.cli for spec in kept.specs) == ["codex", "kimi"]
+    assert not any("the host running afriend" in note for note in silent)
+
+
 def test_explicit_exclude_self_overrides_explicit_codex_friend(monkeypatch, tmp_path):
     from afriend.cliargs import build_parser
     from afriend.errors import NoFriendsError

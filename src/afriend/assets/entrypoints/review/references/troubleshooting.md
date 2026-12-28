@@ -766,9 +766,20 @@ is deleted when the friend exits.
 
 If neither file exists, your agy credential lives only in the keyring and a
 confined agy fails with `authentication required. Run 'agy' to log in`, even
-though `agy` works in your own shell. agy writes the token file itself when
-it signs in without a reachable keyring, so sign in once from such a session
-and re-run. This path has not been tested from a keyring-only machine.
+though `agy` works in your own shell. agy writes the token file itself when it
+signs in without a reachable keyring, so sign in once from such a session and
+re-run.
+
+On macOS this is the usual state, because the login Keychain needs no session
+bus: agy reaches it in your own shell and never writes the file. Confined agy
+then fails the same way. `--allow-unsandboxed-friend` does not help: it is
+read only on a host with no sandbox at all, and macOS has `sandbox-exec`. agy
+has a switch for this case. Sign in once with
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login`, which tells agy to keep a new
+sign-in in `~/.gemini/antigravity-cli/antigravity-oauth-token` rather than the
+Keychain. The variable only chooses where a new sign-in is kept; it does not
+copy an existing Keychain login, which is why a plain `agy login` leaves no
+file.
 
 afriend does not pass the session bus into the sandbox, even for agy alone.
 The session bus is not a keyring socket. Any client on it can ask the
