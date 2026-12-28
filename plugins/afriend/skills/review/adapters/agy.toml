@@ -234,7 +234,7 @@ field = "result.error"
 # every network-denied run as an auth failure. See failures.py.
 [auth]
 stderr_contains = ["authentication required. Run 'agy' to log in"]
-remediation = "sign in with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login, then re-run; a confined agy signs in only from ~/.gemini/antigravity-cli/antigravity-oauth-token (or -unified), never from a keyring -- see troubleshooting, Using Antigravity"
+remediation = "sign in with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login, then re-run; a confined agy signs in only from ~/.gemini/antigravity-cli/antigravity-oauth-token-unified (or antigravity-oauth-token), never from a keyring -- see troubleshooting, Using Antigravity"
 
 # Token usage (#6): `result.usage` on the terminal `result` event, captured
 # in tests/fixtures/agy_success_response_ok.ndjson and

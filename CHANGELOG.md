@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.19.0
+
+No breaking changes. This release adds hierarchical traces and richer run
+signals to the optional telemetry, and fixes two places where a run said
+nothing about something it had done.
+
+### Telemetry
+
+Requires the optional `afriend[telemetry]` extra; the base install stays
+zero-dependency.
+
+- **Nested traces.** Spans now form one tree per review: `afriend.run`, with
+  each `afriend.round` under it and each `afriend.friend.dispatch` under its
+  round. A friend dispatched from a worker thread used to start a new root
+  trace; its span is now a child of the round it ran in.
+- **Probe timings.** `afriend doctor --probe` reports how long each probed
+  friend took, and tags its run `kind=probe` so a probe never counts as a
+  review in `afriend.runs.total`.
+- **Richer friend signals.** Each dispatch reports the prompt size, how long
+  worktree, document-copy and sandbox setup took, a bounded failure category,
+  whether the friend ran OS-confined, and token usage with an explicit
+  `usage_unavailable` when a CLI reported none. Friends refused before any
+  process launched are counted separately.
+- **Round and run summaries.** Each round reports the claims it added by
+  severity and the cross-examination state counts; each finished run reports
+  its gate decision, whether it hit the round ceiling, and how many claims
+  remain unresolved.
+- **`afriend resolve` and `afriend export`** now record their activity:
+  resolutions by disposition and whether the location could be verified,
+  exports by destination and size.
+
+### Fixes
+
+- **A named friend that was left out is now announced.** When `--friend` names
+  the agent running afriend and other friends as well, that friend is dropped
+  unless `--include-self` is given. The run used to say nothing about it, so a
+  review could run with fewer friends than were asked for. It now records
+  which friend was left out and how to add it back.
+- **`agy` on macOS explains how to sign in.** afriend gives a confined friend
+  a private home, and on macOS agy keeps its login in the Keychain and writes
+  no token file for that home to copy, so it failed to authenticate whether or
+  not it was sandboxed. The remediation and the troubleshooting page now say
+  to sign in with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login`, which stores
+  the login in a token file, and that `--allow-unsandboxed-friend` does not
+  help on a host that has `sandbox-exec`. Signing in this way leaves the
+  Keychain login in place.
+
 ## 0.18.1
 
 Bug-fix and telemetry patch release.

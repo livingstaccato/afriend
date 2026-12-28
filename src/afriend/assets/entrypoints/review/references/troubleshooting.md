@@ -776,10 +776,12 @@ then fails the same way. `--allow-unsandboxed-friend` does not help: it is
 read only on a host with no sandbox at all, and macOS has `sandbox-exec`. agy
 has a switch for this case. Sign in once with
 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login`, which tells agy to keep a new
-sign-in in `~/.gemini/antigravity-cli/antigravity-oauth-token` rather than the
-Keychain. The variable only chooses where a new sign-in is kept; it does not
-copy an existing Keychain login, which is why a plain `agy login` leaves no
-file.
+sign-in in a token file rather than the Keychain: agy 1.6.4 writes
+`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, which afriend
+copies under the name above. The variable only chooses where a new sign-in is
+kept; it does not copy an existing Keychain login, which is why a plain
+`agy login` leaves no file. Signing in this way leaves the Keychain login in
+place, so agy keeps working in your own shell.
 
 afriend does not pass the session bus into the sandbox, even for agy alone.
 The session bus is not a keyring socket. Any client on it can ask the
