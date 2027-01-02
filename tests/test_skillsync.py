@@ -5,8 +5,10 @@ directory, so nothing here reads or changes a real harness.
 """
 
 import json
+import os
 from pathlib import Path
 import shutil
+import time
 
 import fake_hosts
 import pytest
@@ -55,8 +57,6 @@ def hosts(tmp_path, monkeypatch):
 
 
 def _env():
-    import os
-
     return dict(os.environ)
 
 
@@ -520,19 +520,25 @@ def test_the_behind_check_can_be_switched_off(hosts, monkeypatch):
 
 
 @pytest.mark.posix_only(reason="a shebang script and a POSIX process group")
+@pytest.mark.slow
 def test_a_timed_out_host_cli_is_stopped_with_everything_it_started(tmp_path):
     from afriend.hostskills import run_cli
 
-    marker = tmp_path / "late"
+    child = tmp_path / "child"
     script = tmp_path / "slow"
-    script.write_text(f"#!/bin/sh\n(sleep 2; echo done > {marker}) &\nsleep 30\n", encoding="utf-8")
+    script.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > {child}\nwait\n", encoding="utf-8")
     script.chmod(0o755)
-    ran = run_cli([str(script)], timeout=0.5)
+    ran = run_cli([str(script)], timeout=5)
     assert ran.code == 124
-    import time
-
-    time.sleep(2.5)
-    assert not marker.exists(), "the CLI's child outlived the timeout"
+    pid = int(child.read_text())
+    deadline = time.monotonic() + 10
+    while True:  # an orphan stays visible until init reaps it
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        assert time.monotonic() < deadline, "the CLI's child outlived the timeout"
+        time.sleep(0.05)
 
 
 def test_a_failed_step_is_followed_by_a_probe_of_what_the_host_now_has(hosts):
@@ -756,34 +762,98 @@ def test_receiver_and_chat_only_link_stay_chat_only(hosts):
 # ── Antigravity ──────────────────────────────────────────────────────────────
 
 
-def _agy_plugin(hosts) -> Path:
+def _agy_root() -> Path:
     return Path.home() / ".gemini/config/plugins/afriend"
 
 
-def test_antigravity_is_checked_without_starting_it_and_refreshed_by_its_own_cli(hosts):
-    old = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
-    shutil.copytree(old / "afriend", _agy_plugin(hosts))
+def _agy_install(hosts, version="0.13.0") -> Path:
+    """An install at `version`, in the layout agy's own conversion leaves."""
+    plugins = fake_hosts.checkout(hosts.root / f"repo-{version}", version)
+    fake_hosts.agy_convert(plugins / "afriend", _agy_root())
+    return _agy_root()
+
+
+def _agy(migrate=False):
+    return _by_host(skillsync.update(_env(), dry_run=False, migrate=migrate))["agy"]
+
+
+@pytest.mark.parametrize("source_manifests", [True, False])
+def test_antigravity_is_checked_without_starting_it_and_refreshed_by_its_own_cli(
+    hosts, source_manifests
+):
+    root = _agy_install(hosts)
+    if not source_manifests:
+        for name in (".claude-plugin", ".codex-plugin", ".kimi-plugin"):
+            shutil.rmtree(root / name)
     _, statuses = skillsync.survey(_env())
     assert not any(entry[0] == "agy" for entry in hosts.read().get("log", []))
     assert [(f["host"], f["version"]) for f in skillsync.behind(statuses)] == [("agy", "0.13.0")]
-
-    agy = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["agy"]
+    agy = _agy()
     assert (agy["outcome"], agy["before"], agy["after"]) == ("updated", ["0.13.0"], [__version__])
     assert hosts.mutations() == [["agy", "plugin", "install", str(_payload().plugin_dir)]]
 
 
+@pytest.mark.parametrize("migrate", [True, False])
+def test_an_antigravity_folder_that_is_a_checkout_is_never_replaced(hosts, migrate):
+    root = _agy_install(hosts)
+    (root / ".git").mkdir()
+    (root / "unpushed").write_text("work")
+    agy = _agy(migrate)
+    assert agy["outcome"] == "skipped" and "checkout" in agy["message"]
+    assert (root / "unpushed").read_text() == "work" and hosts.mutations() == []
+
+
+def test_an_antigravity_folder_that_is_not_afriends_is_left_alone(hosts):
+    _agy_root().mkdir(parents=True)
+    (_agy_root() / "plugin.json").write_text('{"name": "something-else", "version": "1.0.0"}')
+    agy = _agy()
+    assert agy["outcome"] == "not installed" and "not afriend's" in agy["message"]
+    assert hosts.mutations() == []
+
+
 def test_a_linked_antigravity_plugin_is_the_users_to_change(hosts):
     plugins = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
-    _agy_plugin(hosts).parent.mkdir(parents=True)
-    _agy_plugin(hosts).symlink_to(plugins / "afriend")
-    agy = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["agy"]
-    assert agy["outcome"] == "skipped" and "remove the link" in agy["message"]
+    _agy_root().parent.mkdir(parents=True)
+    _agy_root().symlink_to(plugins / "afriend")
+    _, statuses = skillsync.survey(_env())
+    line = skillsync.behind_line(skillsync.behind(statuses))
+    assert "agy 0.13.0" in line and "--migrate" not in line, "--migrate cannot move this one"
+    agy = _agy(migrate=True)
+    assert agy["outcome"] == "skipped" and "links to" in agy["message"]
     assert hosts.mutations() == []
 
 
 def test_an_antigravity_plugin_without_its_cli_is_reported(hosts):
-    old = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
-    shutil.copytree(old / "afriend", _agy_plugin(hosts))
+    _agy_install(hosts)
     (hosts.root / "bin/agy").unlink()
-    agy = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["agy"]
+    agy = _agy()
     assert agy["outcome"] == "skipped" and "agy plugin install" in agy["message"]
+
+
+def test_a_cut_off_antigravity_update_is_repaired_only_in_the_home_it_began_in(hosts, monkeypatch):
+    root = _agy_install(hosts)
+    hosts.set("agy", {"fail_once": ["plugin install"]})
+    assert _agy()["outcome"] == "failed"
+    # The update is over but afriend is gone, as after a crash part way.
+    pending = _payload().root / "pending" / "agy.json"
+    pending.parent.mkdir(exist_ok=True)
+    pending.write_text(json.dumps({"host": "agy", "installs": [{"ident": str(root)}]}))
+    shutil.rmtree(root)
+
+    home = os.environ["HOME"]
+    other = hosts.root / "other-home"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    assert _agy()["outcome"] == "skipped" and not _agy_root().exists()
+    monkeypatch.setenv("HOME", home)
+    assert _agy()["outcome"] == "updated" and _agy_root().is_dir()
+
+
+def test_chat_setup_does_not_count_a_disabled_antigravity_plugin(hosts):
+    from afriend.chat import setup
+
+    _agy_install(hosts, __version__)
+    assert setup._plugins(["agy"]) == {"agy": "plugin"}
+    config = Path.home() / ".gemini/config/config.json"
+    config.write_text('{"plugins": {"afriend": {"enabled": false}}}')
+    assert setup._plugins(["agy"]) == {}

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.1
 
 No breaking changes.
 
@@ -8,11 +8,15 @@ No breaking changes.
 
 - **Antigravity is a supported host for the skills.** `agy plugin install`
   takes the bundle that `afriend skills update` writes, and later updates
-  refresh it. Before, the update skipped Antigravity without saying so.
+  refresh it. A plugin folder that is a link, a checkout or another plugin is
+  never replaced. Before, the update skipped Antigravity without saying so.
 - **The review skill fits in Antigravity.** Antigravity loads the first 24,000
   bytes of a skill and the review skill was longer, so its last sections were
   lost. Detail on rosters, running and reading results is now in reference
   files. The safety rules stay in the skill.
+- **Corrected review guidance.** pi and other undetected hosts are told to pass
+  `--host-provider`. Approving a blocked port or an unsandboxed `agy` friend
+  now states everything it allows.
 
 ## 0.20.0
 

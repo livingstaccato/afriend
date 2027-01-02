@@ -146,7 +146,8 @@ CLI. `afriend skills update`:
   records the resolved directory, not `current`, and will not add a second
   source under one name);
 - runs `agy plugin install` for Antigravity, which keeps a disabled plugin
-  disabled; a plugin folder that is a link is left alone;
+  disabled; a plugin folder that is a link or a checkout is left alone, even with
+  `--migrate`;
 - for Kimi Code, which has no plugin command outside its TUI, replaces the
   copy under `~/.kimi-code/plugins/managed/afriend` and records the CLI's copy
   as its source in `plugins/installed.json`;

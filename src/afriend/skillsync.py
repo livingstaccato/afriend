@@ -116,7 +116,8 @@ def behind_line(found: Sequence[dict[str, Any]], cli: str = __version__) -> str 
         )
     )
     line = f"skills: {hosts} behind afriend {cli}; run `afriend skills update`"
-    if any(item["kind"] not in ("managed", "copy") for item in found):
+    # Antigravity's link or checkout is the user's to remove; --migrate skips it.
+    if any(item["kind"] not in ("managed", "copy") and item["host"] != "agy" for item in found):
         line += " (add --migrate for hosts loading from a checkout)"
     return line
 

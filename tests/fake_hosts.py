@@ -14,6 +14,7 @@ A host's `others` (marketplace -> plugin names) are other installed plugins.
 
 import json
 from pathlib import Path
+import shutil
 import stat
 import sys
 
@@ -126,6 +127,9 @@ elif host == "agy":
         sys.exit(1)
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(args[2], target)
+    source = json.loads((target / ".claude-plugin/plugin.json").read_text())
+    (target / "plugin.json").write_text(
+        json.dumps({key: source[key] for key in ("description", "name", "version")}))
 save()
 """
 
@@ -137,6 +141,15 @@ def install(bin_dir: Path, state_file: Path, state: dict) -> None:
         script = bin_dir / name
         script.write_text(f"#!{sys.executable}\n{SCRIPT}")
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
+
+
+def agy_convert(plugin: Path, target: Path) -> None:
+    """What `agy plugin install` leaves (agy 1.6.7): a copy of the directory,
+    source manifests included, and its own `plugin.json` at the root."""
+    shutil.copytree(plugin, target)
+    source = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
+    kept = {key: source[key] for key in ("description", "name", "version")}
+    (target / "plugin.json").write_text(json.dumps(kept))
 
 
 def read(state_file: Path) -> dict:

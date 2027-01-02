@@ -20,10 +20,12 @@ files. What each CLI does was measured against throwaway config homes
   plugins' install records. `plugin add` on an installed plugin reinstalls
   it from the marketplace's current content. `plugin marketplace upgrade`
   only refreshes Git marketplaces, so it is not used.
-- Antigravity (agy 1.6.1, in a throwaway `$HOME`) copies a plugin directory to
+- Antigravity (agy 1.6.7, in a throwaway `$HOME`) copies a plugin directory to
   `~/.gemini/config/plugins/<name>`. `plugin install` converts the Claude Code
   layout, replaces an earlier copy whole, keeps a disabled plugin disabled, and
-  refuses a symlinked one. Which version is there is read from that copy, so a
+  refuses a symlinked one. The copy keeps the source manifests and adds a
+  `plugin.json` at its root; `plugin disable` is recorded in
+  `~/.gemini/config/config.json`. Which version is there is read from that copy, so a
   routine check never starts agy.
 
 A marketplace that serves any other plugin is never removed or repointed:
@@ -413,19 +415,41 @@ class AgyHost:
     _restart = "start a new Antigravity session to load it"
 
     def probe(self, ctx: Context) -> HostStatus:
-        root = agy_source_home(ctx.environ) / "config" / "plugins" / PLUGIN_NAME
+        config = agy_source_home(ctx.environ) / "config"
+        root = config / "plugins" / PLUGIN_NAME
         executable = safe_which("agy")
         if not root.is_dir():
             return HostStatus(self.name, self.label, note=f"no {root}", executable=executable)
-        linked = root.is_symlink()
-        source = str(root.resolve()) if linked else str(root)
+        linked, source = root.is_symlink(), str(root.resolve())
+        if linked:
+            kind = classify(source, ctx.payload)
+        elif (root / ".git").exists():
+            # Only the folder's own `.git`: a copy below a dotfiles repository
+            # is still a copy.
+            kind = "checkout"
+        elif _agy_plugin_name(root) == PLUGIN_NAME:
+            kind, source = "copy", str(root)
+        else:
+            return HostStatus(
+                self.name,
+                self.label,
+                note=f"{root} is not afriend's",
+                executable=executable,
+                facts={"foreign": _agy_plugin_name(root) is not None},
+            )
         install = Install(
-            version=manifest_version(root),
-            kind=classify(source, ctx.payload) if linked else "copy",
+            version=manifest_version(root) or _agy_manifest(root).get("version"),
+            kind=kind,
             source=source,
             ident=str(root),
         )
-        return HostStatus(self.name, self.label, (install,), executable=executable)
+        return HostStatus(
+            self.name,
+            self.label,
+            (install,),
+            executable=executable,
+            facts={"linked": linked, "disabled": _agy_disabled(config)},
+        )
 
     def _reinstall(self, status: HostStatus, ctx: Context) -> HostPlan:
         target = str(ctx.payload.plugin_dir)
@@ -435,15 +459,51 @@ class AgyHost:
         return HostPlan((step,), restart=self._restart)
 
     def plan(self, status: HostStatus, ctx: Context, migrate: bool) -> HostPlan:
+        # Not even --migrate replaces these: agy refuses a link, and would
+        # delete a checkout with whatever was never pushed from it.
         for install in status.installs:
-            if install.kind != "copy":
-                # agy refuses to replace a link, and its target is the user's.
-                return HostPlan(
-                    skip=f"{install.ident} links to {install.source}; remove the link, then run "
-                    f"`agy plugin install {ctx.payload.plugin_dir}` to use the CLI's copy"
-                )
+            if install.kind == "copy":
+                continue
+            what = (
+                f"links to {install.source}; remove the link"
+                if status.facts.get("linked")
+                else "is a checkout; move it away"
+            )
+            return HostPlan(
+                skip=f"{install.ident} {what}, then run "
+                f"`agy plugin install {ctx.payload.plugin_dir}` to use the CLI's copy"
+            )
         return self._reinstall(status, ctx)
 
     def repair(self, status: HostStatus, ctx: Context, record: dict[str, Any]) -> HostPlan:
         """Reinstall afriend after an update that was cut off left none."""
+        root = str(agy_source_home(ctx.environ) / "config" / "plugins" / PLUGIN_NAME)
+        began = [i.get("ident") for i in record.get("installs", []) if isinstance(i, dict)]
+        if root not in began:
+            # The data root can be shared by homes; this one never had afriend.
+            return HostPlan(skip=f"that update was for {', '.join(map(str, began))}, not {root}")
+        if status.facts.get("foreign"):
+            return HostPlan(skip=f"{root} now holds another plugin")
         return self._reinstall(status, ctx)
+
+
+def _agy_manifest(root: Path) -> dict[str, Any]:
+    """The `plugin.json` agy writes at the root of what it installs."""
+    data = read_json_file(root / "plugin.json")
+    return data if isinstance(data, dict) else {}
+
+
+def _agy_plugin_name(root: Path) -> str | None:
+    source = read_json_file(root / ".claude-plugin" / "plugin.json")
+    name = _agy_manifest(root).get("name") or (
+        source.get("name") if isinstance(source, dict) else None
+    )
+    return name if isinstance(name, str) else None
+
+
+def _agy_disabled(config: Path) -> bool:
+    """Whether `agy plugin disable` turned afriend off, from agy's config.json."""
+    data: Any = read_json_file(config / "config.json")
+    for key in ("plugins", PLUGIN_NAME):
+        data = data.get(key) if isinstance(data, dict) else None
+    return isinstance(data, dict) and data.get("enabled") is False

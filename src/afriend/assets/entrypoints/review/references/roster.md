@@ -44,9 +44,9 @@ describe that confirmation as a guarantee the tool provides.
 Claude Code, Codex, OpenCode, oh-my-pi (`OMPCODE`) and an Antigravity agent
 (`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected from the environment. Kimi
 Code exports no marker, so afriend finds it among its parent processes when no
-marker matched (Linux and macOS); on Windows a Kimi Code host passes
-`--host-provider kimi` on every `afriend run`, or its own CLI counts as
-independent. `--host-provider` always wins over detection. `--include-self` and `--exclude-self` are mutually exclusive
+marker matched (Linux and macOS). Any other host, including pi and Kimi Code on
+Windows, passes `--host-provider NAME` on every `afriend run`, or its own CLI
+counts as independent. `--host-provider` always wins over detection. `--include-self` and `--exclude-self` are mutually exclusive
 per-run overrides. An explicit `--friend` roster remains a deliberate
 selection and may name a disabled provider. A `--friend` naming the host is
 dropped unless `--include-self` (advisory) or `--fresh-host-worker`
@@ -92,7 +92,9 @@ never retry with it unasked. Ask the user whether to allow port N for the
 named provider: for this run only (`--allow-port N`), or kept (the
 `afriend providers set-ports` command the status prints, which already keeps
 the provider's configured ports). Say the
-port came from the friend's own error, which the artifact can steer; port 80
+port came from the friend's own error, which the artifact can steer, and that
+`--allow-port` opens it to every sandboxed friend in the run, not only the one
+that failed; port 80
 re-admits cloud metadata (169.254.169.254). On a yes, start a **new run** with
 the same roster: a changed flag set is not a `--resume`. See
 [blocked ports](troubleshooting.md#a-friend-fails-because-a-port-was-blocked).

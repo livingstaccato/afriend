@@ -119,7 +119,8 @@ and `codex plugin` commands, `agy plugin install` for Antigravity, Kimi Code's m
 folders of OpenCode, pi and omp. It updates only hosts that already have
 afriend and never installs into one that does not. A host loading from a git
 checkout or another source is reported and left alone; `--migrate` switches it
-to the CLI's copy. Run `update` only when the user asks for it, and add
+to the CLI's copy, except an Antigravity plugin folder that is a link or a
+checkout, which the user must move first. Run `update` only when the user asks for it, and add
 `--migrate` only when they ask to switch that host; offer `--dry-run` first. A
 host loads the new skills after a restart or new session. `afriend doctor` and
 bare `afriend` print one line when an installed host is behind the CLI

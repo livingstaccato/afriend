@@ -350,7 +350,7 @@ def test_skill_frontmatter_values_are_strict_yaml_scalars():
 
 
 # Antigravity loads only this much of a skill's body and drops the rest
-# without telling the agent (`agy plugin validate`, agy 1.6.1).
+# without telling the agent (`agy plugin validate`, agy 1.6.7).
 _SKILL_BODY_BYTES = 24_000
 
 

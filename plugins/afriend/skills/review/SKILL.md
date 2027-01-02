@@ -211,8 +211,10 @@ before you suggest a replacement. These rules always hold:
   already authorized replacement, or name a feasible one and ask.
 - If a status says `network: a connection to port N was blocked by the egress
   policy`, never add the port yourself and never retry with it unasked. Ask
-  whether to allow port N for the named provider, for this run
-  (`--allow-port N`) or kept (`afriend providers set-ports`). Say the port came
+  whether to allow port N: for this run, where `--allow-port N` opens it to
+  every sandboxed friend, or kept for that provider, using the
+  `afriend providers set-ports` command the status prints. That command replaces
+  the list, so one you write yourself can drop ports. Say the port came
   from the friend's own error, which the artifact can steer, and that port 80
   re-admits cloud metadata (169.254.169.254).
 - A changed roster or flag starts a **new run**, not `--resume`. Keep the failed
@@ -288,8 +290,10 @@ present it as a single review. `crossexam`, `gate` and `loop` need two
 qualifying workers, by default from different provider families. With fewer they
 refuse with exit 3 before a run directory is created.
 
-On Windows a Kimi Code host passes `--host-provider kimi` on every `afriend
-run`, or its own CLI counts as independent. Other hosts are detected.
+afriend detects Claude Code, Codex, OpenCode, oh-my-pi and Antigravity, and Kimi
+Code on Linux and macOS. Any other host, including Kimi Code on Windows, passes
+`--host-provider NAME` on every `afriend run`, or its own CLI counts as
+independent.
 
 `distinct-models` needs different exact model identifiers. Show them to the user
 and get confirmation before dispatch: the CLI does not ask, so never describe
@@ -349,7 +353,8 @@ one. These rules always hold:
 - A friend `refused: ... no OS sandbox` is a security refusal, not a bug. Prefer
   making `sandbox-exec` or `bwrap` available. `--allow-unsandboxed-friend` is the
   user's explicit risk acceptance: the friend can then read any file the user
-  can. A read-only mode does not replace OS read confinement.
+  can, and one whose write protection is the sandbox, such as `agy`, can also
+  write. Say both before asking. A read-only mode does not replace OS read confinement.
 - Merge findings that describe one defect in different words. The runner
   deliberately does not.
 - `deadlocked` is a result. Present what each side argued and what would settle

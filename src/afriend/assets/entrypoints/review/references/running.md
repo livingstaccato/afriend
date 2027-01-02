@@ -121,8 +121,7 @@ afriend status <run-id-or-path> --watch
 afriend status <run-id-or-path> --watch --details
 afriend status <run-id-or-path> --json
 afriend runs list
-afriend runs prune --older-than 30
-afriend runs prune --older-than 30 --confirm
+afriend runs prune --older-than 30      # preview only
 afriend plan <run-id-or-path>
 ```
 
