@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -346,3 +347,35 @@ def test_skill_frontmatter_values_are_strict_yaml_scalars():
                 assert ": " not in value and " #" not in value, (
                     f"{root}/{name}/SKILL.md: unquoted {key!r} is not a valid YAML plain scalar"
                 )
+
+
+# Antigravity loads only this much of a skill's body and drops the rest
+# without telling the agent (`agy plugin validate`, agy 1.6.1).
+_SKILL_BODY_BYTES = 24_000
+
+
+def test_every_skill_fits_what_the_strictest_host_loads():
+    for name in SKILL_NAMES:
+        raw = (ENTRYPOINTS / name / "SKILL.md").read_bytes()
+        body = raw.split(b"---\n", 2)[2]
+        assert len(body) < _SKILL_BODY_BYTES, (name, len(body))
+
+
+def test_every_reference_the_review_skill_names_exists_and_is_reachable():
+    review = ENTRYPOINTS / "review"
+    text = (review / "SKILL.md").read_text()
+    named = set(re.findall(r"references/([a-z-]+\.md)", text))
+    assert named == {path.name for path in (review / "references").glob("*.md")}
+    headings = {
+        path.name: {
+            re.sub(r"[^a-z0-9 -]", "", line.lstrip("# ").lower()).replace(" ", "-")
+            for line in path.read_text().splitlines()
+            if line.startswith("#")
+        }
+        for path in (review / "references").glob("*.md")
+    }
+    for path in (review / "SKILL.md", *(review / "references").glob("*.md")):
+        for target, anchor in re.findall(
+            r"\((?:references/)?([a-z-]+\.md)#([a-z0-9-]+)\)", path.read_text()
+        ):
+            assert anchor in headings[target], (path.name, target, anchor)

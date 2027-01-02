@@ -1,6 +1,6 @@
-"""Claude Code and Codex: hosts with their own plugin CLI.
+"""Claude Code, Codex and Antigravity: hosts with their own plugin CLI.
 
-Both are refreshed only through that CLI; afriend never edits their state
+All are refreshed only through that CLI; afriend never edits their state
 files. What each CLI does was measured against throwaway config homes
 (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) on Claude Code 2.1.354 and Codex 0.179.0:
 
@@ -20,6 +20,11 @@ files. What each CLI does was measured against throwaway config homes
   plugins' install records. `plugin add` on an installed plugin reinstalls
   it from the marketplace's current content. `plugin marketplace upgrade`
   only refreshes Git marketplaces, so it is not used.
+- Antigravity (agy 1.6.1, in a throwaway `$HOME`) copies a plugin directory to
+  `~/.gemini/config/plugins/<name>`. `plugin install` converts the Claude Code
+  layout, replaces an earlier copy whole, keeps a disabled plugin disabled, and
+  refuses a symlinked one. Which version is there is read from that copy, so a
+  routine check never starts agy.
 
 A marketplace that serves any other plugin is never removed or repointed:
 that would take the other plugins' source away. afriend's install from it
@@ -35,6 +40,7 @@ from pathlib import Path
 import shlex
 from typing import Any
 
+from .cli_homes import agy_source_home
 from .execresolve import safe_which
 from .hostskills import (
     Context,
@@ -45,6 +51,7 @@ from .hostskills import (
     Step,
     classify,
     foreign_message,
+    manifest_version,
     read_json_file,
     run_json,
     same_path,
@@ -398,3 +405,45 @@ class CodexHost:
         cmd = functools.partial(_command, status.executable or "codex", "codex")
         steps.append(cmd("plugin", "add", PLUGIN_ID))
         return HostPlan(tuple(steps), restart="start a new Codex session to load it")
+
+
+class AgyHost:
+    name = "agy"
+    label = "Antigravity"
+    _restart = "start a new Antigravity session to load it"
+
+    def probe(self, ctx: Context) -> HostStatus:
+        root = agy_source_home(ctx.environ) / "config" / "plugins" / PLUGIN_NAME
+        executable = safe_which("agy")
+        if not root.is_dir():
+            return HostStatus(self.name, self.label, note=f"no {root}", executable=executable)
+        linked = root.is_symlink()
+        source = str(root.resolve()) if linked else str(root)
+        install = Install(
+            version=manifest_version(root),
+            kind=classify(source, ctx.payload) if linked else "copy",
+            source=source,
+            ident=str(root),
+        )
+        return HostStatus(self.name, self.label, (install,), executable=executable)
+
+    def _reinstall(self, status: HostStatus, ctx: Context) -> HostPlan:
+        target = str(ctx.payload.plugin_dir)
+        if status.executable is None:
+            return HostPlan(skip=f"agy is not on PATH; run `agy plugin install {target}`")
+        step = _command(status.executable, "agy", "plugin", "install", target)
+        return HostPlan((step,), restart=self._restart)
+
+    def plan(self, status: HostStatus, ctx: Context, migrate: bool) -> HostPlan:
+        for install in status.installs:
+            if install.kind != "copy":
+                # agy refuses to replace a link, and its target is the user's.
+                return HostPlan(
+                    skip=f"{install.ident} links to {install.source}; remove the link, then run "
+                    f"`agy plugin install {ctx.payload.plugin_dir}` to use the CLI's copy"
+                )
+        return self._reinstall(status, ctx)
+
+    def repair(self, status: HostStatus, ctx: Context, record: dict[str, Any]) -> HostPlan:
+        """Reinstall afriend after an update that was cut off left none."""
+        return self._reinstall(status, ctx)

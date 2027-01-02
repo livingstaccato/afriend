@@ -40,9 +40,9 @@ from .hostskills import (
     tail,
 )
 from .hostskills_dirs import HOSTS_DIRS
-from .hostskills_plugins import ClaudeHost, CodexHost
+from .hostskills_plugins import AgyHost, ClaudeHost, CodexHost
 
-HOSTS: tuple[Host, ...] = (ClaudeHost(), CodexHost(), *HOSTS_DIRS)
+HOSTS: tuple[Host, ...] = (ClaudeHost(), CodexHost(), AgyHost(), *HOSTS_DIRS)
 _OFF = ("0", "false", "no", "off")
 
 

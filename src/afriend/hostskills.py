@@ -10,8 +10,8 @@ Git marketplace, another directory -- is left alone unless the user passes
 `--migrate`: switching it to the CLI's copy changes where that host reads
 skills from, so it has to be asked for.
 
-The host adapters live in `hostskills_plugins` (Claude Code, Codex) and
-`hostskills_dirs` (Kimi Code and the skill-folder hosts); this module holds
+The host adapters live in `hostskills_plugins` (Claude Code, Codex,
+Antigravity) and `hostskills_dirs` (Kimi Code and the skill-folder hosts); this module holds
 what they share.
 """
 

@@ -193,7 +193,9 @@ def _resolved(path: Path) -> Path:
 
 def _plugins(hosts: list[str]) -> dict[str, str]:
     selected = [
-        h for h in skillsync.HOSTS if h.name in hosts and h.name in ("codex", "kimi", "claude")
+        h
+        for h in skillsync.HOSTS
+        if h.name in hosts and h.name in ("codex", "kimi", "claude", "agy")
     ]
     if not selected:
         return {}

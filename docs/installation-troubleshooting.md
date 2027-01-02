@@ -80,6 +80,9 @@ claude plugin install afriend@afriend
 codex plugin marketplace add ~/.local/share/afriend/plugins/current
 codex plugin add afriend@afriend
 
+# Antigravity CLI
+agy plugin install ~/.local/share/afriend/plugins/current/afriend
+
 # Kimi Code, inside its terminal UI (then /reload or /new)
 /plugins install ~/.local/share/afriend/plugins/current/afriend
 ```
@@ -126,7 +129,7 @@ afriend skills update             # refresh hosts that already have afriend
 afriend skills update --migrate   # also move hosts off a checkout
 ```
 
-`afriend skills` lists Claude Code, Codex, Kimi Code, OpenCode, pi and omp:
+`afriend skills` lists Claude Code, Codex, Antigravity, Kimi Code, OpenCode, pi and omp:
 whether afriend is installed, its version, the kind of source (`managed`,
 `checkout`, `git`, `copy`, `path`) and where it is, and whether it matches the
 CLI. `afriend skills update`:
@@ -142,6 +145,8 @@ CLI. `afriend skills update`:
   re-adding the `afriend` marketplace when it names an older payload (Codex
   records the resolved directory, not `current`, and will not add a second
   source under one name);
+- runs `agy plugin install` for Antigravity, which keeps a disabled plugin
+  disabled; a plugin folder that is a link is left alone;
 - for Kimi Code, which has no plugin command outside its TUI, replaces the
   copy under `~/.kimi-code/plugins/managed/afriend` and records the CLI's copy
   as its source in `plugins/installed.json`;

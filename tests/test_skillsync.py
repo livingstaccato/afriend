@@ -6,6 +6,7 @@ directory, so nothing here reads or changes a real harness.
 
 import json
 from pathlib import Path
+import shutil
 
 import fake_hosts
 import pytest
@@ -750,3 +751,39 @@ def test_receiver_and_chat_only_link_stay_chat_only(hosts):
     assert list(oc_dir.iterdir()) == [oc_dir / "chat"]
     assert list(omp_dir.iterdir()) == [omp_dir / "chat"]
     assert (omp_dir / "chat").readlink() == _payload().skill_dir("chat")
+
+
+# ── Antigravity ──────────────────────────────────────────────────────────────
+
+
+def _agy_plugin(hosts) -> Path:
+    return Path.home() / ".gemini/config/plugins/afriend"
+
+
+def test_antigravity_is_checked_without_starting_it_and_refreshed_by_its_own_cli(hosts):
+    old = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    shutil.copytree(old / "afriend", _agy_plugin(hosts))
+    _, statuses = skillsync.survey(_env())
+    assert not any(entry[0] == "agy" for entry in hosts.read().get("log", []))
+    assert [(f["host"], f["version"]) for f in skillsync.behind(statuses)] == [("agy", "0.13.0")]
+
+    agy = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["agy"]
+    assert (agy["outcome"], agy["before"], agy["after"]) == ("updated", ["0.13.0"], [__version__])
+    assert hosts.mutations() == [["agy", "plugin", "install", str(_payload().plugin_dir)]]
+
+
+def test_a_linked_antigravity_plugin_is_the_users_to_change(hosts):
+    plugins = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    _agy_plugin(hosts).parent.mkdir(parents=True)
+    _agy_plugin(hosts).symlink_to(plugins / "afriend")
+    agy = _by_host(skillsync.update(_env(), dry_run=False, migrate=True))["agy"]
+    assert agy["outcome"] == "skipped" and "remove the link" in agy["message"]
+    assert hosts.mutations() == []
+
+
+def test_an_antigravity_plugin_without_its_cli_is_reported(hosts):
+    old = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    shutil.copytree(old / "afriend", _agy_plugin(hosts))
+    (hosts.root / "bin/agy").unlink()
+    agy = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["agy"]
+    assert agy["outcome"] == "skipped" and "agy plugin install" in agy["message"]

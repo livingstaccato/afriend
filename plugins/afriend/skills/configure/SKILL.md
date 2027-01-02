@@ -115,7 +115,7 @@ afriend skills update              # refresh hosts that already have afriend
 `afriend skills update` copies the CLI's own packaged skills to
 `$XDG_DATA_HOME/afriend/plugins/` (default `~/.local/share/afriend/plugins/`)
 and refreshes each host from there with that host's mechanism: `claude plugin`
-and `codex plugin` commands, Kimi Code's managed plugin copy, and the skill
+and `codex plugin` commands, `agy plugin install` for Antigravity, Kimi Code's managed plugin copy, and the skill
 folders of OpenCode, pi and omp. It updates only hosts that already have
 afriend and never installs into one that does not. A host loading from a git
 checkout or another source is reported and left alone; `--migrate` switches it

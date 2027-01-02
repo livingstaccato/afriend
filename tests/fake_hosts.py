@@ -1,4 +1,4 @@
-"""Fake `claude` and `codex` plugin CLIs for the `afriend skills` tests.
+"""Fake `claude`, `codex` and `agy` plugin CLIs for the `afriend skills` tests.
 
 `install(bin_dir, state_file)` writes both executables. They keep their
 state in one JSON file and append every argv to its `log`, and they do what
@@ -115,6 +115,17 @@ elif host == "codex":
     else:
         print(f"fake codex: unknown command {text}", file=sys.stderr)
         sys.exit(2)
+elif host == "agy":
+    import shutil
+    if args[:2] != ["plugin", "install"] or not Path(args[2]).is_dir():
+        print(f"fake agy: unknown command {text}", file=sys.stderr)
+        sys.exit(2)
+    target = Path.home() / ".gemini/config/plugins" / Path(args[2]).name
+    if target.is_symlink():
+        print("Error: refusing to replace symlinked plugin folder", file=sys.stderr)
+        sys.exit(1)
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(args[2], target)
 save()
 """
 
@@ -122,7 +133,7 @@ save()
 def install(bin_dir: Path, state_file: Path, state: dict) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state))
-    for name in ("claude", "codex"):
+    for name in ("claude", "codex", "agy"):
         script = bin_dir / name
         script.write_text(f"#!{sys.executable}\n{SCRIPT}")
         script.chmod(script.stat().st_mode | stat.S_IXUSR)

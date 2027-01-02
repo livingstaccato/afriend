@@ -48,7 +48,8 @@ def test_bare_skills_prints_one_row_per_host(claude_checkout, capsys):
     assert lines[1].split()[:4] == ["claude", "yes", "0.13.0", "no"]
     assert f"checkout {plugins}" in lines[1]
     assert lines[2].split() == ["codex", "no", "-", "-", "-"]
-    assert {line.split()[0] for line in lines[1:7]} == {
+    assert {line.split()[0] for line in lines[1:8]} == {
+        "agy",
         "claude",
         "codex",
         "kimi",

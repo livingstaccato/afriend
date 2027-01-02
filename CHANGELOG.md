@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+No breaking changes.
+
+### Skills
+
+- **Antigravity is a supported host for the skills.** `agy plugin install`
+  takes the bundle that `afriend skills update` writes, and later updates
+  refresh it. Before, the update skipped Antigravity without saying so.
+- **The review skill fits in Antigravity.** Antigravity loads the first 24,000
+  bytes of a skill and the review skill was longer, so its last sections were
+  lost. Detail on rosters, running and reading results is now in reference
+  files. The safety rules stay in the skill.
+
 ## 0.20.0
 
 **Breaking: chat starts a new store.** Chat refuses a store written by an
