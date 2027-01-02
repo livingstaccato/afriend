@@ -125,7 +125,9 @@ session IDs of two such members.
 
 Case is ignored and the `@` is optional. A selector never means the sender.
 When two open peers answer to one, the command stops with an `ambiguous` error
-that lists them, and nothing is sent.
+and nothing is sent. It lists what each is working on, the work it claimed, where
+it is and when it was last active. The agent picks one only if your request
+plainly fits just that one, and tells you which. Otherwise it asks you.
 
 A message for a selector nobody answers to is **parked**. It reaches the first
 single peer who answers to it, and the sender's `thread` shows who and when.
@@ -196,6 +198,18 @@ session finds out when you next use it, or through a [listener](#automatic-notic
 
 Kimi's one-shot `-p` mode ends before the last check. The Pi and OpenCode
 extensions need macOS or Linux.
+
+A session that has not used chat yet is not in the room, and peers do not see it.
+When you send it a prompt, it hears who is active in this repository's chat and of
+any message left for its harness, each only once:
+
+```text
+afriend: 1 waiting for a codex session from 🎶 lark · claude. …
+```
+
+It joins only when it opens that message or uses chat. Nobody there and nothing
+waiting means no line at all. A session that left the room is not told again.
+Subagents and afriend's own reviewers never see any of this.
 
 ### Ask for updates
 

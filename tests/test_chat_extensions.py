@@ -14,6 +14,7 @@ import pytest
 
 from afriend.chat import hostid, setup
 from afriend.chat.rooms import host_key
+from afriend.chat.service import LocalChat
 
 HOSTS = ("pi", "omp", "opencode")
 LINE = "afriend: 1 unread from 🎶 lark · codex"
@@ -21,14 +22,18 @@ LINE = "afriend: 1 unread from 🎶 lark · codex"
 # Runs one moment the way each host does and prints what would reach the model.
 DRIVER = """
 import extension from "./extension.ts"
-const [host, session, moment] = process.argv.slice(2)
+const [host, session, moment, cwd, parent] = process.argv.slice(2)
 const handlers = {}, sent = []
 const on = (name, handler) => { handlers[name] = handler }
-const ctx = { sessionManager: { getSessionId: () => session } }
+const ctx = {
+  cwd,
+  sessionManager: { getSessionId: () => session, getHeader: () => ({ parentSession: parent }) },
+}
 if (host === "opencode") {
   await extension.setup({
     tool: { transform: async () => {} },
-    session: { hook: async (name, handler) => on(name, handler), synthetic: async (m) => sent.push(m) },
+    session: { hook: async (name, handler) => on(name, handler), synthetic: async (m) => sent.push(m),
+      get: async () => ({ parentID: parent, location: { directory: cwd } }) },
   })
   const messages = []
   if (moment === "stop") await handlers["experimental.idle"]({ sessionID: session, background: [] })
@@ -78,10 +83,10 @@ def moment(tmp_path, host):
     (tmp_path / "driver.mjs").write_text(DRIVER)
     source = setup.render(host, exe).decode()
 
-    def run(name, session="thread", source=source):
+    def run(name, session="thread", source=source, where=(str(tmp_path),)):
         (tmp_path / "extension.ts").write_text(source, encoding="utf-8")
         done = subprocess.run(
-            [shutil.which("node"), str(tmp_path / "driver.mjs"), host, session, name],
+            [shutil.which("node"), str(tmp_path / "driver.mjs"), host, session, name, *where],
             env=dict(
                 os.environ,
                 XDG_STATE_HOME=str(tmp_path / "state"),
@@ -140,6 +145,29 @@ def test_mail_reaches_the_model_once_and_holds_the_turn_once(host, moment, peer)
 def test_the_next_prompt_carries_what_waited_for_it(host, moment, peer):
     peer("send", to=["@" + host], body="private", fyi=True)
     assert _text(host, "prompt", moment("prompt")).startswith(LINE)
+
+
+@needs_node
+def test_a_new_session_hears_of_its_own_project_and_a_subagent_does_not(host, moment, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    now = int(time.time())
+    LocalChat(tmp_path / "state").call(
+        "send",
+        session=None,
+        fields={"to": ["@" + host], "body": "private"},
+        cwd=repo,
+        now=now,
+        binding=host_key("codex", "theirs"),
+        host="codex",
+    )
+    if host != "pi":  # Pi has no subagents.
+        assert moment("prompt", "child", where=(str(repo), "parent")) == []
+    assert moment("prompt", "new") == []
+    line = _text(host, "prompt", moment("prompt", "new", where=(str(repo),)))
+    assert line.startswith(f"afriend: 1 waiting for a {host} session from ")
+    assert "private" not in line and moment("prompt", "new", where=(str(repo),)) == []
 
 
 @needs_node

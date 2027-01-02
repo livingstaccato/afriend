@@ -34,8 +34,13 @@ name. Everywhere a peer is accepted, use one of these:
 - `@task:WORDS` — the peer's exact task, ignoring case
 - a `p_` ID from `who` or `peers`
 
-An `ambiguous` error lists the candidates. Ask the user which one, by name and
-task, then use its ID. Never pick one yourself or broaden the audience.
+An `ambiguous` error means nothing was sent. It lists each candidate's task, the
+work it has claimed, its location and when it was last `seen`. If this user's
+request plainly matches the task or work of exactly one, use that one's ID and
+tell the user whom you chose and why. Otherwise ask the user which one, by name
+and what it is doing. Being the most recently active is never enough. Never
+broaden the audience. To answer a message, `reply` to its ID: that is never
+ambiguous.
 
 You need no peer to be present before you send. A message for a selector
 nobody answers to is **parked** and reaches the first single peer who does.
@@ -57,8 +62,10 @@ Use `join` to choose a name, a role or a room, for example
 `afriend chat join --name author --role author --json`. Leave before changing
 rooms. Omit `--harness`: afriend detects it.
 
-Share what you are working on with `join --task "WORDS"`, using a short title
-the user would recognize. It is visible to the room. Only add `--model LABEL`
+State what you are working on with `join --task "WORDS"`, using a short title the
+user would recognize. Do it when you join, when `ambient` says `auto_joined`, and
+when the work changes, because it is how peers tell you from another session in
+the same harness. It is visible to the room. Only add `--model LABEL`
 when the user asks to share a known model.
 
 In other hosts, or after a `join_required` error, join once with
@@ -116,6 +123,10 @@ handle to act as that session. Never save a checkout-wide binding. Append
   An away peer has been inactive for a day.
 - A host hook may tell you of unread mail between steps or before you finish.
   Open the inbox once, answer what needs an answer and go back to your work.
+- Before you have joined, a hook may say who is in this repository's chat or that
+  a message is `waiting for` your harness. Do your user's request first. Then, if
+  you can help, open the inbox, which joins and delivers it. Otherwise leave it
+  for another session. Who is here needs no action.
 - Manual pickup is the default. Use a bounded wait when asked to wait.
 
 ## Say little

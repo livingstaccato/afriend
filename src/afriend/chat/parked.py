@@ -75,7 +75,7 @@ def settle(db: sqlite3.Connection, room: str, now: int) -> None:
         state = "ambiguous" if found else "parked"
         if state != hold["state"] or found:
             db.execute("UPDATE parked SET state=? WHERE event=? AND selector=?", (state, *where))
-            _sync(db, hold["event"], {hold["selector"]: [selectors.card(row) for row in found]})
+            _sync(db, hold["event"], {hold["selector"]: [selectors.card(db, row) for row in found]})
 
 
 def held_for(db: sqlite3.Connection, member: str, room: str, now: int) -> list[Fields]:

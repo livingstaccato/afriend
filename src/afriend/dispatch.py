@@ -941,6 +941,7 @@ def _dispatch(
         # authenticates under this allowlist, because their credentials are
         # files under HOME rather than variables.
         child_env = childenv.build(adapter.env_pass, pass_env)
+        child_env[childenv.FRIEND_MARK] = "1"
         runtime.prepare_unconfined_env(child_env, os.environ)
         if adapter.server is not None and binary_present:
             # Its own server on a port chosen here, so a sandbox admits that

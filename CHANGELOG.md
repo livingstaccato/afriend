@@ -13,6 +13,14 @@ No breaking changes.
   continues once if a direct message is still unopened when it would end. Kimi
   announces mail between steps from version 2.12. On Windows, Pi and OpenCode
   are not covered.
+- **A new session checks in.** When you send it a prompt, it is told once who is
+  active in this repository's chat, and once of each message waiting for its
+  harness. It does not join until it uses chat, and hears nothing without news.
+- **Choosing between two sessions is easier.** When `@codex` fits two, the sender
+  sees each one's task, claimed work and last activity. The agent asks you unless
+  your request plainly fits only one.
+- **Reviewers never see chat.** afriend marks every friend it starts, and the
+  hooks stay silent there.
 - **A sender learns when nobody answers**, once, after five minutes, and whether
   the message was read.
 - **Hooks are silent without news** and use no tokens then. Each message is

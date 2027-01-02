@@ -29,9 +29,20 @@ export default {
     // OpenCode calls these two experimental. If a version drops one, only the
     // notices go: the listening tool above is already registered.
     const label = "afriend chat"
+    // One server runs every project, so only the session knows its folder.
+    const about = async (sessionID: string) => {
+      const found = await ctx.session.get({ sessionID }).catch(() => undefined)
+      const session = found?.data ?? found
+      return {
+        cwd: session?.location?.directory ?? ctx.location?.directory,
+        child: !session || Boolean(session.parentID),
+      }
+    }
     try {
       await ctx.session.hook("experimental.step", async (event: any) => {
-        const text = await unread("opencode", event.sessionID, event.first ? "prompt" : "step")
+        const text = event.first
+          ? await unread("opencode", event.sessionID, "prompt", await about(event.sessionID))
+          : await unread("opencode", event.sessionID, "step")
         if (text) event.messages.push({ text, description: label })
       })
       await ctx.session.hook("experimental.idle", async ({ sessionID }: any) => {

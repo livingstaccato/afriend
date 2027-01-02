@@ -83,7 +83,7 @@ def _client(args: list[str]) -> int:
     if os.environ.get("FAKE_CLIENT_MODE") == "hang":
         with contextlib.suppress(KeyboardInterrupt):
             time.sleep(120)
-    print(json.dumps({"server": url, **reply}))
+    print(json.dumps({"server": url, "friend": os.environ.get("AFRIEND_FRIEND"), **reply}))
     return 0
 
 

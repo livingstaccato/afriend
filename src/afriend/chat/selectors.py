@@ -8,8 +8,8 @@ harness or a name), `@role:NAME`, `@task:WORDS`, or a `p_` ID. The leading
 import re
 import sqlite3
 
-from . import emblems
-from .common import RETENTION, ChatError, Fields
+from . import claims, emblems
+from .common import RETENTION, ChatError, Fields, span
 from .schema import PEOPLE
 
 _ADDRESS = re.compile(r"p_[a-f0-9]{32}")
@@ -66,22 +66,38 @@ def names_self(db: sqlite3.Connection, member: str, selector: str) -> bool:
     return row is not None and _matches(row, selector)
 
 
-def card(row: sqlite3.Row) -> Fields:
+def names_harness(selector: str, host: str) -> bool:
+    """Whether a selector could mean any conversation in this harness."""
+    return _words(selector.removeprefix("@")) == host
+
+
+def card(db: sqlite3.Connection, row: sqlite3.Row) -> Fields:
     """What tells two candidates apart. Never the session ID."""
     emoji = row["emoji"] or emblems.choose(row["name"])
     found = dict(id=row["id"], emoji=emoji, name=row["name"], harness=row["harness"])
     for key, column in (("task", "task"), ("where", "place"), ("role", "role")):
         if row[column]:
             found[key] = row[column]
-    return found
+    if held := claims.held(db, row["id"]):
+        found["claims"] = held
+    return dict(found, seen=row["seen"])
 
 
-def ambiguous(selector: str, rows: list[sqlite3.Row]) -> ChatError:
-    cards = [card(row) for row in rows]
-    listed = "; ".join(
-        " · ".join(str(value) for key, value in item.items() if key != "id") + f" ({item['id']})"
-        for item in cards
-    )
+def _told_apart(item: Fields, now: int) -> str:
+    known = ("name", "harness", "task", "where", "role")
+    parts = [f"{item['emoji']} " + " · ".join(str(item[key]) for key in known if key in item)]
+    if "claims" in item:
+        parts.append("has " + ", ".join(f"“{work}”" for work in item["claims"]))
+    age = span(now - item["seen"])
+    parts.append(f"active {age} ago" if age else "active now")
+    return " · ".join(parts) + f" ({item['id']})"
+
+
+def ambiguous(
+    db: sqlite3.Connection, selector: str, rows: list[sqlite3.Row], now: int
+) -> ChatError:
+    cards = [card(db, row) for row in rows]
+    listed = "; ".join(_told_apart(item, now) for item in cards)
     return ChatError(
         "ambiguous",
         f"More than one peer answers to {selector}: {listed}. Choose one by its ID.",

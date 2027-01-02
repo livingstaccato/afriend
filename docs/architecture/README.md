@@ -43,7 +43,9 @@ even if the original plan or diff has changed. Follow `events.jsonl` with
 
 A room belongs to a local OS account. A sender names a peer by selector, such
 as `@codex`, and the store finds the one membership it means or keeps the
-message until there is one. Parking grants the eventual recipient nothing.
+message until there is one. A session that has not joined hears once that a
+message waits for its harness, and receives it by opening its inbox. Parking
+grants the eventual recipient nothing.
 
 The three ways to learn of mail differ in cost. A chat command reports unread
 mail, and so does any other afriend command in a host that identifies its

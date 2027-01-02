@@ -364,6 +364,10 @@ def handle(ctx: Context) -> Fields:
         ctx.db.execute(
             "UPDATE members SET closed=?,binding=NULL WHERE id=?", (ctx.now, ctx.session)
         )
+        if ctx.binding:
+            from . import lobby
+
+            lobby.dismiss(ctx.db, ctx.binding, ctx.now)
     return member(ctx, ctx.session, key)
 
 
@@ -371,7 +375,7 @@ def named(ctx: Context, selector: str) -> list[str]:
     """Open peers answering to a selector. Refuses one that two of them share."""
     rows = selectors.matching(ctx.db, ctx.room, ctx.now, selector, ctx.session)
     if len(rows) > 1:
-        raise selectors.ambiguous(selector, rows)
+        raise selectors.ambiguous(ctx.db, selector, rows, ctx.now)
     return [str(row["id"]) for row in rows]
 
 

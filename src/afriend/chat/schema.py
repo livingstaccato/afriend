@@ -56,8 +56,8 @@ MESSAGES = (
         sender TEXT, retry_key TEXT, signature TEXT, response TEXT, expires INTEGER,
         PRIMARY KEY(sender,retry_key))""",
 )
-# What hooks remember, each member's emoji and the work it took on. An older afriend ignores these tables and never fails on
-# them, so they are added to a store that lacks them and need no new version.
+# What hooks remember, each member's emoji and the work it took on. An older
+# afriend ignores these tables and never fails on them, so they are added to a store that lacks them and need no new version.
 # `kind` is read, held (a turn was kept open for it) or overdue (its sender was
 # told nobody answered).
 EXTRAS = (
@@ -76,6 +76,10 @@ EXTRAS = (
     """CREATE TABLE IF NOT EXISTS claims(
         id TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
         work TEXT NOT NULL, paths TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)""",
+    # What a conversation that is no member was told. See lobby for `event`.
+    """CREATE TABLE IF NOT EXISTS greeted(
+        binding TEXT NOT NULL, event INTEGER NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY(binding,event))""",
 )
 # Members with the emoji each is shown with. Reads like the table itself.
 PEOPLE = "(SELECT p.*,(SELECT emoji FROM emblems WHERE member=p.id) AS emoji FROM members p)"
@@ -84,7 +88,7 @@ PEOPLE = "(SELECT p.*,(SELECT emoji FROM emblems WHERE member=p.id) AS emoji FRO
 def stand_in(db: sqlite3.Connection) -> None:
     """Let a read-only connection read a store no newer afriend has written to."""
     found = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
-    if {"marks", "pace", "emblems", "claims"} <= found or "members" not in found:
+    if {"marks", "pace", "emblems", "claims", "greeted"} <= found or "members" not in found:
         return
     for statement in EXTRAS:
         if statement.startswith("CREATE TABLE"):

@@ -286,6 +286,8 @@ def test_dispatch_runs_opencode_against_a_server_it_started(tmp_path, monkeypatc
     )
     assert outcome.exit_code == 0, (outcome.failure_reason, outcome.stderr)
     reply = json.loads(outcome.stdout)
+    # What keeps the chat hooks of the user's own settings out of a reviewer.
+    assert reply["friend"] == "1"
     # The client reached the server afriend started, with the password
     # afriend gave both of them.
     assert reply["auth"] is True

@@ -106,7 +106,7 @@ rectangle CHAT [
 ----
 <#F1F8F8,#C5D8DD>|= module |= role |
 | chat/service · chat/store · chat/schema | one operation per transaction, local SQLite |
-| chat/hostid · chat/rooms | detected identity, membership |
+| chat/hostid · chat/rooms · chat/lobby | detected identity, membership, newcomers |
 | chat/names · chat/emblems | names and their emoji |
 | chat/selectors · chat/messages · chat/parked | addressing, inboxes, mail awaiting a peer |
 | chat/ambient · chat/attention | unread reports, what to announce and when |

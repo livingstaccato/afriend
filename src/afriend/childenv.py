@@ -31,6 +31,10 @@ import sys
 
 from .secureio import secure_mkdir
 
+# Set for every friend afriend starts, so the chat hooks a host loads from the
+# user's own settings stay silent in a reviewer.
+FRIEND_MARK = "AFRIEND_FRIEND"
+
 # Variables any process needs to start and behave sanely. None of these
 # carries a credential; each was included because dropping it changes
 # behaviour rather than exposure.

@@ -8,7 +8,7 @@ export default function (pi: any) {
   })
   const note = (content: string) => ({ customType: "afriend", content, display: true })
   const look = (ctx: any, moment: "prompt" | "step" | "stop") =>
-    unread("pi", ctx.sessionManager.getSessionId(), moment)
+    unread("pi", ctx.sessionManager.getSessionId(), moment, { cwd: ctx.cwd })
   pi.on("before_agent_start", async (_event: any, ctx: any) => {
     const line = await look(ctx, "prompt")
     if (line) return { message: note(line) }

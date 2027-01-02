@@ -135,7 +135,7 @@ class LocalChat:
         if not self.state_home.is_absolute():
             raise ChatError("storage", "Chat requires an absolute state directory.")
         if operation == "notice":
-            return self._notice(binding, now, fields.get("event", "prompt"))
+            return self._notice(binding, host, cwd, now, fields.get("event", "prompt"))
         if operation == "join":
             result = self._join(fields, cwd, now, binding, host)
             if "expect" in fields:
@@ -258,10 +258,14 @@ class LocalChat:
             )
             return str(rooms.join(ctx, scope)["session"]), True
 
-    def _notice(self, binding: str | None, now: int | None, event: str) -> Fields:
-        """One line for a host to show, and nothing for a conversation that never joined."""
+    def _notice(
+        self, binding: str | None, host: str | None, cwd: Path, now: int | None, event: str
+    ) -> Fields:
+        """One line for a host to show. Most of the time there is none."""
         if binding is None:
             return {"line": ""}
+        if self._bound(binding, now) is None:
+            return {"line": self._greeting(binding, host, cwd, now) if event == "prompt" else ""}
         with transaction(self.state_home) as db:
             current = int(time.time()) if now is None else now
             handle = rooms.bound_session(db, binding, current)
@@ -270,6 +274,20 @@ class LocalChat:
             sid, room = rooms.check_session(db, handle, current)
             parked.settle(db, room, current)
             return {"line": attention.notice(db, sid, room, current, event)}
+
+    def _greeting(self, binding: str, host: str | None, cwd: Path, now: int | None) -> str:
+        """What a conversation that never joined may know of the room it is next to."""
+        from . import lobby
+
+        if host is None:
+            return ""
+        try:
+            scope = rooms.scope(cwd, {})
+        except ChatError:
+            return ""
+        with transaction(self.state_home) as db:
+            current = int(time.time()) if now is None else now
+            return lobby.greet(db, scope, binding, host, current)
 
     def _await_peers(
         self, handle: str, selector: str | None, seconds: int, cwd: Path, now: int | None

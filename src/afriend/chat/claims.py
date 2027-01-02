@@ -88,6 +88,15 @@ def _view(row: sqlite3.Row, now: int, me: str) -> Fields:
     )
 
 
+def held(db: sqlite3.Connection, member: str) -> list[str]:
+    """The latest work a member still holds, to tell what it is doing."""
+    rows = db.execute(
+        "SELECT work FROM claims WHERE member=? AND state='open' ORDER BY rowid DESC LIMIT 3",
+        (member,),
+    )
+    return [str(row["work"]) for row in rows]
+
+
 def _rows(ctx: Context) -> list[sqlite3.Row]:
     """Claims still held by someone in the room, and work finished recently.
 

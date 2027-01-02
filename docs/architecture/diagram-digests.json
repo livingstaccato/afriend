@@ -1,8 +1,8 @@
 {
   "chat-delivery": {
-    "png_sha256": "379cba3da8202a9e95b0a8ba0edca582b2081976ade23b856188cec460827dc4",
-    "puml_sha256": "554f915971d2da9fdbc913eb525121eb851e7cef8c0d280c5f5b8f54744f0391",
-    "svg_sha256": "3bdbb88a59ab3802fe36300746c2ceb4c997d5f958df1d1c938886ce9df47e95"
+    "png_sha256": "5714c1277de09f5d655bc54962647a9fc5cab33feb3a077feb097292f7de6bcb",
+    "puml_sha256": "2cbcd0c894640b89852cb85b2b31b7ef3b8c4216d471b5369dcfa2633cb2b1bf",
+    "svg_sha256": "acd864520a4bac525b1f55bacd121297fa9bf2e7c677ffa9e3306720d2ef475c"
   },
   "claim-lifecycle": {
     "png_sha256": "8220a5c50ea692df76073a98ada24221206d94682bf285b9c0ae2dda9efaed0e",
@@ -10,9 +10,9 @@
     "svg_sha256": "86fb94295d7af8800d4362da8eb34aa83937892cdc3b2c46e02f4dd4f92baeb6"
   },
   "components": {
-    "png_sha256": "16bd0abd2e14df653203cf01412b3c14530887dad001b8c494f5067823a040bd",
-    "puml_sha256": "e07c1575e5a3c82128f065aa58b842df2130bcb88bd7e7f78f8acb99340e6bf1",
-    "svg_sha256": "9d9565721fcefd761c88d07cbdc3945925e352aca1d7343f9047c5dff2fced2a"
+    "png_sha256": "b5755516267e86a3ced02706ec0ee59a6562e24ab13e85f8d1404fabb543386f",
+    "puml_sha256": "6bd8ddb1ef4628a5fd77bcd373de34e62c003ee46be57476fb20dc1f43d90451",
+    "svg_sha256": "f9a256df7d2cfad3be3c814e01097d45b95f96ef3e2cf0217bbe656d366a599c"
   },
   "crossexam-states": {
     "png_sha256": "e240eae8bbfdd8ed4e2b4663ce63eb883a67c4289b12727c6cd23ca9a483bc10",

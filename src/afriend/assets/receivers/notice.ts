@@ -5,7 +5,8 @@ const executable = __AFRIEND_EXECUTABLE__
 
 // One line about new mail, or nothing. afriend decides what is new, so this
 // stays silent without news and after any failure: chat must not break a turn.
-function unread(host: string, session: unknown, moment: "prompt" | "step" | "stop") {
+function unread(host: string, session: unknown, moment: "prompt" | "step" | "stop",
+  about: { cwd?: string, child?: boolean } = {}) {
   return new Promise<string>((resolve) => {
     try {
       const child = execFile(executable, ["chat", "notice", "--hook", host], { timeout: 5000 },
@@ -18,7 +19,7 @@ function unread(host: string, session: unknown, moment: "prompt" | "step" | "sto
           }
         })
       child.stdin?.on("error", () => {})
-      child.stdin?.end(JSON.stringify({ hook_event_name: moment, session_id: session }))
+      child.stdin?.end(JSON.stringify({ hook_event_name: moment, session_id: session, ...about }))
     } catch {
       resolve("")
     }

@@ -44,7 +44,9 @@ alt One open peer answers to it
   DB --> A : Their unread count and last read
 else Nobody does yet
   DB -> DB : Park it with the message
-  B -> DB : Join, with a detected harness
+  B -> DB : Look in at a prompt, without joining
+  DB --> B : Say once that a message waits for its harness
+  B -> DB : Open the inbox, which joins
   DB -> DB : Move it to the only peer who matches
 else Several do
   DB --> A : Refuse, and list the candidates
