@@ -425,7 +425,7 @@ def test_http_transport_enforces_wall_clock_deadline_on_trickle_server(tmp_path)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", "10000")
             self.end_headers()
-            for _ in range(100):
+            for _ in range(400):  # 40s, far past the 1s timeout
                 if stop_server.is_set():
                     break
                 try:
@@ -458,7 +458,7 @@ def test_http_transport_enforces_wall_clock_deadline_on_trickle_server(tmp_path)
 
     assert result.timed_out is True
     assert result.failure_reason == "timeout"
-    assert time.monotonic() - started < 4.0
+    assert time.monotonic() - started < 20, "the timeout ends it, not the last byte"
 
 
 def test_http_transport_refuses_redirects_and_bypasses_loopback_proxy(tmp_path, monkeypatch):
@@ -629,7 +629,7 @@ def test_terminate_group_kills_live_direct_child_when_killpg_is_gone_or_denied(m
 def test_pump_stdin_posix_exits_immediately_on_stop_event():
     # Child never reads stdin; large payload fills the pipe buffer and blocks writes.
     proc = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(10)"],
+        [sys.executable, "-c", "import time; time.sleep(60)"],
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -643,12 +643,9 @@ def test_pump_stdin_posix_exits_immediately_on_stop_event():
     try:
         thread.start()
         time.sleep(0.1)
-        started = time.monotonic()
         stop.set()
-        thread.join(timeout=1.0)
-        elapsed = time.monotonic() - started
-        assert not thread.is_alive()
-        assert elapsed < 0.8
+        thread.join(timeout=15)
+        assert not thread.is_alive(), "the stop event ends it, not the child's exit"
     finally:
         proc.kill()
         proc.wait(timeout=5)

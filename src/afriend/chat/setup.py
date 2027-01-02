@@ -205,8 +205,8 @@ def _plugins(hosts: list[str]) -> dict[str, str]:
             "unavailable" if h.problem else "update plugin" if skillsync.behind([h]) else "plugin"
         )
         for h in statuses
-        # A disabled Antigravity plugin supplies no chat skill.
-        if h.problem or (h.installed and not h.facts.get("disabled"))
+        # A disabled or half-copied Antigravity plugin supplies no chat skill.
+        if h.problem or (h.installed and not h.facts.get("no_chat"))
     }
 
 

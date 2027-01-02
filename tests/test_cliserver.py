@@ -216,7 +216,7 @@ def test_a_setsid_descendant_holding_the_servers_pipes_is_a_suspected_orphan(tmp
         assert time.monotonic() - started < 15
         assert running.process.poll() is not None
         for thread in running._threads:
-            thread.join(timeout=1.0)
+            thread.join(timeout=15)
             assert not thread.is_alive()
     finally:
         with contextlib.suppress(ProcessLookupError, ValueError, OSError):

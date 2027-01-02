@@ -34,8 +34,9 @@ substitute: it controls writes, not filesystem reads, and does not replace OS
 read confinement. An adapter may declare one and still require OS confinement
 -- agy declares `readonly = true` and is refused by this path, because the
 sandbox is what provides its write protection. `--allow-unsandboxed-friend` is explicit risk acceptance, not a
-normal fix, and lets the affected provider run without OS confinement with
-same-user filesystem read access. It never weakens the provider to do so: a
+normal fix. It lets every friend in the run that needs the sandbox go without:
+each gets same-user filesystem read access and can connect to any address and
+port, including local services and cloud metadata. It never weakens the provider to do so: a
 flag justified only by the outer policy is dropped rather than passed, and
 where the sandbox WAS the write protection the run records
 `write_protected: false` and names the friend in a downgrade.

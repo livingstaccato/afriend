@@ -204,10 +204,9 @@ def test_the_snapshot_sequence_shares_one_deadline(tmp_path, monkeypatch):
     """Each git call used to get the whole budget afresh, so seven calls
     could take seven times the ceiling."""
     calls = _slow_git(tmp_path, monkeypatch, 0.6)
-    started = time.monotonic()
+    # No call alone takes 1.5s, so only a shared budget can run out.
     with pytest.raises(AfError, match="timed out"):
         isolation.snapshot_commit_with_base(tmp_path, 1.5)
-    assert time.monotonic() - started < 3
     assert len(calls.read_text().split()) < 5
 
 

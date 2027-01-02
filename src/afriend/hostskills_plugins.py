@@ -58,7 +58,7 @@ from .hostskills import (
     run_json,
     same_path,
 )
-from .pluginpayload import CODEX_MARKETPLACE, MARKETPLACE_NAME, PLUGIN_NAME
+from .pluginpayload import CODEX_MARKETPLACE, MARKETPLACE_NAME, PLUGIN_NAME, SKILL_NAMES
 
 PLUGIN_ID = f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"
 # Scopes `claude plugin update` can reach from any directory. A project or
@@ -438,7 +438,10 @@ class AgyHost:
                 executable=executable,
                 facts={"occupied": any(root.iterdir())},
             )
-        linked, source = root.is_symlink(), str(root.resolve())
+        # A link at a parent counts too: agy refuses only one at the plugin
+        # itself. `~/.gemini` or the home being a link is fine.
+        source = str(root.resolve())
+        linked = Path(source) != config.resolve() / "plugins" / PLUGIN_NAME
         if linked:
             kind = classify(source, ctx.payload)
         elif (root / ".git").exists():
@@ -447,8 +450,11 @@ class AgyHost:
             kind = "checkout"
         else:
             kind, source = "copy", str(root)
+        missing = [n for n in SKILL_NAMES if not (root / "skills" / n / "SKILL.md").is_file()]
+        version = manifest_version(root) or _text(_agy_manifest(root).get("version"))
         install = Install(
-            version=manifest_version(root) or _text(_agy_manifest(root).get("version")),
+            # A copy cut off part way is no version, whatever its manifest says.
+            version=None if missing else version,
             kind=kind,
             source=source,
             ident=str(root),
@@ -458,7 +464,7 @@ class AgyHost:
             self.label,
             (install,),
             executable=executable,
-            facts={"linked": linked, "disabled": _agy_disabled(config)},
+            facts={"linked": linked, "no_chat": "chat" in missing or _agy_disabled(config)},
         )
 
     def _reinstall(self, status: HostStatus, ctx: Context) -> HostPlan:
@@ -506,10 +512,11 @@ def _text(value: Any) -> str | None:
 
 
 def _agy_plugin_name(root: Path) -> str | None:
+    """Who the folder belongs to; None when its own manifest cannot say."""
+    if (root / "plugin.json").exists():
+        return _text(_agy_manifest(root).get("name"))
     source = read_json_file(root / ".claude-plugin" / "plugin.json")
-    return _text(_agy_manifest(root).get("name")) or (
-        _text(source.get("name")) if isinstance(source, dict) else None
-    )
+    return _text(source.get("name")) if isinstance(source, dict) else None
 
 
 def _agy_disabled(config: Path) -> bool:

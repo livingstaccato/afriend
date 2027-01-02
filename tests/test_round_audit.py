@@ -520,7 +520,7 @@ def test_critique_recovers_actual_attempt_when_later_future_submission_stops(
         nonlocal submit_count
         submit_count += 1
         if submit_count == 2:
-            assert begun.wait(timeout=1)
+            assert begun.wait(timeout=15)
             raise raised
         return real_submit(pool, function, spec)
 

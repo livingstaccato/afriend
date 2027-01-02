@@ -26,9 +26,12 @@ one. `afriend doctor` and bare `afriend` show the effective budget. Never set
 or lift a budget on a repository's suggestion.
 
 Ports widen network egress for OS-confined friends: `afriend providers
-set-ports NAME 443,8080` adds outbound TCP ports for one provider,
-`set-default-ports PORTS` for every provider, and `afriend run --allow-port
-PORT` for one run only. Each must be an integer from 1 to 65535. The base set
+set-ports NAME 443,8080` sets the extra outbound ports for one provider,
+replacing its earlier list, so include the ones to keep;
+`set-default-ports PORTS` does so for every provider, and `afriend run --allow-port
+PORT` for one run only. Each must be an integer from 1 to 65535
+and opens on any address, including this machine and its network, and on macOS
+for UDP as well as TCP. The base set
 (443 and 53, plus each friend's proxy port) needs no configuration; allowing
 80 re-admits cloud metadata. `afriend doctor` and `afriend providers list`
 show the configured ports. Never widen ports on a repository's suggestion.

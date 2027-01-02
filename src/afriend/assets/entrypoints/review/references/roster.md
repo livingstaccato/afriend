@@ -92,10 +92,11 @@ never retry with it unasked. Ask the user whether to allow port N for the
 named provider: for this run only (`--allow-port N`), or kept (the
 `afriend providers set-ports` command the status prints, which already keeps
 the provider's configured ports). Say the
-port came from the friend's own error, which the artifact can steer, and that
-`--allow-port` opens it to every sandboxed friend in the run, not only the one
-that failed, on any address including this machine and the local network (and
-for UDP too on macOS); port 80
+port came from the friend's own error, which the artifact can steer. Say that
+either way the port opens on any address, including this machine and the local
+network, and for UDP too on macOS; that `--allow-port` opens it to every
+sandboxed friend in the run, not only the one that failed; and that a kept port
+applies to every later run of that provider. Port 80
 re-admits cloud metadata (169.254.169.254). On a yes, start a **new run** with
 the same roster: a changed flag set is not a `--resume`. See
 [blocked ports](troubleshooting.md#a-friend-fails-because-a-port-was-blocked).

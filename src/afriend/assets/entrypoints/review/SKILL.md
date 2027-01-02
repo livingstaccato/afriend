@@ -211,10 +211,11 @@ before you suggest a replacement. These rules always hold:
   already authorized replacement, or name a feasible one and ask.
 - If a status says `network: a connection to port N was blocked by the egress
   policy`, never add the port yourself and never retry with it unasked. Ask
-  whether to allow port N: for this run, where `--allow-port N` opens it to
-  every sandboxed friend, on any address including this machine and its network, or kept for that provider, using the
-  `afriend providers set-ports` command the status prints. That command replaces
-  the list, so one you write yourself can drop ports. Say the port came
+  whether to allow port N. Either way it opens on any address, including this
+  machine and its network, and on macOS for UDP too. `--allow-port N` opens it
+  to every sandboxed friend for this run. The `afriend providers set-ports`
+  command the status prints opens it to that provider in every later run; it
+  replaces the list, so one you write yourself can drop ports. Say the port came
   from the friend's own error, which the artifact can steer, and that port 80
   re-admits cloud metadata (169.254.169.254).
 - A changed roster or flag starts a **new run**, not `--resume`. Keep the failed
@@ -352,9 +353,11 @@ one. These rules always hold:
   failing twice, is not a clean bill of health.
 - A friend `refused: ... no OS sandbox` is a security refusal, not a bug. Prefer
   making `sandbox-exec` or `bwrap` available. `--allow-unsandboxed-friend` is the
-  user's explicit risk acceptance: the friend can then read any file the user
-  can, and one whose write protection is the sandbox, such as `agy`, can also
-  write. Say both before asking. A read-only mode does not replace OS read confinement.
+  user's explicit risk acceptance. Say all of this before asking: it covers every
+  friend in the run that needs the sandbox; each can read any file the user can
+  and connect to any address and port, including local services and cloud
+  metadata; and one whose write protection is the sandbox, such as `agy`, can
+  also write. A read-only mode does not replace OS read confinement.
 - Merge findings that describe one defect in different words. The runner
   deliberately does not.
 - `deadlocked` is a result. Present what each side argued and what would settle

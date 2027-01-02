@@ -35,6 +35,7 @@ from .hostskills import (
     foreign_message,
     manifest_version,
     read_json_file,
+    resolved,
     same_path,
 )
 from .kimihome import source_home as kimi_home
@@ -394,10 +395,13 @@ class SkillDirHost:
         """Put back the skill folders an update that was cut off removed;
         a path something else now occupies is left alone."""
         steps = []
+        homes = {resolved(directory) for directory in self._dirs(ctx.environ)}
         for install in record.get("installs", []):
             entry = Path(str(install.get("ident") or ""))
             if not install.get("ident") or entry.is_symlink() or entry.exists():
                 continue
+            if resolved(entry.parent) not in homes:
+                continue  # a link on the way there now leads somewhere else
             steps.append(self._step(entry, ctx, copy=install.get("kind") == "copy"))
         return HostPlan(tuple(steps), restart=self._restart)
 

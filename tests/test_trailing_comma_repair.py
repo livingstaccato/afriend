@@ -54,9 +54,9 @@ def test_an_unterminated_comma_run_stays_linear():
 
     def elapsed(n: int) -> float:
         text = "," * n
-        start = time.perf_counter()
+        start = time.process_time()
         drop_trailing_commas(text)
-        return time.perf_counter() - start
+        return time.process_time() - start
 
     elapsed(20_000)  # warm up, so the first call's import cost is not measured
     small = elapsed(50_000)
@@ -66,9 +66,9 @@ def test_an_unterminated_comma_run_stays_linear():
 
 
 def test_a_huge_unterminated_run_finishes_promptly():
-    start = time.perf_counter()
+    start = time.process_time()
     drop_trailing_commas("," * 200_000)
-    assert time.perf_counter() - start < 1.0
+    assert time.process_time() - start < 1.0
 
 
 def test_repair_does_not_amplify_a_large_capture(tmp_path):
@@ -87,9 +87,9 @@ def test_repair_does_not_amplify_a_large_capture(tmp_path):
 
     text = "x" * (8 * 1024 * 1024)
     tracemalloc.start()
-    started = time.perf_counter()
+    started = time.process_time()
     assert drop_trailing_commas(text) == text
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     # Was ~15s and ~77MiB at this size before the rewrite.
@@ -105,6 +105,6 @@ def test_well_formed_output_takes_the_fast_path():
     import time
 
     text = json.dumps({"findings": [{"claim": "c", "evidence": "e"} for _ in range(20000)]})
-    started = time.perf_counter()
+    started = time.process_time()
     assert drop_trailing_commas(text) == text
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 0.5

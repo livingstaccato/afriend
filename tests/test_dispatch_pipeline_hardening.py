@@ -49,10 +49,10 @@ SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "afriend"
 
 
 def test_ansi_escape_regex_is_linear_on_unclosed_osc_sequences():
-    hostile = "\x1b]" * 5000 + "tail"
-    start = time.monotonic()
+    hostile = "\x1b]" * 50_000 + "tail"
+    start = time.process_time()  # the work, not waits for a busy machine
     cleaned = dispatch.sanitize_display(hostile)
-    elapsed = time.monotonic() - start
+    elapsed = time.process_time() - start
     assert elapsed < 1.0
     assert "tail" in cleaned
 

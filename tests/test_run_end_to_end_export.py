@@ -183,9 +183,9 @@ def test_export_is_fast(run_dir: Path, tmp_path: Path, capsys: pytest.CaptureFix
     # In-process, so the budget measures export itself. Timing a fresh
     # interpreter as well failed on slow CI runners (1.56s on macOS Intel)
     # while export took a fraction of that.
-    started = time.perf_counter()
+    started = time.process_time()
     code = cli.main(["export", str(big), "--out", str(big.parent)])
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
     assert code == 0
     assert len(json.loads(capsys.readouterr().out)["findings"]) == 300
     assert elapsed < 1.0, elapsed

@@ -191,6 +191,14 @@ def is_under(path: str | Path, root: Path) -> bool:
     return any(c == r or r in c.parents for c in candidates for r in roots)
 
 
+def resolved(path: Path) -> Path:
+    """`path` with links followed, or as given where that fails (a loop)."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path
+
+
 def same_path(left: str | Path, right: Path) -> bool:
     return _absolute(left) == _absolute(right)
 

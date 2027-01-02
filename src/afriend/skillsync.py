@@ -37,6 +37,7 @@ from .hostskills import (
     Step,
     is_behind,
     matches,
+    resolved,
     run_cli,
     tail,
 )
@@ -117,7 +118,11 @@ def behind_line(found: Sequence[dict[str, Any]], cli: str = __version__) -> str 
         )
     )
     line = f"skills: {hosts} behind afriend {cli}; run `afriend skills update`"
-    foreign = {item["host"] for item in found if item["kind"] not in ("managed", "copy")}
+    foreign = {
+        item["host"]
+        for item in found
+        if item["kind"] != "copy" and (item["kind"] != "managed" or item["host"] == "agy")
+    }
     if foreign - {"agy"}:
         line += " (add --migrate for hosts loading from a checkout)"
     if "agy" in foreign:  # the update skips it, with or without --migrate
@@ -208,7 +213,7 @@ def _versions(status: HostStatus) -> list[str]:
 
 
 def _pending_file(ctx: Context, host: Host) -> Path:
-    homes = "\0".join(str(path.resolve()) for path in host.homes(ctx.environ))
+    homes = "\0".join(str(resolved(path)) for path in host.homes(ctx.environ))
     key = hashlib.sha256(homes.encode("utf-8", "surrogateescape")).hexdigest()[:12]
     return ctx.payload.root / "pending" / f"{host.name}-{key}.json"
 
@@ -257,7 +262,9 @@ def _plan(
     if record is None or repair is None:
         return None, status.note or "afriend not found"
     plan: HostPlan = repair(status, ctx, record)
-    note = "an earlier `afriend skills update` stopped part way here; reinstalling afriend"
+    note = "an earlier `afriend skills update` stopped part way here"
+    if plan.skip is None:
+        note += "; reinstalling afriend"
     return replace(plan, notes=(note, *plan.notes)), None
 
 
@@ -281,6 +288,8 @@ def _outcome(
         return entry | {"outcome": "not installed", "message": absent}
     entry["notes"] = list(plan.notes)
     if plan.skip is not None:
+        if status.installed and not dry_run:
+            _clear_pending(ctx, host)
         return entry | {"outcome": "skipped", "message": plan.skip}
     if plan.steps and not dry_run:
         _mark_pending(ctx, host, status)
@@ -352,7 +361,9 @@ def update(
         statuses = probe_all(hosts, ctx)
         state = _payload_state(payload, dry_run)
         results = [
-            _outcome(host, status, ctx, dry_run, migrate)
+            # Looked at again just before a change: the hosts before it can take
+            # minutes, and what is there may no longer be afriend's to replace.
+            _outcome(host, status if dry_run else _probe(host, ctx), ctx, dry_run, migrate)
             for host, status in zip(hosts, statuses, strict=True)
         ]
     return {

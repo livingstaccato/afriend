@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+No breaking changes.
+
+### Skills
+
+- **A linked `plugins` folder is safe.** When Antigravity's whole plugins folder
+  was a link, for example into a checkout, `afriend skills update` took afriend
+  there for a plain copy and asked Antigravity to replace it. It is now left
+  alone. Each host is also checked again just before its own update.
+- A half-copied Antigravity plugin shows as an unknown version and is replaced
+  by the next update. Chat setup does not count it.
+- An Antigravity folder with a broken `plugin.json` is not treated as afriend's.
+- Skill folders are not put back through a link that now points elsewhere, and a
+  looping link in one host no longer stops the update of the others.
+- **Approval wording states the whole grant.** Running a friend without the
+  sandbox also lifts its network limits and covers every friend that needs the
+  sandbox. An allowed port opens on any address, kept or not.
+
 ## 0.20.2
 
 No breaking changes.

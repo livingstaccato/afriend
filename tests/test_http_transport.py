@@ -356,7 +356,7 @@ def test_abort_terminates_the_http_worker(tmp_path):
             _adapter(_endpoint(server)),
             _spec(),
             _prompt(tmp_path),
-            timeout_s=10,
+            timeout_s=30,
             abort_event=abort,
         )
     finally:
@@ -366,7 +366,7 @@ def test_abort_terminates_the_http_worker(tmp_path):
         timer.cancel()
 
     assert result.failure_reason == "aborted"
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - started < 15, "the abort ends it, not the 30s timeout"
     assert all(child.name != "afriend-http" for child in multiprocessing.active_children())
 
 

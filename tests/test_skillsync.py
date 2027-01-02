@@ -919,3 +919,113 @@ def test_chat_setup_does_not_count_a_disabled_antigravity_plugin(hosts):
     config = Path.home() / ".gemini/config/config.json"
     config.write_text('{"plugins": {"afriend": {"enabled": false}}}')
     assert setup._plugins(["agy"]) == {}
+
+
+@pytest.mark.posix_only(reason="symlinked plugins folder")
+def test_an_antigravity_plugins_folder_linked_to_a_checkout_is_never_replaced(hosts):
+    """agy refuses only a link at the plugin itself, not at a parent of it."""
+    plugins = fake_hosts.checkout(hosts.root / "repo", "0.13.0")
+    (plugins / "afriend" / "unpushed").write_text("work")
+    _agy_root().parent.parent.mkdir(parents=True)
+    _agy_root().parent.symlink_to(plugins)
+    agy = _agy(migrate=True)
+    assert agy["outcome"] == "skipped" and "links to" in agy["message"]
+    assert (_agy_root() / "unpushed").read_text() == "work" and hosts.mutations() == []
+
+
+@pytest.mark.posix_only(reason="symlinked .gemini")
+def test_a_linked_gemini_home_is_still_updated(hosts):
+    real = hosts.root / "gemini-elsewhere"
+    real.mkdir()
+    (Path.home() / ".gemini").symlink_to(real)
+    _agy_install(hosts)
+    assert _agy()["outcome"] == "updated"
+
+
+def test_a_broken_manifest_is_not_outvoted_by_an_older_one(hosts):
+    root = _agy_install(hosts)
+    (root / "plugin.json").write_text("{broken")
+    assert _agy()["outcome"] == "not installed" and hosts.mutations() == []
+
+
+def test_a_half_copied_antigravity_plugin_is_reported_and_replaced(hosts):
+    from afriend.chat import setup
+
+    root = _agy_install(hosts, __version__)
+    shutil.rmtree(root / "skills" / "chat")
+    _, statuses = skillsync.survey(_env())
+    assert [(f["host"], f["version"]) for f in skillsync.behind(statuses)] == [("agy", None)]
+    assert setup._plugins(["agy"]) == {}, "it supplies no chat skill"
+    assert _agy()["outcome"] == "updated" and (root / "skills/chat/SKILL.md").is_file()
+
+
+@pytest.mark.posix_only(reason="symlinked plugin folder")
+def test_a_link_into_afriends_own_data_gets_advice_that_works(hosts):
+    version = _payload().root / "versions" / "0.13.0-old"
+    fake_hosts.agy_convert(
+        fake_hosts.checkout(hosts.root / "repo", "0.13.0") / "afriend", version / "afriend"
+    )
+    _agy_root().parent.mkdir(parents=True)
+    _agy_root().symlink_to(version / "afriend")
+    _, statuses = skillsync.survey(_env())
+    assert "move Antigravity's" in skillsync.behind_line(skillsync.behind(statuses))
+
+
+def test_a_folder_that_changed_after_the_first_look_is_looked_at_again(hosts, monkeypatch):
+    """Other hosts' steps can take minutes; the user may act meanwhile."""
+    root = _agy_install(hosts)
+    hosts_before = [h for h in skillsync.HOSTS if h.name != "agy"]
+    real = skillsync._outcome
+
+    def outcome(host, *args, **kwargs):
+        if host is hosts_before[0]:
+            (root / ".git").mkdir()
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(skillsync, "_outcome", outcome)
+    agy = _agy()
+    assert agy["outcome"] == "skipped" and "checkout" in agy["message"]
+    assert (root / ".git").is_dir()
+
+
+def test_a_record_ends_once_afriend_is_seen_installed_even_if_skipped(hosts):
+    pending = _cut_off_agy_update(hosts)
+    _agy_install(hosts, "0.12.0")
+    (_agy_root() / ".git").mkdir()
+    assert _agy()["outcome"] == "skipped" and not pending.exists()
+    shutil.rmtree(_agy_root())
+    assert _agy()["outcome"] == "not installed", "removed by the user since"
+
+
+@pytest.mark.posix_only(reason="symlink loop")
+def test_a_looping_link_in_one_host_does_not_stop_the_others(hosts, monkeypatch):
+    _agy_install(hosts)
+    loop = hosts.root / "loop"
+    loop.symlink_to(loop)
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(loop))
+    original = Path.resolve
+
+    def resolve(self, strict=False):  # what Python 3.11 and 3.12 do
+        if str(self).startswith(str(loop)):
+            raise RuntimeError("Symlink loop")
+        return original(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    assert _agy()["outcome"] == "updated"
+
+
+@pytest.mark.posix_only(reason="symlinked agent directory")
+def test_skill_folders_are_not_put_back_through_a_link_pointed_elsewhere(hosts, monkeypatch):
+    first, second, link = (hosts.root / n for n in ("first", "second", "agent"))
+    (first / "skills").mkdir(parents=True)
+    (second / "skills").mkdir(parents=True)
+    link.symlink_to(first)
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(first))
+    pending = _pending("pi")
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    record = {"host": "pi", "installs": [{"ident": str(link / "skills/chat"), "kind": "copy"}]}
+    pending.write_text(json.dumps(record))
+    link.unlink()
+    link.symlink_to(second)
+    skillsync.update(_env(), dry_run=False, migrate=False)
+    assert list((second / "skills").iterdir()) == []
