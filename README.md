@@ -58,8 +58,10 @@ in a second terminal.
 **From inside an agent.** [Add the skills](docs/installation-troubleshooting.md#add-the-skills-to-a-host)
 once, then type `/afriend:review docs/my-plan.md` in Claude Code,
 `$afriend:review docs/my-plan.md` in Codex, or just ask: "afriend this plan".
-Your agent says what it will send and to whom, then waits for your go-ahead
-before inviting anyone to the table.
+In Antigravity, ask the same way. Your agent says what it will send and to
+whom, then waits for your go-ahead before inviting anyone to the table. After
+you upgrade `afriend`, run `afriend skills update` to refresh the skills in
+every agent that has them.
 
 ## Pick how hard to push
 

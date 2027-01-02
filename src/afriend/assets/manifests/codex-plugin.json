@@ -1,6 +1,6 @@
 {
   "name": "afriend",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "description": "Chat with open sessions and cross-examine artifacts with agent CLIs. Peer feedback and host self-review are advisory.",
   "author": {
     "name": "Tim Perkins",
