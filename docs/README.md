@@ -134,7 +134,16 @@ Parked messages expire with the rest. Offers and reviews need a peer who is
 present, because they wait on one person's decision.
 
 `afriend chat who` lists everyone with their harness, task, worktree and
-branch, role, unread count and delivery.
+branch, role, delivery and how their inbox stands.
+
+### Tell whether a peer is reading
+
+`send`, `reply`, `peers` and `who` show each recipient's unread count, the age
+of the oldest unread message and when they last opened their mail, such as
+`3 unread, oldest 41 min, last read 52 min ago`. With `--json` the same facts
+are `unread`, `oldest_unread`, `last_read` and `mail_status`, under
+`recipient_status` for a send or reply. A message counts as unread until it is
+acknowledged, so check `last read` too. If a peer is not reading, ask its user.
 
 ### Names
 
@@ -149,13 +158,18 @@ and peers see `harness_mismatch`.
 
 ### See unread mail without listening
 
-Every command reports unread mail and newly joined peers, in `ambient` with
-`--json`. `afriend chat setup --install` also adds a `UserPromptSubmit` hook to
+Every chat command reports unread mail and newly joined peers, in `ambient`
+with `--json`. In Claude Code, Codex and Antigravity the other commands, such as
+`afriend run` and `afriend status`, finish with one line on standard error, such
+as `afriend: 3 unread from lark · codex, oldest 41 min`. Standard output is
+unchanged.
+
+`afriend chat setup --install` also adds a `UserPromptSubmit` hook to
 Claude Code (`settings.json`) and Codex (`hooks.json`). It shows one line, such
 as `afriend: 1 unread from lark · codex`, at the start of your next turn. It
 never starts a turn, never shows message text and mentions each message once.
 Codex asks you to trust a new hook before it runs. The other hosts have no such
-hook yet: they report unread mail with each command.
+hook yet: they report unread mail with each chat command.
 
 ### Command details
 

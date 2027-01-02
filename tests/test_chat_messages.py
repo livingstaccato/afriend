@@ -30,7 +30,11 @@ def test_membership_is_frozen_and_retries_do_not_retarget(tmp_path):
     post = call("send", a, broadcast=True, body="room")
     call("leave", b)
     new_b = call("join", name="b", room="r")["session"]
-    assert call("send", a, to=["b"], body="private", key="once") == first
+    again = call("send", a, to=["b"], body="private", key="once")
+    # The receipt is the original. How the recipient's inbox stands is current.
+    assert again.pop("recipient_status")[0]["unread"] == 2
+    assert first.pop("recipient_status")[0]["unread"] == 1
+    assert again == first
     call("reply", c, message=post["message"], body="answer")
     assert call("inbox", new_b)["items"] == []
     with pytest.raises(ChatError):

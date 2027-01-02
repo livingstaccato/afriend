@@ -190,6 +190,10 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
             screen.field("Parked for", hold["selector"])
         if data.get("parked"):
             screen.note("It reaches the first single peer who answers to that selector.")
+        for peer in data.get("recipient_status", ()):
+            if peer["unread"] > 1:
+                # More than the message just sent: earlier mail is waiting too.
+                screen.note(f"{peer['display']}: {peer['mail_status']}")
         _ids(screen, data)
     elif op == "ack":
         screen.title("Receipt acknowledged")
@@ -228,7 +232,9 @@ def display_ambient(op: str, ambient: Fields) -> None:
         screen.note("Joined this room as " + _name(ambient["you"]))
     if ambient["unread"] and op != "inbox":
         who = ", ".join(_name(sender) for sender in ambient["unread_from"])
-        screen.note(f"{ambient['unread']} unread from {who}")
+        waited = int(time.time()) - ambient["oldest"]
+        oldest = f"  ·  oldest {_age(waited)}" if waited >= 60 else ""
+        screen.note(f"{ambient['unread']} unread from {who}{oldest}")
     if ambient["joined"] and op not in ("peers", "who"):
         screen.note(", ".join(_name(peer) for peer in ambient["joined"]) + " joined")
     for hold in ambient.get("held", ()):
@@ -249,7 +255,7 @@ def _roster(screen: _Screen, data: Fields) -> None:
             _safe(member["harness_source"]) + " harness",
             _safe(member.get("where", "no worktree")),
             "seen " + _age(now - member["seen"]),
-            f"{member['unread']} unread",
+            _safe(member["mail_status"]),
             _safe(member["effective_delivery"]) + " delivery",
         ]
         screen.note("  ·  ".join(facts))
@@ -284,6 +290,8 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
             else:
                 screen.note(f"{name}  ·  {status}  ·  seen {age}")
                 screen.note(peer["id"])
+            if peer["unread"]:
+                screen.note("  " + peer["mail_status"])
         return
     action = {
         "join": "Joined",

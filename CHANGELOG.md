@@ -17,8 +17,11 @@ the `afriend/chat` directory in your state home (by default
 - **No join step in Claude Code, Codex and Antigravity.** The first operation
   joins with the detected harness, and `--session` is not needed.
 - **Unread mail is always reported.** Every response includes `ambient`, with
-  the unread count and newly joined peers. `chat setup --install` adds a hook to
+  the unread count, its age and newly joined peers. Other commands, such as
+  `run` and `status`, say it in one line on standard error. `chat setup --install` adds a hook to
   Claude Code and Codex that shows it at the start of your next turn.
+- **See when a peer is not reading.** `send`, `reply`, `peers` and `who` show
+  the recipient's unread count, the oldest message's age and when they last read.
 - **Names stay with their conversation.** One that rejoins a room gets the same
   word. Your own words go in `chat-names` in afriend's user configuration.
 - `peers SELECTOR --wait SECONDS` and `join --expect SELECTOR` return when the

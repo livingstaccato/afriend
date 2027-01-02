@@ -56,3 +56,11 @@ class Context:
     host: str | None = None
     # The caller's worktree and branch, read before the store is locked.
     place: str | None = None
+
+
+def span(seconds: int) -> str:
+    """A length of time for a one-line status, or nothing under a minute."""
+    for divisor, unit in ((86400, "d"), (3600, "h"), (60, "min")):
+        if seconds >= divisor:
+            return f"{seconds // divisor} {unit}"
+    return ""

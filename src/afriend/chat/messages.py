@@ -5,7 +5,7 @@ from sqlite3 import Row
 
 from . import parked, selectors
 from .common import PAGE, RETENTION, ChatError, Context, Fields, new_id
-from .rooms import named
+from .rooms import mark_read, named
 
 
 def _unavailable() -> ChatError:
@@ -184,6 +184,7 @@ def _page(ctx: Context) -> Fields:
             (ctx.session, last, ctx.room, ctx.now, PAGE + 1),
         ).fetchall()
     items = [json.loads(r[0]) for r in rows[:PAGE]]
+    mark_read(ctx)
     return {"items": items, "next_cursor": items[-1]["message"] if len(rows) > PAGE else None}
 
 

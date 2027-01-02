@@ -8,7 +8,7 @@ import sqlite3
 from .. import gitproc
 from ..errors import AfError
 from . import names, selectors
-from .common import NOTICE_HOSTS, RETENTION, ChatError, Context, Fields, new_id
+from .common import NOTICE_HOSTS, RETENTION, ChatError, Context, Fields, new_id, span
 
 
 def scope(cwd: Path, fields: Fields) -> str:
@@ -254,13 +254,41 @@ def _open(ctx: Context, *, with_self: bool) -> list[sqlite3.Row]:
     return [row for row in rows if with_self or row["id"] != ctx.session]
 
 
-def _unread(ctx: Context, member_id: str) -> int:
-    (count,) = ctx.db.execute(
-        """SELECT COUNT(*) FROM inbox i JOIN events e ON i.event=e.seq
+def _mail(ctx: Context, row: sqlite3.Row) -> Fields:
+    """How a member's inbox stands, so a sender can tell nobody is reading it."""
+    unread, oldest = ctx.db.execute(
+        """SELECT COUNT(*),MIN(e.created) FROM inbox i JOIN events e ON i.event=e.seq
            WHERE i.recipient=? AND i.acked IS NULL AND e.expires>?""",
-        (member_id, ctx.now),
+        (row["id"], ctx.now),
     ).fetchone()
-    return int(count)
+    parts = [f"{unread} unread" if unread else "nothing unread"]
+    if unread and (age := span(ctx.now - oldest)):
+        parts.append(f"oldest {age}")
+    last = row["last_read"]
+    if last is None:
+        parts.append("never read")
+    else:
+        age = span(ctx.now - last)
+        parts.append(f"last read {age} ago" if age else "last read just now")
+    return dict(unread=unread, oldest_unread=oldest, last_read=last, mail_status=", ".join(parts))
+
+
+def mark_read(ctx: Context) -> None:
+    """Record that this member was shown its messages."""
+    ctx.db.execute(
+        "UPDATE members SET last_read=? WHERE id=? AND COALESCE(last_read,0)<?",
+        (ctx.now, ctx.session, ctx.now),
+    )
+
+
+def standing(ctx: Context, recipients: list[str]) -> list[Fields]:
+    """How each recipient's inbox stands, in the order given."""
+    found = []
+    for sid in recipients:
+        row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
+        if row is not None:
+            found.append(dict(id=sid, display=display_name(identity(row)), **_mail(ctx, row)))
+    return found
 
 
 def handle(ctx: Context) -> Fields:
@@ -269,12 +297,15 @@ def handle(ctx: Context) -> Fields:
         roster: Fields = {
             "room": ctx.room,
             "scope": label(key),
-            "peers": [_view(row, key, ctx.now) for row in _open(ctx, with_self=False)],
+            "peers": [
+                dict(_view(row, key, ctx.now), **_mail(ctx, row))
+                for row in _open(ctx, with_self=False)
+            ],
         }
         if "match" in ctx.fields:
             found = selectors.matching(ctx.db, ctx.room, ctx.now, ctx.fields["match"], ctx.session)
             roster["match"] = ctx.fields["match"]
-            roster["matched"] = [_view(row, key, ctx.now) for row in found]
+            roster["matched"] = [dict(_view(row, key, ctx.now), **_mail(ctx, row)) for row in found]
         return roster
     if ctx.op == "who":
         return {
@@ -284,7 +315,7 @@ def handle(ctx: Context) -> Fields:
                 dict(
                     _view(row, key, ctx.now),
                     you=row["id"] == ctx.session,
-                    unread=_unread(ctx, row["id"]),
+                    **_mail(ctx, row),
                 )
                 for row in _open(ctx, with_self=True)
             ],

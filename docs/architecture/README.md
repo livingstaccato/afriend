@@ -45,11 +45,14 @@ A room belongs to a local OS account. A sender names a peer by selector, such
 as `@codex`, and the store finds the one membership it means or keeps the
 message until there is one. Parking grants the eventual recipient nothing.
 
-The three ways to learn of mail differ in cost. Every chat command reports
-unread mail. The turn hook adds one line to a turn the user already started.
+The three ways to learn of mail differ in cost. A chat command reports unread
+mail, and so does any other afriend command in a host that identifies its
+conversation. The turn hook adds one line to a turn the user already started.
 Only a listener can start a paid turn. Its notices carry the message ID and
 kind. In every case the recipient retrieves the body and decides whether the
-user authorized a reply. Reading a message, acknowledging it and agreeing to a task are separate
+user authorized a reply.
+
+Reading a message, acknowledging it and agreeing to a task are separate
 actions. The watcher can show selected review runs alongside chat. The run
 ledger stays independent of peer advice.
 

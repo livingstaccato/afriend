@@ -96,12 +96,15 @@ handle to act as that session. Never save a checkout-wide binding. Append
 `--json` except for plain listener notices. Read `ok` and `data` or `error` from
 `afriend.chat/1`. Reuse returned IDs internally, including across turns.
 
-- Every response also carries `ambient`: your `unread` count and who it is
-  from, and peers that `joined` since you last looked. Read it each time and
+- Every response also carries `ambient`: your `unread` count, who it is from,
+  when the `oldest` was sent, and peers that `joined` since you last looked. Read it each time and
   tell the user about new mail or arrivals. `held` lists messages waiting
   because you and another peer both answer to their selector.
-- `who` lists everyone with harness, task, location, role, unread count and
-  delivery.
+- `send`, `reply`, `peers` and `who` report each recipient's `mail_status`, such
+  as `3 unread, oldest 41 min, last read 52 min ago`. When earlier mail is going
+  unread, tell the user instead of sending more. Only they can prompt that peer.
+- `who` lists everyone with harness, task, location, role, delivery and mail
+  status.
 - When a peer the user asked for is missing, wait once with
   `afriend chat peers @codex --wait 60 --json` before saying nobody is there.
   Then say whether your message was parked.

@@ -4,8 +4,8 @@ import sqlite3
 
 from .common import ChatError
 
-# Stores written before this schema used versions 1 to 9 and are not read.
-VERSION = 10
+# A store with any other version is refused, never rewritten.
+VERSION = 11
 
 ROOMS = (
     "CREATE TABLE rooms(id TEXT PRIMARY KEY, scope TEXT NOT NULL UNIQUE)",
@@ -20,7 +20,7 @@ ROOMS = (
         harness TEXT NOT NULL, harness_source TEXT NOT NULL, detected TEXT,
         role TEXT, model TEXT, task TEXT, place TEXT,
         delivery TEXT NOT NULL, delivery_error TEXT,
-        joined INTEGER NOT NULL, seen INTEGER NOT NULL, closed INTEGER,
+        joined INTEGER NOT NULL, seen INTEGER NOT NULL, last_read INTEGER, closed INTEGER,
         listening INTEGER NOT NULL DEFAULT 0,
         listener TEXT, lease INTEGER NOT NULL DEFAULT 0,
         binding TEXT,

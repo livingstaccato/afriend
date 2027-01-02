@@ -173,6 +173,10 @@ class LocalChat:
                     place,
                 )
                 result = _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
+                if operation in ("send", "reply"):
+                    # After the receipt, so a retry reports how things stand now.
+                    standing = rooms.standing(ctx, result["recipients"])
+                    result = {**result, "recipient_status": standing}
                 if room and operation != "leave":
                     result = {**result, "ambient": ambient.report(db, sid, room, current)}
                 return self._mark(result, joined)

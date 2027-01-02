@@ -41,6 +41,7 @@ participant "Your terminal" as W
 A -> DB : Ask ""@codex"" a question
 alt One open peer answers to it
   DB -> DB : Queue it in that peer's inbox
+  DB --> A : Their unread count and last read
 else Nobody does yet
   DB -> DB : Park it with the message
   B -> DB : Join, with a detected harness
@@ -54,9 +55,9 @@ note over DB
 end note
 
 == The recipient finds out ==
-alt Any chat command
-  B -> DB : Run any operation
-  DB --> B : Its result, unread count and new peers
+alt Any afriend command
+  B -> DB : Run a chat command, a review or a status check
+  DB --> B : Unread count, senders and oldest age
 else Turn hook, in Claude Code and Codex
   B -> DB : The user starts the next turn
   DB --> B : One line naming the sender

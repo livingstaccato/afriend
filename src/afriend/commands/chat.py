@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 import stat
 import sys
+import time
 from typing import Any
 
+from ..errors import AfError
 from ..secureio import secure_read_bytes
 
 _SCHEMA = "afriend.chat/1"
@@ -237,3 +239,27 @@ def cmd_chat(args: argparse.Namespace) -> int:
         if ambient is not None:
             display_ambient(args.chat_command, ambient)
     return int(failed)
+
+
+def tell_unread() -> None:
+    """After a command outside chat, say on stderr that this conversation has mail.
+
+    Read-only, and never a reason for that command to fail. SQLite is loaded
+    only when a store exists, so a user who never chats pays one stat.
+    """
+    try:
+        home = _state_home()
+        if not (home / "afriend" / "chat" / "chat.sqlite3").exists():
+            return
+        from ..chat import ambient, hostid
+        from ..chat.store import snapshot
+
+        _, binding = hostid.identify()
+        if binding is None:
+            return
+        with snapshot(home) as db:
+            line = ambient.peek(db, binding, int(time.time())) if db else ""
+        if line:
+            print(line, file=sys.stderr)
+    except (ImportError, OSError, RuntimeError, AfError):
+        return

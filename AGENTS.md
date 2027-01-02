@@ -60,6 +60,8 @@ effect on run ledgers, gate decisions, or independent reviewer counts.
   name-based walk that never follows a symlink or NTFS junction.
 - `src/afriend/chat/` — local, per-user SQLite store and service. Keep SQLite
   imports behind the chat command so ordinary reviews work without SQLite. The
+  one exception, the unread line other commands print, loads it only when a
+  store exists and ignores every failure. The
   store has one schema and no migrations: changing it means raising `VERSION`
   in `schema.py`, and older stores are refused, never rewritten.
 - `src/afriend/assets/` — canonical package data: runtime

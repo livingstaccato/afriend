@@ -19,7 +19,7 @@ import sys
 from . import telemetry
 from .chatargs import parse_chat
 from .cliargs import _specs_from_flags, build_parser
-from .commands.chat import cmd_chat
+from .commands.chat import cmd_chat, tell_unread
 from .commands.context import cmd_context
 from .commands.doctor import cmd_doctor
 
@@ -126,4 +126,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"afriend: {exc}", file=sys.stderr)
         return exc.exit_code
     finally:
+        if args.command != "chat":
+            tell_unread()
         telemetry.shutdown()
