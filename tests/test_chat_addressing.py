@@ -255,9 +255,9 @@ def test_a_wait_for_peers_ends_when_one_joins(tmp_path, selector):
         time.sleep(0.6)
         assert not waiting.done()
         call("join", room="r", name="lark", harness="codex", now=now)
-        joined = time.monotonic()
+        # Well inside the 30s wait: the join ended it, not the deadline. How
+        # soon depends on the machine.
         roster = waiting.result(timeout=10)
-    assert time.monotonic() - joined < 1
     assert roster["wait_state"] == "ready" and roster["peers"][0]["name"] == "lark"
 
 
