@@ -55,7 +55,7 @@ rectangle ENTRY [
 <color:#4F7981><b>Entry & commands</b></color>
 ----
 <#F1F8F8,#C5D8DD>|= module |= role |
-| cli.py · cliargs.py | CLI arguments, subcommands |
+| entry.py · cli.py · cliargs.py | fast path for hooks, CLI arguments |
 | run.py · run_loop.py | run orchestration |
 | resume.py · runmeta*.py · checkpoint.py | halt state, resume |
 | doctor · status · plan · export · runs | readiness, status, plans, export, pruning |
@@ -106,9 +106,12 @@ rectangle CHAT [
 ----
 <#F1F8F8,#C5D8DD>|= module |= role |
 | chat/service · chat/store · chat/schema | one operation per transaction, local SQLite |
-| chat/hostid · chat/rooms · chat/names | detected identity, membership, names |
+| chat/hostid · chat/rooms | detected identity, membership |
+| chat/names · chat/emblems | names and their emoji |
 | chat/selectors · chat/messages · chat/parked | addressing, inboxes, mail awaiting a peer |
-| chat/ambient · chat/turnhook | unread reports, turn-start hook |
+| chat/ambient · chat/attention | unread reports, what to announce and when |
+| chat/hook · chat/turnhook | answer a host's hook, install it |
+| chat/claims | who has taken on which work |
 | chat/tasks · chat/reviews | handoffs, private advisory reviews |
 | chat/setup · chat/diagnostics | install and check receivers |
 | chat/delivery · chat/codex_mcp | bounded notices and thread binding |

@@ -48,7 +48,7 @@ package "Focused skills" as focused {
   rectangle "afriend status" as runstatus #D9E8D5
   rectangle "configure" as configure
   rectangle "afriend providers" as providers #D9E8D5
-  rectangle "afriend init / profiles\nafriend chat setup" as setup #D9E8D5
+  rectangle "afriend init / profiles / context\nafriend chat setup\nafriend skills update" as setup #D9E8D5
   rectangle "resolve" as resolve
   rectangle "afriend resolve" as resolution #D9E8D5
   rectangle "chat" as chat

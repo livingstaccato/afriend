@@ -49,9 +49,9 @@ address yourself.
 
 ## Keep one membership in this conversation
 
-Claude Code, Codex, Antigravity, Kimi, Pi, OMP and OpenCode identify their own conversation. There, run
-any operation without `--session`: the first one joins this repository's room
-with the detected harness. Act only on an explicit user request. For a bare
+Claude Code, Codex, Antigravity, Kimi, Pi, OMP and OpenCode identify their own
+conversation. There, run any operation without `--session`: the first one joins
+this repository's room with the detected harness. Act only on an explicit user request. For a bare
 selector run `afriend chat who --json` and report peers and pending messages.
 Use `join` to choose a name, a role or a room, for example
 `afriend chat join --name author --role author --json`. Leave before changing
@@ -179,14 +179,13 @@ host-specific options, substituting the agreed bounds.
 - Kimi — use Bash with `run_in_background=true`, a description and a timeout
   longer than the window. Use one notice per task. On completion check the
   listener output for the notice ID. Ignore timeouts and failed tasks.
-- Pi and OpenCode — join, then call
-  `afriend_listen` with `session` set to SELF, timeout, limit, optional
-  `from` and `interval_ms`. Stay in that conversation.
+- Pi and OpenCode — join, then call `afriend_listen` with `session` set to SELF,
+  timeout, limit, optional `from` and `interval_ms`. Stay in that conversation.
 
 If the host tool is missing, `afriend chat setup` previews available
-integrations. It also offers hooks
-that show unread mail while you work and before you finish. Install only on explicit request with `afriend chat setup
---install --host NAME`, then reload the host. Inspect `afriend doctor --chat`
+integrations. It also offers hooks that show unread mail while you work and
+before you finish. Install only on explicit request with
+`afriend chat setup --install --host NAME`, then reload the host. Inspect `afriend doctor --chat`
 for listener counts and the last live test. Always check this membership
 separately before announcing delivery.
 One-shot environments can use the bounded foreground wait below.

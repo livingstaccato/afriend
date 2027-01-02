@@ -283,7 +283,9 @@ def setup(
             if path.name == "SKILL.md" and host in plugins and not path.parent.exists():
                 rows.append(dict(host=host, target="afriend plugin", status=plugins[host]))
                 continue
-            if path.suffix == ".ts" and os.name != "posix" and not uninstall:
+            # Their listening tool needs POSIX pipes. oh-my-pi's has only notices.
+            listens = path.suffix == ".ts" and host != "omp"
+            if listens and os.name != "posix" and not uninstall:
                 rows.append(dict(host=host, target=str(path), status="unsupported"))
                 continue
             try:

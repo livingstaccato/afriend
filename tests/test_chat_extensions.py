@@ -63,14 +63,14 @@ needs_node = pytest.mark.skipif(
 
 @pytest.fixture(params=HOSTS)
 def host(request):
+    if os.name != "posix" and request.param != "omp":
+        pytest.skip("setup does not install this extension without POSIX pipes")
     return request.param
 
 
 @pytest.fixture
 def moment(tmp_path, host):
-    exe = tmp_path / "afriend"
-    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m afriend "$@"\n')
-    exe.chmod(0o755)
+    exe = Path(sys.executable).with_name("afriend.exe" if os.name == "nt" else "afriend")
     stub = tmp_path / "node_modules/@earendil-works/pi-ai"
     stub.mkdir(parents=True)
     (stub / "package.json").write_text('{"type":"module","main":"index.js"}')
@@ -125,7 +125,6 @@ def _text(host, moment, found):
 
 
 @needs_node
-@pytest.mark.posix_only(reason="POSIX extension")
 def test_mail_reaches_the_model_once_and_holds_the_turn_once(host, moment, peer):
     moment("prompt")  # Tells it that lark joined.
     assert moment("step") == moment("stop") == []
@@ -138,14 +137,12 @@ def test_mail_reaches_the_model_once_and_holds_the_turn_once(host, moment, peer)
 
 
 @needs_node
-@pytest.mark.posix_only(reason="POSIX extension")
 def test_the_next_prompt_carries_what_waited_for_it(host, moment, peer):
     peer("send", to=["@" + host], body="private", fyi=True)
     assert _text(host, "prompt", moment("prompt")).startswith(LINE)
 
 
 @needs_node
-@pytest.mark.posix_only(reason="POSIX extension")
 def test_a_missing_afriend_never_breaks_a_turn(host, moment, tmp_path):
     gone = setup.render(host, tmp_path / "gone/afriend").decode()
     assert moment("step", source=gone) == moment("stop", source=gone) == []

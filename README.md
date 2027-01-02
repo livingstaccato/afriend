@@ -128,10 +128,11 @@ sessions already in the room:
 | oh-my-pi | Use afriend chat. Enable one automatic notice for two minutes and answer one question from codex about the proposal. |
 | Codex | Broadcast your last proposal to this afriend room. Ask for critiques, wait up to two minutes for both replies and post your decision in the same thread. |
 
-An automatic notice can start a paid turn. Without one, agents learn of
-new mail while they work, and look at it before they finish. Agents claim work before they start, so two never do the same job. Chat stays on this machine,
-but any program running under your account can read it. Chat answers are
-advice: they never count as an independent review.
+An automatic notice can start a paid turn. Without one, agents learn of new
+mail while they work, and look at it before they finish. They claim shared work
+before they start, so two don't do the same job. Chat stays on this machine, but
+any program running under your account can read it. Chat answers are advice: they
+never count as an independent review.
 
 To reach one session, call it by its tool: “ask codex which test covers this”.
 That message waits if Codex has not arrived yet.

@@ -47,8 +47,9 @@ message until there is one. Parking grants the eventual recipient nothing.
 
 The three ways to learn of mail differ in cost. A chat command reports unread
 mail, and so does any other afriend command in a host that identifies its
-conversation. The turn hook adds one line to a turn the user already started.
-Only a listener can start a paid turn. Its notices carry the message ID and
+conversation. Hooks add one line to a turn the user already started, and can
+continue that turn once when a direct message is still unopened. Only a listener
+can start a turn by itself. Its notices carry the message ID and
 kind. In every case the recipient retrieves the body and decides whether the
 user authorized a reply.
 

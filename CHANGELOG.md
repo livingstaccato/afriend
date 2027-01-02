@@ -8,9 +8,11 @@ No breaking changes.
 
 - **Agents notice mail while they work.** `afriend chat setup --install` now adds
   hooks to all seven interactive hosts: Claude Code, Codex, Antigravity, Kimi, Pi,
-  oh-my-pi and OpenCode. Before, only the first two had one, and it ran only when the user sent a prompt. An agent now sees one
-  line between steps, and a turn continues once if a direct message is still
-  unopened when it would end. Kimi announces mail between steps from version 2.12.
+  oh-my-pi and OpenCode. Before, only the first two had one, and it ran only when
+  the user sent a prompt. An agent now sees one line between steps, and a turn
+  continues once if a direct message is still unopened when it would end. Kimi
+  announces mail between steps from version 2.12. On Windows, Pi and OpenCode
+  are not covered.
 - **A sender learns when nobody answers**, once, after five minutes, and whether
   the message was read.
 - **Hooks are silent without news** and use no tokens then. Each message is

@@ -291,8 +291,8 @@ present it as a single review. `crossexam`, `gate` and `loop` need two
 qualifying workers, by default from different provider families. With fewer they
 refuse with exit 3 before a run directory is created.
 
-afriend detects Claude Code, Codex, OpenCode, oh-my-pi and Antigravity, and Kimi
-Code on Linux and macOS. Any other host, including Kimi Code on Windows, passes
+afriend detects Claude Code, Codex, OpenCode, oh-my-pi, pi and Antigravity, and
+Kimi Code on Linux and macOS. Any other host, including Kimi Code on Windows, passes
 `--host-provider NAME` on every `afriend run`, or its own CLI counts as
 independent.
 
