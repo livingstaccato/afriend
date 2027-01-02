@@ -89,7 +89,7 @@ def _watch_options(watch: argparse.ArgumentParser) -> None:
         "--session", metavar="ID", help="show only messages sent or received by this session"
     )
     watch.add_argument("--thread", metavar="ID", help="only this thread")
-    watch.add_argument("--peer", metavar="NAME_OR_ID", help="messages to or from this peer")
+    watch.add_argument("--peer", metavar="SELECTOR", help="messages to or from this peer")
     watch.add_argument(
         "--tail",
         type=int,
@@ -249,7 +249,7 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
 
     offer = operation("offer", "offer a task for explicit acceptance", key=True)
     offer.add_argument(
-        "--to", action="append", required=True, metavar="NAME_OR_ID", help="one recipient"
+        "--to", action="append", required=True, metavar="SELECTOR", help="one recipient"
     )
     offer.add_argument(
         "--predecessor", metavar="ID", help="link a replacement to the earlier request"
@@ -280,7 +280,7 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         "--peer",
         action="append",
         required=True,
-        metavar="NAME:LENS",
+        metavar="SELECTOR:LENS",
         help="reviewer and lens (repeatable)",
     )
     review.add_argument("--revision", help="revision label for the shared artifact")
@@ -316,7 +316,7 @@ def _listen_options(listen: argparse.ArgumentParser) -> None:
         help="run the bounded Codex or Antigravity listener after this command returns",
     )
     listen.add_argument(
-        "--from", dest="sender_filter", metavar="NAME_OR_ID", help="restrict notices to one peer"
+        "--from", dest="sender_filter", metavar="SELECTOR", help="restrict notices to one peer"
     )
     listen.add_argument(
         "--timeout", type=int, default=120, help="listen for 1-3600 seconds (default 120)"

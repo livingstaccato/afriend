@@ -53,6 +53,12 @@ def matching(
     return [row for row in rows if _matches(row, selector)]
 
 
+def ever_matching(db: sqlite3.Connection, room: str, selector: str) -> list[str]:
+    """Every member the selector names, those who left included. For reading only."""
+    rows = db.execute("SELECT * FROM members WHERE room=?", (room,))
+    return [str(row["id"]) for row in rows if _matches(row, selector)]
+
+
 def names_self(db: sqlite3.Connection, member: str, selector: str) -> bool:
     row = db.execute("SELECT * FROM members WHERE id=?", (member,)).fetchone()
     return row is not None and _matches(row, selector)

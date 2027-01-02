@@ -7,7 +7,7 @@ import sqlite3
 import time
 from typing import Protocol
 
-from . import rooms
+from . import rooms, selectors
 from .common import PAGE, RETENTION, ChatError, Fields
 from .schema import VERSION
 from .store import snapshot
@@ -174,10 +174,10 @@ class Watch:
         if self.thread:
             clauses.append("e.thread=:thread")
         if self.peer:
-            clauses.append("""EXISTS(SELECT 1 FROM members m WHERE m.room=e.room
-                AND (m.name=:peer OR m.id=:peer)
-                AND (e.sender=m.id OR EXISTS(
-                SELECT 1 FROM inbox WHERE recipient=m.id AND event=e.seq)))""")
+            # IDs are ours, generated as p_ and hex digits.
+            ids = ",".join(f"'{i}'" for i in selectors.ever_matching(db, rid, self.peer))
+            clauses.append(f"""(e.sender IN ({ids}) OR EXISTS(
+                SELECT 1 FROM inbox WHERE recipient IN ({ids}) AND event=e.seq))""")
         order = "DESC" if initial else "ASC"
         limit = self.tail if initial else PAGE
         rows = db.execute(
@@ -192,7 +192,6 @@ class Watch:
                 cursor=self.cursor or 0,
                 sid=self.member,
                 thread=self.thread,
-                peer=self.peer,
                 limit=limit,
             ),
         ).fetchall()

@@ -52,7 +52,7 @@ package "Focused skills" as focused {
   rectangle "resolve" as resolve
   rectangle "afriend resolve" as resolution #D9E8D5
   rectangle "chat" as chat
-  rectangle "afriend chat\nmessages, handoffs and peer reviews\nlisten for notices or watch a room" as exchange #D9E8D5
+  rectangle "afriend chat\nmessage a peer by tool, name or role\nhandoffs, peer reviews, notices, watch" as exchange #D9E8D5
   status --> doctor
   status --> runstatus : named run, read-only
   configure --> providers

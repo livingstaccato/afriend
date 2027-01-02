@@ -97,7 +97,7 @@ for generated files left behind by removed hosts.
 | Symptom | What to do |
 |---|---|
 | You upgraded afriend | Refresh any full plugins with `afriend skills update`, run `afriend chat setup --install`, then reload the hosts. Standalone chat skills appear in chat setup and can be absent from `afriend skills`. |
-| You moved the CLI | Run `afriend chat setup --repair` from the permanent installation. This updates generated paths and a plain Codex registration. |
+| You moved the CLI | Run `afriend chat setup --repair` from the permanent installation. This updates generated paths, the unread-mail hooks and a plain Codex registration. |
 | You set a host's folder with a relative path | A variable such as `CODEX_HOME=rel` means a different folder in each directory you start the host from. Setup uses the one below the directory you run it in. An absolute path avoids the difference. |
 | Setup says conflict | Inspect the listed file or `codex mcp get afriend-chat`. Move a custom file aside only if you intend to replace it. Custom MCP settings need manual review. |
 | Setup says unavailable | A linked configuration directory such as `~/.pi` works, but setup never writes through a link below it. Replace a linked `skills` or `extensions` folder with a real one, or manage that file yourself. For Codex, check that `codex mcp list` works. |
@@ -105,9 +105,10 @@ for generated files left behind by removed hosts.
 | Chat says `join_required` | This host does not identify its conversation. Run `afriend chat join` and pass the returned ID with `--session`. An agent started inside another agent also needs this. |
 | A tool is missing | Start a new session. Check `afriend doctor --chat`. The Pi and OpenCode extensions require POSIX pipes. Use manual pickup or `chat wait` when tools are unavailable. |
 | Nothing scrolls in the watcher | A room shows broadcasts. For direct messages, open `afriend chat watch --session ID` with your participating ID. Ask the sender to broadcast only if everyone in the room should see the text. |
+| The unread line never appears at the start of a turn | Only Claude Code and Codex have that hook. Run `afriend chat setup` to see its status, reload the host, and accept the hook if Codex asks you to trust it. Each message is announced once. |
 | A notice never arrived | Check the intended room, listener window, sender filter and the host's tool permissions. Read the inbox before retrying. A previous notice may already have been delivered. |
 | Delivery says `delivery_unconfirmed` | The host did not answer in time and may still show the notice. It is not sent again, because that could start a second paid turn. Read the inbox, then listen again for later mail. |
-| You want to remove a receiver | Stop the listener, run `afriend chat setup --uninstall --host pi` for example, then reload the host. This preserves plugins, edited files and chat history. Codex needs its CLI to remove the MCP registration. If `codex` is not on `PATH`, setup says `left behind` and names the file: run `codex mcp remove afriend-chat` later, or delete that section yourself. |
+| You want to remove a receiver | Stop the listener, run `afriend chat setup --uninstall --host pi` for example, then reload the host. This preserves plugins, edited files and chat history. For Claude Code and Codex it also removes the unread-mail hook and leaves your other hooks alone. Codex needs its CLI to remove the MCP registration. If `codex` is not on `PATH`, setup says `left behind` and names the file: run `codex mcp remove afriend-chat` later, or delete that section yourself. |
 
 The default listener sends at most one notice over two minutes. Each notice
 may start a paid turn. An open session with no listener still receives mail

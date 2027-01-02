@@ -52,9 +52,9 @@ state "discarded" as DIS #F3D7D2
 
 C --> SU : judges unanimously\n**upheld**
 C --> SR : judges unanimously\n**refuted**
-C --> SUP : judges unanimously\n**amended**
+C --> SUP : judges unanimously **amended**\nand agree on the rewrite
 C --> C : rounds remain
-C --> DL : judges disagree,\nno rounds left
+C --> DL : judges disagree, or propose\ndifferent rewrites, no rounds left
 C --> UP : below quorum
 C --> IN : below quorum: a\nrequired judge is missing
 
@@ -68,6 +68,13 @@ note bottom of SU
   Not a pass. The judges agreed
   the defect is real, so a gate
   needs a Resolution, not silence.
+end note
+
+note bottom of SR
+  Needs at least two judges. A single
+  judge who refutes only disagrees
+  with the author, so the claim stays
+  contested, then deadlocks.
 end note
 
 note bottom of DIS

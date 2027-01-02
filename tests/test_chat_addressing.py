@@ -364,3 +364,14 @@ def test_parked_mail_stays_out_of_public_views_and_reaches_a_running_watch(tmp_p
     assert _bodies({"items": private.poll(now=1000).items}) == ["for a tester"]
     assert public.poll(now=1000).items == []
     assert address(tmp_path, peer)
+
+
+def test_a_watch_filter_takes_a_selector(tmp_path):
+    call = local(tmp_path)
+    lead = call("join", room="r", name="lead", harness="claude")["session"]
+    for name, harness in (("lark", "codex"), ("wren", "omp")):
+        call("join", room="r", name=name, harness=harness)
+        call("send", lead, to=[name], body=f"for {name}")
+    for peer, seen in (("@codex", ["for lark"]), ("wren", ["for wren"]), ("@kimi", [])):
+        view = watch.Watch(tmp_path / "state", tmp_path, lead, {"peer": peer})
+        assert _bodies({"items": view.poll(now=1000).items}) == seen

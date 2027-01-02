@@ -76,7 +76,8 @@ endlegend
 start
 
 partition "Resolve the roster" {
-  :validate ""--mode"" / ""--preset""\nload bundled adapter records,
+  :validate ""--mode"" / ""--preset"";
+  :load bundled adapter records,
   provider defaults, and scoped authority grants;
   :detect host; every host is excluded by default\n(--include-self: advisory; host-only report\nfalls back to a fresh host-provider worker);
   if (""--friend"" given?) then (yes)
@@ -132,9 +133,10 @@ partition "Dispatch — parallel, one thread per friend" {
   note right
     Antigravity and Kimi stage controlled reviewers
     into the isolated workspace as defense in depth.
-    Neither proves provider-managed tools disabled,
-    so both still need an explicit authority grant.
-    Confined Codex, Kimi, and omp also run against
+    Kimi and OpenCode also get a private configuration
+    that disables external tools. Antigravity cannot
+    disable its own, so it needs an explicit grant.
+    Confined Codex, Kimi, omp and pi run against
     ephemeral per-run homes wiped in finally.
   end note
   :re-enforce this provider's authority at dispatch;

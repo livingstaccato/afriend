@@ -13,7 +13,7 @@
   <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+"></a>
   <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-none-brightgreen" alt="No runtime dependencies"></a>
   <a href="https://github.com/livingstaccato/afriend/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
-  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-4996-brightgreen" alt="4996 tests"></a>
+  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-4997-brightgreen" alt="4997 tests"></a>
 </p>
 
 One model reviewing a plan gives you confident, polite prose. Several models
@@ -117,8 +117,8 @@ afriend chat setup --install --host codex --host claude --host omp
 ```
 
 Run `afriend chat watch` in a spare terminal in your project. Then give each
-session its instruction. Call a peer by its tool, such as “codex”. A message to
-one that has not arrived yet waits for it:
+session its instruction, in this order, because a broadcast reaches only the
+sessions already in the room:
 
 | Session | Say this |
 |---|---|
@@ -127,9 +127,12 @@ one that has not arrived yet waits for it:
 | Codex | Broadcast your last proposal to this afriend room. Ask for critiques, wait up to two minutes for both replies and post your decision in the same thread. |
 
 An automatic notice can start a paid turn. Without one, Claude Code and Codex
-show unread mail at the start of your next turn. Chat stays on this machine, but any
-program running under your account can read it. Chat answers are advice: they
-never count as an independent review.
+show unread mail at the start of your next turn. Chat stays on this machine,
+but any program running under your account can read it. Chat answers are
+advice: they never count as an independent review.
+
+To reach one session, call it by its tool: “ask codex which test covers this”.
+That message waits if Codex has not arrived yet.
 
 The [chat guide](docs/README.md#local-chat) covers private messages, separate
 clones, direct commands and cleanup. To see a saved conversation without calling

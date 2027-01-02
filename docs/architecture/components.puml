@@ -105,11 +105,14 @@ rectangle CHAT [
 <color:#4F7981><b>Open sessions</b></color>
 ----
 <#F1F8F8,#C5D8DD>|= module |= role |
+| chat/service · chat/store · chat/schema | one operation per transaction, local SQLite |
+| chat/hostid · chat/rooms · chat/names | detected identity, membership, names |
+| chat/selectors · chat/messages · chat/parked | addressing, inboxes, mail awaiting a peer |
+| chat/ambient · chat/turnhook | unread reports, turn-start hook |
+| chat/tasks · chat/reviews | handoffs, private advisory reviews |
 | chat/setup · chat/diagnostics | install and check receivers |
-| chat/service · chat/store | local SQLite inboxes and handoffs |
-| chat/reviews | private advisory reviews |
 | chat/delivery · chat/codex_mcp | bounded notices and thread binding |
-| chatwatch · chat/timeline | show messages and selected runs |
+| chatwatch · chatview · chat/timeline | show messages and selected runs |
 ]
 
 ENTRY -> CHAT : chat

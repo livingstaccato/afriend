@@ -37,13 +37,34 @@ participant "Listener" as L
 participant "Receiving agent" as B #D9E8D5
 participant "Your terminal" as W
 
-== Both sessions join the same room ==
-A -> DB : Send a question
+== Send by selector, before or after the peer arrives ==
+A -> DB : Ask ""@codex"" a question
+alt One open peer answers to it
+  DB -> DB : Queue it in that peer's inbox
+else Nobody does yet
+  DB -> DB : Park it with the message
+  B -> DB : Join, with a detected harness
+  DB -> DB : Move it to the only peer who matches
+else Several do
+  DB --> A : Refuse, and list the candidates
+end
 note over DB
-  Store the text for its recipients.
-  Reading leaves the message unread.
+  Parked mail that several peers match is held.
+  Reading leaves a message unread.
 end note
-alt Automatic delivery requested
+
+== The recipient finds out ==
+alt Any chat command
+  B -> DB : Run any operation
+  DB --> B : Its result, unread count and new peers
+else Turn hook, in Claude Code and Codex
+  B -> DB : The user starts the next turn
+  DB --> B : One line naming the sender
+  note over DB,B
+    Installed on request.
+    It never starts a turn.
+  end note
+else Listener requested
   L -> DB : Check for eligible unread mail
   DB --> L : Message ID and kind
   L -> B : Notify this conversation
@@ -51,9 +72,9 @@ alt Automatic delivery requested
     A notice may start a paid turn.
     The window and notice limit keep it bounded.
   end note
-else Manual pickup
-  B -> DB : Check the inbox or wait briefly
 end
+
+== Read, decide and answer ==
 B -> DB : Read the question
 DB --> B : Sender, thread and text
 B -> B : Check what the user authorized

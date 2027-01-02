@@ -100,13 +100,13 @@ repeat
 
   :compare that location against\nthe run's frozen copy or snapshot;
 
-  if (fixed, but nothing changed there?) then (yes)
+  if (fixed, but that location is\nunchanged or unverifiable?) then (yes)
     :exit 2 — refused; <<failed>>
     stop
   else (no)
   endif
 
-  :append resolution\nverified = changed | unchanged | unverifiable;
+  :append resolution\nverified = location-changed |\nlocation-unchanged | unverifiable;
 repeat while (claims still blocking?) is (yes) not (no)
 
 :exit 0 — gate clear; <<success>>

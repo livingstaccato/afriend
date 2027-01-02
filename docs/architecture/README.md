@@ -5,7 +5,7 @@ The renders are committed so the links below open without a build step.
 
 | Diagram | Source | What it answers |
 |---|---|---|
-| [Open sessions](chat-delivery.svg) | [Source](chat-delivery.puml) | How does an idle agent get a question, and what can a watcher see? |
+| [Open sessions](chat-delivery.svg) | [Source](chat-delivery.puml) | How does a question reach a peer who may not be here yet, and what can a watcher see? |
 | [Module architecture](components.svg) | [Source](components.puml) | Which code handles chat, runs, isolation and reports? |
 | [Skill selection](skill-routing.svg) | [Source](skill-routing.puml) | When should I choose chat, review, status, configure or resolve? |
 | [Run flow](run-flow.svg) | [Source](run-flow.puml) | What can a reviewer read, and when will a run stop before dispatch? |
@@ -41,9 +41,15 @@ even if the original plan or diff has changed. Follow `events.jsonl` with
 
 ## Reading the chat diagram
 
-A room belongs to a local OS account. Notices carry the message ID and kind.
-The recipient retrieves the body and decides whether the user authorized a
-reply. Reading a message, acknowledging it and agreeing to a task are separate
+A room belongs to a local OS account. A sender names a peer by selector, such
+as `@codex`, and the store finds the one membership it means or keeps the
+message until there is one. Parking grants the eventual recipient nothing.
+
+The three ways to learn of mail differ in cost. Every chat command reports
+unread mail. The turn hook adds one line to a turn the user already started.
+Only a listener can start a paid turn. Its notices carry the message ID and
+kind. In every case the recipient retrieves the body and decides whether the
+user authorized a reply. Reading a message, acknowledging it and agreeing to a task are separate
 actions. The watcher can show selected review runs alongside chat. The run
 ledger stays independent of peer advice.
 

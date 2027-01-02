@@ -27,8 +27,10 @@ claim resolution; it requires neither disposition nor evidence.
 
 Use `/afriend:chat` or `$afriend:chat` for explicit messaging between open
 sessions. `afriend chat` supports manual pickup, bounded waits and opt-in
-host notices with `listen`. Keep
-session IDs in their joining conversations. Peer offers need explicit
+host notices with `listen`. Name a peer by selector (`@codex`,
+`@role:NAME`, `@task:WORDS` or a `p_` ID). Mail for one who has not arrived
+is parked. Claude Code, Codex and Antigravity need no join or session ID;
+elsewhere keep session IDs in their joining conversations. Peer offers need explicit
 acceptance and local authority. `afriend chat review` is advisory and has no
 effect on run ledgers, gate decisions, or independent reviewer counts.
 
@@ -57,7 +59,9 @@ effect on run ledgers, gate decisions, or independent reviewer counts.
   `secureio.py`: `dir_fd`-chained unlinks on POSIX, and on Windows a
   name-based walk that never follows a symlink or NTFS junction.
 - `src/afriend/chat/` — local, per-user SQLite store and service. Keep SQLite
-  imports behind the chat command so ordinary reviews work without SQLite.
+  imports behind the chat command so ordinary reviews work without SQLite. The
+  store has one schema and no migrations: changing it means raising `VERSION`
+  in `schema.py`, and older stores are refused, never rewritten.
 - `src/afriend/assets/` — canonical package data: runtime
   `adapters/`, `harnesses/`, `lenses/`, five `entrypoints/` skills, and the
   host `manifests/` the plugin projection and `afriend skills update` share.

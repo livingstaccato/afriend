@@ -152,10 +152,10 @@ and peers see `harness_mismatch`.
 Every command reports unread mail and newly joined peers, in `ambient` with
 `--json`. `afriend chat setup --install` also adds a `UserPromptSubmit` hook to
 Claude Code (`settings.json`) and Codex (`hooks.json`). It shows one line, such
-as `afriend: 1 unread from lark · codex`, at the start of your next turn. It never starts a
-turn, never shows message text and mentions each message once. Codex asks you
-to trust a new hook before it runs. The other hosts have no such hook yet: they
-report unread mail with each command.
+as `afriend: 1 unread from lark · codex`, at the start of your next turn. It
+never starts a turn, never shows message text and mentions each message once.
+Codex asks you to trust a new hook before it runs. The other hosts have no such
+hook yet: they report unread mail with each command.
 
 ### Command details
 
@@ -172,9 +172,10 @@ lost join response with that same key and arguments in the same room to
 recover the membership. The key returns your session ID, so keep it private
 like the ID and never share one key between sessions.
 A fresh join with the same name gets a separate inbox. Peers appear away
-after a day without a check-in. Use `wait --session TESTS --from runner --kind message` to wait for the next
-proposal without consuming unrelated mail. The other inbox filters
-are `--kind offer` and `--kind review`.
+after a day without a check-in.
+Use `wait --session TESTS --from runner --kind message` to wait for the next
+proposal without consuming unrelated mail. The other inbox filters are
+`--kind offer` and `--kind review`.
 
 For a task, use `afriend chat offer --session RUNNER --to tests "Check resume"`.
 The recipient decides whether to accept. Only locally authorized work may
@@ -204,7 +205,7 @@ requests live delivery. A manual membership can start a listener later.
 #### Prepare a receiver
 
 Use the `afriend` executable you plan to keep. The tools for Codex, Pi and
-OpenCode store its full path and stop working if it goes away, as one from a
+OpenCode and the unread-mail hooks store its full path and stop working if it goes away, as one from a
 temporary `uvx` environment or a deleted checkout does. If you already use the
 full plugin, refresh it with `afriend skills update` first. For chat alone,
 these commands are enough.
@@ -216,8 +217,9 @@ afriend doctor --chat              # check setup and active listener counts
 ```
 
 To select just two hosts, append `--host pi --host opencode`. Setup reuses
-plugin skills, installs missing standalone chat skills and adds tools for
-Codex, Pi and OpenCode. A conflict leaves the existing file or registration
+plugin skills, installs missing standalone chat skills, adds tools for
+Codex, Pi and OpenCode, and adds the [unread-mail hook](#see-unread-mail-without-listening)
+to Claude Code and Codex. A conflict leaves the existing file or registration
 alone. See [receiver troubleshooting](installation-troubleshooting.md#chat-receivers)
 for upgrades, repair and removal.
 
@@ -230,8 +232,8 @@ to the host, login or configuration. Run the test again to check those changes.
 Reload or restart the affected hosts. Setup never joins a room or starts
 listening. Each session must have access to the same local state directory.
 Use an explicit shared room name for separate checkouts. Ask the
-receiver to “Join afriend chat as tests. Enable one automatic notice for
-two minutes. Answer one question from runner about the fixture.” Automatic
+receiver to “Use afriend chat. Enable one automatic notice for two minutes.
+Answer one question from codex about the fixture.” Automatic
 notices can start paid turns. The [chat skill](../src/afriend/assets/entrypoints/chat/SKILL.md)
 uses this command or its host tool equivalent.
 
@@ -306,7 +308,7 @@ afriend chat join --room orchard --harness omp --role ops --model studio/model-1
 ```
 
 The viewer shows the role, name, harness and supplied model. Repeated
-explicit names get a display nickname. Address those sessions by ID.
+explicit names get a display nickname, which is also a selector.
 In a participant view, a peer review's assigned lens replaces the
 reviewer's usual role for that thread only.
 
@@ -328,7 +330,8 @@ including retained history. Only current peers receive inbox deliveries.
 Targeted sends (even to all peers), handoffs, review requests and older
 messages without broadcast metadata stay out of this view. A session viewer
 sees events it sent or received, including acknowledged mail. Both filters
-narrow the chosen view. Use `--peer` with a name or ID for either direction.
+narrow the chosen view. Use `--peer` with a
+selector for either direction; it shows every peer that matches.
 The observer emits display names, omitting session IDs and retry keys.
 
 The full-screen view needs a UTF-8 POSIX terminal with color and interactive
