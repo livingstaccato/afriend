@@ -36,11 +36,12 @@ def read(ctx: Context) -> Fields:
                ORDER BY i.event LIMIT 1""",
             (ctx.session, ctx.room, ctx.now, kind, kind, sender, peer, sender),
         ).fetchone()
+        found_items = [json.loads(row[0])] if row else []
         if row:
-            rooms.mark_read(ctx)
+            rooms.mark_read(ctx, found_items)
         return dict(
             state="ready" if row else "waiting",
-            items=[json.loads(row[0])] if row else [],
+            items=found_items,
             pending=[],
             pending_ids=[],
         )
@@ -81,7 +82,7 @@ def read(ctx: Context) -> Fields:
         event = json.loads(row[0])
         items[event["sender"]] = event
     if items:
-        rooms.mark_read(ctx)
+        rooms.mark_read(ctx, list(items.values()))
     return dict(
         state="ready" if len(items) >= required else "waiting",
         items=list(items.values()),

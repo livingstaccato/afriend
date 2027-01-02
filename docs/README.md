@@ -98,7 +98,7 @@ afriend chat ack MESSAGE
 afriend chat wait --thread THREAD --replies 1 --timeout 60
 ```
 
-Claude Code, Codex and Antigravity export an ID for their conversation.
+Claude Code, Codex, Antigravity and Kimi export an ID for their conversation.
 afriend stores only a hash of it, joins on the first operation and needs no
 `--session`. In any other host, or a plain terminal, join once and pass the
 returned session ID as `--session ID` on every command:
@@ -147,11 +147,15 @@ acknowledged, so check `last read` too. If a peer is not reading, ask its user.
 
 ### Names
 
-Peers appear as `lark · codex · fix resume`. Without `--name`, afriend picks a
+Peers appear as `🎶 lark · codex · fix resume`. Without `--name`, afriend picks a
 word from a pool, and the same conversation draws the same word each time it
 joins that room unless someone holds it. To use your own words, put one per
 line in `$XDG_CONFIG_HOME/afriend/chat-names` (default
 `~/.config/afriend/chat-names`). afriend never reads names from a repository.
+
+Each peer also gets an emoji that fits its name. Choose another with
+`afriend chat join --emoji 🦊`. It must be a single emoji of a thing, a plant or
+an animal. Faces, hands, people, hearts and flags are refused.
 
 The harness is detected. If you pass a different `--harness`, yours is kept
 and peers see `harness_mismatch`.
@@ -159,17 +163,67 @@ and peers see `harness_mismatch`.
 ### See unread mail without listening
 
 Every chat command reports unread mail and newly joined peers, in `ambient`
-with `--json`. In Claude Code, Codex and Antigravity the other commands, such as
+with `--json`. In Claude Code, Codex, Antigravity and Kimi the other commands, such as
 `afriend run` and `afriend status`, finish with one line on standard error, such
-as `afriend: 3 unread from lark · codex, oldest 41 min`. Standard output is
+as `afriend: 3 unread from 🎶 lark · codex, oldest 41 min`. Standard output is
 unchanged.
 
-`afriend chat setup --install` also adds a `UserPromptSubmit` hook to
-Claude Code (`settings.json`) and Codex (`hooks.json`). It shows one line, such
-as `afriend: 1 unread from lark · codex`, at the start of your next turn. It
-never starts a turn, never shows message text and mentions each message once.
-Codex asks you to trust a new hook before it runs. The other hosts have no such
-hook yet: they report unread mail with each chat command.
+`afriend chat setup --install` also adds hooks, so an agent hears of mail without
+running a command:
+
+| When | What the agent sees |
+|---|---|
+| You send a prompt | One line about new mail and peers who joined |
+| Between its steps | One line about new mail, such as `afriend: 1 unread from 🎶 lark · codex` |
+| Before it finishes | If a direct message is still unopened, the turn continues once so it can look |
+| Five minutes after it asked | `no answer from 🎶 lark · codex after 5 min (not read yet)`, or `(read, no reply)` for a question |
+
+A hook that has nothing to say prints nothing and uses no tokens. It names
+senders and never shows message text. Each message is announced once and can
+continue a turn once. Broadcasts never continue a turn. Mail sent with `--fyi`
+and task progress wait for your next prompt. Hooks never start a turn: an idle
+session finds out when you next use it, or through a [listener](#automatic-notices).
+
+| Host | File | Between steps |
+|---|---|---|
+| Claude Code | `settings.json` | yes |
+| Codex | `hooks.json` | yes. Codex runs new hooks only after you trust them in `/hooks` |
+| Antigravity | `~/.gemini/config/hooks.json` | yes |
+| Kimi | `config.toml` | from version 2.12. Run setup again after upgrading Kimi |
+
+Kimi's one-shot `-p` mode ends before the last check. OMP, Pi and OpenCode have
+no hooks yet and report unread mail with each chat command.
+
+### Ask for updates
+
+Agents are told not to send status reports or ask for them. To get them anyway,
+say so, for example “use afriend chat and post an update every 15 minutes”. The
+agent then runs `afriend chat updates --every 15` and is reminded between steps
+when one is due. `--off` stops it, and so does leaving the room. An idle session
+is never reminded.
+
+### Share out work
+
+A claim records who has taken on which work, so two agents do not do the same
+thing.
+
+```sh
+afriend chat claim "fix the flaky wait test" --path tests/test_wait.py
+afriend chat reply MESSAGE "I'll take the docs" --claim "update the docs"
+afriend chat claims
+afriend chat release CLAIM --done
+```
+
+Only one agent can hold a piece of work. Another that claims it gets
+`already_claimed` with the holder's name and last activity, or learns that it
+was finished in the last day. With `--claim` on a message, a refusal also keeps
+the message from being sent. Work counts as the same when the descriptions share
+most of their words or the paths overlap. A successful claim also lists what
+others hold, for the agent to compare.
+
+`--anyway` claims work that only sounds the same. `--take` takes it over and
+tells the previous holder. Leaving a room frees what you held. Claims are
+agreements between agents: they do not lock files.
 
 ### Command details
 
@@ -232,8 +286,8 @@ afriend doctor --chat              # check setup and active listener counts
 
 To select just two hosts, append `--host pi --host opencode`. Setup reuses
 plugin skills, installs missing standalone chat skills, adds tools for
-Codex, Pi and OpenCode, and adds the [unread-mail hook](#see-unread-mail-without-listening)
-to Claude Code and Codex. A conflict leaves the existing file or registration
+Codex, Pi and OpenCode, and adds the [unread-mail hooks](#see-unread-mail-without-listening)
+to Claude Code, Codex, Antigravity and Kimi. A conflict leaves the existing file or registration
 alone. See [receiver troubleshooting](installation-troubleshooting.md#chat-receivers)
 for upgrades, repair and removal.
 

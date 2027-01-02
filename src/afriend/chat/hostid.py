@@ -17,6 +17,7 @@ CONVERSATION_ENV: dict[str, tuple[str, ...]] = {
     "claude": ("CLAUDE_CODE_SESSION_ID",),
     "codex": ("CODEX_THREAD_ID",),
     "agy": ("ANTIGRAVITY_CONVERSATION_ID",),
+    "kimi": ("KIMI_CODE_SESSION_ID",),
 }
 _MAX_ID = 256
 

@@ -17,7 +17,7 @@ _SCHEMA = "afriend.chat/1"
 _CLI_FIELDS = {"command", "home_json", "chat_command", "json", "session", "file", "stdin", "hook"}
 
 
-def _state_home() -> Path:
+def state_home() -> Path:
     configured = Path(os.environ.get("XDG_STATE_HOME", ""))
     home = configured if configured.is_absolute() else Path.home() / ".local" / "state"
     # Pin the operator's own directory to its canonical spelling, as the run
@@ -91,28 +91,6 @@ def _read_body(filename: str | None, limit: int) -> str:
         raise ChatError("unreadable_file", "Choose a readable regular file without links.") from exc
 
 
-# A hook's input is a small JSON object. Anything larger is not one.
-_HOOK_BYTES = 64 * 1024
-
-
-def _caller(args: argparse.Namespace) -> tuple[str | None, str | None]:
-    """The detected harness and this conversation's binding, from the environment.
-
-    A host's hook runs outside the conversation's own shell, so it names the
-    conversation in the JSON it writes to standard input instead.
-    """
-    from ..chat import hostid
-
-    hook = getattr(args, "hook", None)
-    if not hook:
-        return hostid.identify()
-    try:
-        payload = json.loads(sys.stdin.buffer.read(_HOOK_BYTES))
-        return hook, hostid.binding(hook, payload["session_id"])
-    except (ValueError, KeyError, TypeError, OSError):
-        return hook, None
-
-
 def _call(args: argparse.Namespace) -> dict[str, Any] | None:
     from ..chat.common import MAX_ARTIFACT, MAX_BODY, ChatError
 
@@ -127,15 +105,16 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
         if args.chat_command == "mcp":
             from ..chat.codex_mcp import serve
 
-            serve(_state_home())
+            serve(state_home())
             return None
 
         if args.chat_command == "listen":
+            from ..chat import hostid
             from ..chat.delivery import listen
 
             if args.session is None:
-                host, binding = _caller(args)
-                args.session = LocalChat(_state_home()).call(
+                host, binding = hostid.identify()
+                args.session = LocalChat(state_home()).call(
                     "checkin",
                     session=None,
                     fields={},
@@ -145,7 +124,7 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
                     host=host,
                 )["session"]
 
-            listen(args, _state_home(), _SCHEMA)
+            listen(args, state_home(), _SCHEMA)
             return None
 
         if args.chat_command == "watch":
@@ -153,7 +132,7 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
             from ..errors import UsageError
 
             try:
-                follow(args, _state_home(), _SCHEMA)
+                follow(args, state_home(), _SCHEMA)
             except UsageError as exc:
                 raise ChatError("unavailable", str(exc)) from exc
             return None
@@ -164,14 +143,16 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
             "sqlite_unavailable", "Local chat requires Python with SQLite support."
         ) from exc
 
+    from ..chat import hostid
+
     op = args.chat_command
     fields = {k: v for k, v in vars(args).items() if k not in _CLI_FIELDS and v is not None}
     filename = getattr(args, "file", None)
     if getattr(args, "stdin", False) or filename is not None:
         limit = MAX_ARTIFACT if op in ("review", "submit") else MAX_BODY
         fields["body"] = _read_body(filename, limit)
-    host, binding = _caller(args)
-    return LocalChat(_state_home()).call(
+    host, binding = hostid.identify()
+    return LocalChat(state_home()).call(
         op,
         session=getattr(args, "session", None),
         fields=fields,
@@ -187,6 +168,10 @@ def cmd_chat(args: argparse.Namespace) -> int:
     from ..chatdisplay import display, display_ambient, display_error
 
     quiet = args.chat_command == "notice"
+    if quiet and args.hook:
+        from ..chat import hook
+
+        return hook.main(str(args.hook))
     try:
         data = _call(args)
         if data is None:
@@ -248,7 +233,7 @@ def tell_unread() -> None:
     only when a store exists, so a user who never chats pays one stat.
     """
     try:
-        home = _state_home()
+        home = state_home()
         if not (home / "afriend" / "chat" / "chat.sqlite3").exists():
             return
         from ..chat import ambient, hostid

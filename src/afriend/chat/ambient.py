@@ -9,41 +9,50 @@ import sqlite3
 
 from . import parked, rooms
 from .common import PAGE, RETENTION, Fields, span
-from .schema import VERSION
+from .schema import PEOPLE, VERSION
+
+PREFIX = "afriend: "
 
 
-def _senders(
-    db: sqlite3.Connection, member: str, now: int, *, untold: bool = False
-) -> list[Fields]:
+def sender(row: sqlite3.Row) -> Fields:
+    """Who a message is from, or to, as a conversation names them."""
+    return dict(
+        id=row["id"],
+        name=row["name"],
+        harness=row["harness"],
+        display=rooms.display_name(dict(row)),
+    )
+
+
+def by_sender(rows: list[sqlite3.Row]) -> list[Fields]:
+    """One entry per sender, in the order their oldest message arrived."""
+    found: dict[str, Fields] = {}
+    for row in rows:
+        entry = found.setdefault(row["id"], {**sender(row), "count": 0, "oldest": row["created"]})
+        entry["count"] += 1
+        entry["oldest"] = min(entry["oldest"], row["created"])
+    return list(found.values())
+
+
+def _senders(db: sqlite3.Connection, member: str, now: int) -> list[Fields]:
     rows = db.execute(
-        """SELECT m.id,m.name,m.harness,m.task,COUNT(*) AS count,MIN(e.created) AS oldest
-           FROM inbox i JOIN events e ON i.event=e.seq JOIN members m ON m.id=e.sender
-           WHERE i.recipient=? AND i.acked IS NULL AND e.expires>? AND (?=0 OR i.told IS NULL)
-           GROUP BY m.id ORDER BY MIN(i.event)""",
-        (member, now, untold),
+        f"""SELECT m.id,m.name,m.harness,m.task,m.emoji,e.created
+           FROM inbox i JOIN events e ON i.event=e.seq JOIN {PEOPLE} m ON m.id=e.sender
+           WHERE i.recipient=? AND i.acked IS NULL AND e.expires>? ORDER BY i.event""",
+        (member, now),
     ).fetchall()
-    return [
-        dict(
-            id=row["id"],
-            name=row["name"],
-            harness=row["harness"],
-            display=rooms.display_name(dict(row)),
-            count=row["count"],
-            oldest=row["oldest"],
-        )
-        for row in rows
-    ]
+    return by_sender(rows)
 
 
 def _oldest(senders: list[Fields]) -> int | None:
     return min((sender["oldest"] for sender in senders), default=None)
 
 
-def _arrivals(db: sqlite3.Connection, member: str, room: str, now: int) -> list[Fields]:
+def arrivals(db: sqlite3.Connection, member: str, room: str, now: int) -> list[Fields]:
     """Open peers that joined since this membership was last told. Marks them told."""
     (noticed,) = db.execute("SELECT noticed FROM members WHERE id=?", (member,)).fetchone()
     rows = db.execute(
-        """SELECT * FROM members WHERE room=? AND id<>? AND seq>?
+        f"""SELECT * FROM {PEOPLE} WHERE room=? AND id<>? AND seq>?
            AND closed IS NULL AND seen>? ORDER BY seq""",
         (room, member, noticed, now - RETENTION),
     ).fetchall()
@@ -56,7 +65,7 @@ def _arrivals(db: sqlite3.Connection, member: str, room: str, now: int) -> list[
 
 
 def report(db: sqlite3.Connection, member: str, room: str, now: int) -> Fields:
-    row = db.execute("SELECT * FROM members WHERE id=?", (member,)).fetchone()
+    row = db.execute(f"SELECT * FROM {PEOPLE} WHERE id=?", (member,)).fetchone()
     info = rooms.identity(row)
     senders = _senders(db, member, now)
     found: Fields = dict(
@@ -64,7 +73,7 @@ def report(db: sqlite3.Connection, member: str, room: str, now: int) -> Fields:
         unread=sum(sender["count"] for sender in senders),
         unread_from=senders,
         oldest=_oldest(senders),
-        joined=_arrivals(db, member, room, now),
+        joined=arrivals(db, member, room, now),
     )
     held = parked.held_for(db, member, room, now)
     if held:
@@ -87,21 +96,7 @@ def line(found: Fields, now: int) -> str:
         parts.append(", ".join(peer["display"] for peer in found["joined"]) + " joined")
     if found.get("held"):
         parts.append(_count(len(found["held"]), "message") + " held as ambiguous")
-    return "afriend: " + "; ".join(parts) if parts else ""
-
-
-def notice(db: sqlite3.Connection, member: str, room: str, now: int) -> str:
-    """The line for a host's own surface. Mail already announced is not repeated."""
-    senders = _senders(db, member, now, untold=True)
-    # Marked per message: one parked long ago can reach this inbox after newer mail.
-    db.execute("UPDATE inbox SET told=? WHERE recipient=? AND told IS NULL", (now, member))
-    found: Fields = dict(
-        unread=sum(sender["count"] for sender in senders),
-        unread_from=senders,
-        oldest=_oldest(senders),
-        joined=_arrivals(db, member, room, now),
-    )
-    return line(found, now)
+    return PREFIX + "; ".join(parts) if parts else ""
 
 
 def peek(db: sqlite3.Connection, binding: str, now: int) -> str:

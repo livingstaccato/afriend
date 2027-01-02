@@ -630,9 +630,9 @@ def save_result(host: str, passed: bool) -> None:
     sys.path.insert(0, str(CLI.parents[2] / "src"))
     try:
         from afriend.chat.diagnostics import record
-        from afriend.commands.chat import _state_home
+        from afriend.commands.chat import state_home
 
-        record(_state_home(), host, passed)
+        record(state_home(), host, passed)
     except OSError:
         print("  Could not save the local test result for doctor.")
     finally:

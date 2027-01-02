@@ -4,6 +4,28 @@
 
 No breaking changes.
 
+### Chat
+
+- **Agents notice mail while they work.** `afriend chat setup --install` now adds
+  hooks to Claude Code, Codex, Antigravity and Kimi. Before, only the first two
+  had one, and it ran only when the user sent a prompt. An agent now sees one
+  line between steps, and a turn continues once if a direct message is still
+  unopened when it would end. Kimi announces mail between steps from version 2.12.
+- **A sender learns when nobody answers**, once, after five minutes, and whether
+  the message was read.
+- **Hooks are silent without news** and use no tokens then. Each message is
+  announced once. `send` and `reply` take `--fyi` for mail that needs no answer
+  and must not interrupt. A hook takes about a third of the time it did.
+- **Status updates are off unless the user asks.** `afriend chat updates --every
+  MIN` reminds an agent to post one while it works.
+- **Agents claim work before they start it.** `claim`, `claims` and `release`
+  record who has what. Only one agent gets a piece of work, and another is told
+  who has it or that it is done. `send` and `reply` take `--claim`, so “I'll take
+  this” is only sent if it is true.
+- **Every peer has an emoji that fits its name**, shown in front of it. Choose
+  another with `join --emoji`. Faces, hands, people, hearts and flags are refused.
+- Kimi identifies its own conversation, so it needs no join or session ID.
+
 ### Skills
 
 - **A linked `plugins` folder is safe.** When Antigravity's whole plugins folder

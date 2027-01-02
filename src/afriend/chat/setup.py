@@ -294,8 +294,11 @@ def setup(
         if host in turnhook.HOSTS:
             path = turnhook.path(host, _roots()[host])
             try:
-                status = turnhook.apply(host, path, executable, install, uninstall=uninstall)
+                wants = [] if uninstall else turnhook.events(host, binary)
+                status = turnhook.apply(
+                    host, path, executable, install, uninstall=uninstall, wants=wants
+                )
             except (OSError, RuntimeError):
                 status = "unavailable"
-            rows.append(dict(host=host, target=f"{turnhook.EVENT} · {path}", status=status))
+            rows.append(dict(host=host, target=f"unread mail hooks · {path}", status=status))
     return dict(receivers=rows, install=install, uninstall=uninstall, repair=repair)

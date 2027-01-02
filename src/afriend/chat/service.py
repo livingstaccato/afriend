@@ -9,7 +9,7 @@ from time import monotonic as _monotonic
 from typing import Protocol
 
 from .. import telemetry
-from . import ambient, messages, parked, rooms, wait
+from . import ambient, attention, claims, messages, parked, rooms, wait
 from .common import RETENTION, ChatError, Context, Fields, new_id
 from .store import transaction
 from .validation import MUTATIONS, validate
@@ -28,6 +28,10 @@ def _dispatch(ctx: Context) -> Fields:
         return rooms.handle(ctx)
     if ctx.op in {"send", "reply", "retract", "ack", "thread", "inbox"}:
         return messages.handle(ctx)
+    if ctx.op in {"claim", "claims", "release"}:
+        return claims.handle(ctx)
+    if ctx.op == "updates":
+        return attention.updates(ctx)
     if ctx.op == "prune":
         from . import retention
 
@@ -131,7 +135,7 @@ class LocalChat:
         if not self.state_home.is_absolute():
             raise ChatError("storage", "Chat requires an absolute state directory.")
         if operation == "notice":
-            return self._notice(binding, now)
+            return self._notice(binding, now, fields.get("event", "prompt"))
         if operation == "join":
             result = self._join(fields, cwd, now, binding, host)
             if "expect" in fields:
@@ -254,7 +258,7 @@ class LocalChat:
             )
             return str(rooms.join(ctx, scope)["session"]), True
 
-    def _notice(self, binding: str | None, now: int | None) -> Fields:
+    def _notice(self, binding: str | None, now: int | None, event: str) -> Fields:
         """One line for a host to show, and nothing for a conversation that never joined."""
         if binding is None:
             return {"line": ""}
@@ -265,7 +269,7 @@ class LocalChat:
                 return {"line": ""}
             sid, room = rooms.check_session(db, handle, current)
             parked.settle(db, room, current)
-            return {"line": ambient.notice(db, sid, room, current)}
+            return {"line": attention.notice(db, sid, room, current, event)}
 
     def _await_peers(
         self, handle: str, selector: str | None, seconds: int, cwd: Path, now: int | None

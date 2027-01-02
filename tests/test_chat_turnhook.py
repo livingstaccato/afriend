@@ -1,117 +1,150 @@
-"""The line a host shows at the start of a turn, and the entry that asks for it."""
+"""The entries setup adds to each host's own hook file, and only those."""
 
 import json
-import os
 from pathlib import Path
 import subprocess
-import sys
+import tomllib
 
-from chat_support import local
 import pytest
 
-from afriend.chat import turnhook
+from afriend.chat import hook, turnhook
 
 EXECUTABLE = Path("/opt/afriend bin/afriend")
-OTHERS = {
-    "model": "opus",
-    "hooks": {
-        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "my-own-hook"}]}],
-        "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
-    },
+MOVED = Path("/elsewhere/afriend")
+MINE = {"hooks": [{"type": "command", "command": "my-own-hook"}]}
+GROUPS = {"model": "opus", "hooks": {"UserPromptSubmit": [MINE], "Stop": [MINE], "Other": [MINE]}}
+TOML = """# my settings
+default_model = "k"  # keep
+
+[[hooks]]
+event = "Stop"
+command = "my-own-hook"
+
+[providers.x]
+note = "has # and [brackets]"
+"""
+EXISTING = {
+    "claude": json.dumps(GROUPS),
+    "codex": json.dumps(GROUPS),
+    "agy": json.dumps({"my-hook": {"Stop": [{"command": "my-own-hook"}]}}),
+    "kimi": TOML,
 }
 
 
-def _notice(root, payload, host="claude"):
-    result = subprocess.run(
-        [sys.executable, "-m", "afriend", "chat", "notice", "--hook", host],
-        input=payload,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        timeout=10,
-        env=dict(
-            os.environ,
-            PYTHONUTF8="1",
-            XDG_STATE_HOME=str(root / "state"),
-            PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
-        ),
-    )
-    assert result.returncode == 0, result
-    return result.stdout
+def _load(host, target):
+    text = target.read_text(encoding="utf-8")
+    return tomllib.loads(text) if host == "kimi" else json.loads(text)
 
 
-def test_a_hook_prints_new_mail_once_and_reads_nothing(tmp_path):
-    import time
-
-    now = int(time.time())
-    me = local(tmp_path, "my-session", "claude")
-    peer = local(tmp_path, "theirs", "codex")
-    me("join", room="r", now=now)
-    peer("join", room="r", name="lark", now=now)
-    peer("send", to=["@claude"], body="secret text", now=now)
-    payload = json.dumps({"session_id": "my-session", "prompt": "hello"})
-    line = _notice(tmp_path, payload)
-    assert line == "afriend: 1 unread from lark · codex; lark · codex joined\n"
-    assert _notice(tmp_path, payload) == ""
-    assert me("checkin", now=now, ambient=True)["unread"] == 1
-
-
-def test_late_bound_mail_is_announced_after_newer_mail(tmp_path):
-    me = local(tmp_path, "mine", "claude")
-    peer = local(tmp_path, "theirs", "codex")
-    sender = peer("join", room="r", name="lark")
-    me("join", room="r")
-    peer("send", to=["@role:tester"], body="older")
-    peer("send", to=["@claude"], body="newer")
-    assert "1 unread" in me("notice")["line"]
-    me("join", room="r", role="tester")
-    assert me("notice")["line"] == f"afriend: 1 unread from {sender['display']}"
+def _commands(host, target):
+    """Every (event, command) the host would run, in its own format."""
+    data = _load(host, target)
+    if host == "kimi":
+        return [(h["event"], h["command"]) for h in data.get("hooks", [])]
+    if host == "agy":
+        return [(e, h["command"]) for named in data.values() for e, hs in named.items() for h in hs]
+    return [
+        (event, h["command"])
+        for event, groups in data.get("hooks", {}).items()
+        for group in groups
+        for h in group["hooks"]
+    ]
 
 
-@pytest.mark.parametrize(
-    "payload", ["", "nonsense", "[]", '{"session_id": 4}', '{"session_id":"x"}']
-)
-def test_a_hook_is_silent_for_a_conversation_that_never_joined(tmp_path, payload):
-    assert _notice(tmp_path, payload) == ""
+@pytest.fixture(params=turnhook.HOSTS)
+def host(request):
+    return request.param
 
 
-@pytest.mark.parametrize("host", turnhook.HOSTS)
-def test_install_keeps_the_users_own_settings_and_uninstall_restores_them(tmp_path, host):
+@pytest.fixture
+def run(host, tmp_path):
     target = turnhook.path(host, tmp_path.resolve())
-    target.write_text(json.dumps(OTHERS))
 
-    def run(install=False, uninstall=False, executable=EXECUTABLE):
+    def apply(install=False, uninstall=False, executable=EXECUTABLE):
         return turnhook.apply(host, target, executable, install, uninstall=uninstall)
 
-    before = target.read_bytes()
-    assert run() == "missing" and target.read_bytes() == before
+    apply.target = target
+    return apply
+
+
+def test_install_keeps_the_users_own_settings_and_uninstall_restores_them(host, run):
+    run.target.write_text(EXISTING[host])
+    before, theirs = _load(host, run.target), _commands(host, run.target)
+    assert run() == "missing" and run.target.read_text() == EXISTING[host]
     assert run(install=True) == "installed"
-    settings = json.loads(target.read_text())
-    mine, ours = settings["hooks"]["UserPromptSubmit"]
-    assert mine == OTHERS["hooks"]["UserPromptSubmit"][0]
-    assert ours["hooks"][0]["command"].endswith(f" chat notice --hook {host}")
+    ours = [c for c in _commands(host, run.target) if c not in theirs]
+    assert sorted(event for event, _ in ours) == sorted(hook.EVENTS[host])
+    assert all(command.endswith(f" chat notice --hook {host}") for _, command in ours)
     assert run() == run(install=True) == "ready"
-    moved = Path("/elsewhere/afriend")
-    assert run(executable=moved) == "outdated"
-    assert run(install=True, executable=moved) == "updated"
-    assert len(json.loads(target.read_text())["hooks"]["UserPromptSubmit"]) == 2
+    assert run(executable=MOVED) == "outdated"
+    assert run(install=True, executable=MOVED) == "updated"
+    assert len(_commands(host, run.target)) == len(theirs) + len(ours)
     assert run(uninstall=True) == "removed"
-    assert json.loads(target.read_text()) == OTHERS
+    assert _load(host, run.target) == before
     assert run(uninstall=True) == "absent"
+    if host == "kimi":
+        assert run.target.read_text() == EXISTING[host]
 
 
-def test_install_creates_a_missing_file(tmp_path):
-    target = turnhook.path("codex", tmp_path.resolve() / "home")
-    assert turnhook.apply("codex", target, EXECUTABLE, True, uninstall=False) == "installed"
-    assert turnhook.apply("codex", target, EXECUTABLE, False, uninstall=True) == "removed"
-    assert json.loads(target.read_text()) == {}
+def test_install_creates_a_missing_file(host, run):
+    assert run(install=True) == "installed" and run() == "ready"
+    assert run(uninstall=True) == "removed"
+    assert _load(host, run.target) == {}
+
+
+def test_an_entry_from_one_event_is_brought_up_to_date(tmp_path):
+    target = turnhook.path("claude", tmp_path.resolve())
+    old = {"type": "command", "command": turnhook.command("claude", EXECUTABLE), "timeout": 5}
+    target.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [old]}]}}))
+    assert turnhook.apply("claude", target, EXECUTABLE, False, uninstall=False) == "outdated"
+    assert turnhook.apply("claude", target, EXECUTABLE, True, uninstall=False) == "updated"
+    assert sorted(e for e, _ in _commands("claude", target)) == sorted(hook.EVENTS["claude"])
 
 
 @pytest.mark.parametrize(
-    "text", ["{broken", "[]", '{"hooks": []}', '{"hooks":{"UserPromptSubmit":{}}}']
+    "host,text",
+    [
+        *(
+            ("claude", text)
+            for text in ("{broken", "[]", '{"hooks": []}', '{"hooks":{"UserPromptSubmit":{}}}')
+        ),
+        ("agy", "[]"),
+        ("agy", '{"afriend-chat": []}'),
+        ("kimi", "broken = "),
+        ("kimi", 'hooks = [{ event = "Stop", command = "mine" }]\n'),
+        ("kimi", 'hooks = "odd"\n'),
+    ],
 )
-def test_a_file_it_cannot_understand_is_left_alone(tmp_path, text):
-    target = turnhook.path("claude", tmp_path.resolve())
+def test_a_file_it_cannot_understand_is_left_alone(tmp_path, host, text):
+    target = turnhook.path(host, tmp_path.resolve())
     target.write_text(text)
-    assert turnhook.apply("claude", target, EXECUTABLE, True, uninstall=False) == "conflict"
+    assert turnhook.apply(host, target, EXECUTABLE, True, uninstall=False) == "conflict"
     assert target.read_text() == text
+
+
+def test_kimi_text_around_our_entries_survives(tmp_path):
+    target = turnhook.path("kimi", tmp_path.resolve())
+    target.write_text(TOML)
+    turnhook.apply("kimi", target, EXECUTABLE, True, uninstall=False)
+    with target.open("a") as out:
+        out.write('# a note of mine\n\n[models.y]\ntext = """\n[[hooks]]\nevent\n"""\n')
+    assert turnhook.apply("kimi", target, MOVED, True, uninstall=False) == "updated"
+    assert turnhook.apply("kimi", target, MOVED, False, uninstall=True) == "removed"
+    text = target.read_text()
+    assert "# a note of mine" in text and "# my settings" in text
+    assert tomllib.loads(text)["models"]["y"]["text"] == "[[hooks]]\nevent\n"
+
+
+@pytest.mark.parametrize(
+    "said,between",
+    [("2.11.0", False), ("2.12.0", True), ("kimi 3.0.1", True), ("", False), (None, False)],
+)
+def test_kimi_only_gets_an_event_its_version_knows(monkeypatch, said, between):
+    def run(argv, **_):
+        if said is None:
+            raise OSError("gone")
+        return subprocess.CompletedProcess(argv, 0, said, "")
+
+    monkeypatch.setattr(turnhook.subprocess, "run", run)
+    assert ("PostToolBatch" in turnhook.events("kimi", "/bin/kimi")) is between
+    assert {"UserPromptSubmit", "Stop"} <= set(turnhook.events("kimi", "/bin/kimi"))

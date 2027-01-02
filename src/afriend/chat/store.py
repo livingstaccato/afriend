@@ -15,7 +15,7 @@ from ..secureio import (
     secure_validate_directory,
 )
 from .common import ChatError
-from .schema import ensure
+from .schema import ensure, stand_in
 
 # A separate close() of the database descriptor can drop POSIX process locks.
 # Serialize file validation with database use in this process.
@@ -134,6 +134,7 @@ def snapshot(home: Path) -> Iterator[sqlite3.Connection | None]:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.3)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA trusted_schema=OFF")
+            stand_in(db)
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             yield db

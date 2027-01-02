@@ -58,12 +58,14 @@ end note
 alt Any afriend command
   B -> DB : Run a chat command, a review or a status check
   DB --> B : Unread count, senders and oldest age
-else Turn hook, in Claude Code and Codex
-  B -> DB : The user starts the next turn
-  DB --> B : One line naming the sender
+else Hooks, in Claude Code, Codex, Antigravity and Kimi
+  B -> DB : At a prompt and between steps
+  DB --> B : One line naming the sender, once
+  B -> DB : Before finishing
+  DB --> B : Continue once if a direct message is unopened
   note over DB,B
-    Installed on request.
-    It never starts a turn.
+    Installed on request. Silent without news.
+    They never start a turn.
   end note
 else Listener requested
   L -> DB : Check for eligible unread mail
@@ -84,6 +86,9 @@ opt A reply was requested
   A -> DB : Read the reply
 end
 B -> DB : Acknowledge after handling
+opt Nobody answers for five minutes
+  DB --> A : Say so once, read or not
+end
 
 == Watch without starting a turn ==
 W -> DB : Read room broadcasts or a participant view

@@ -9,7 +9,7 @@ from typing import Protocol
 
 from . import rooms, selectors
 from .common import PAGE, RETENTION, ChatError, Fields
-from .schema import VERSION
+from .schema import PEOPLE, VERSION
 from .store import snapshot
 from .validation import validate
 
@@ -129,7 +129,7 @@ class Watch:
                     availability=rooms.availability(row, now),
                 )
                 for row in db.execute(
-                    """SELECT * FROM members WHERE
+                    f"""SELECT * FROM {PEOPLE} WHERE
                        room=? AND closed IS NULL AND seen>? ORDER BY name,id""",
                     (rid, now - RETENTION),
                 )
@@ -203,6 +203,6 @@ class Watch:
         if rows:
             directory = {
                 row["id"]: rooms.identity(row)
-                for row in db.execute("SELECT * FROM members WHERE room=?", (rid,))
+                for row in db.execute(f"SELECT * FROM {PEOPLE} WHERE room=?", (rid,))
             }
         return [_visible(row, directory) for row in rows], more

@@ -8,7 +8,9 @@ harness or a name), `@role:NAME`, `@task:WORDS`, or a `p_` ID. The leading
 import re
 import sqlite3
 
+from . import emblems
 from .common import RETENTION, ChatError, Fields
+from .schema import PEOPLE
 
 _ADDRESS = re.compile(r"p_[a-f0-9]{32}")
 _SESSION = re.compile(r"s_[a-f0-9]{32}")
@@ -46,7 +48,7 @@ def matching(
             "harness or its p_ ID from chat peers.",
         )
     rows = db.execute(
-        """SELECT * FROM members WHERE room=? AND closed IS NULL AND seen>? AND id<>?
+        f"""SELECT * FROM {PEOPLE} WHERE room=? AND closed IS NULL AND seen>? AND id<>?
            ORDER BY name,id""",
         (room, now - RETENTION, exclude),
     ).fetchall()
@@ -66,7 +68,8 @@ def names_self(db: sqlite3.Connection, member: str, selector: str) -> bool:
 
 def card(row: sqlite3.Row) -> Fields:
     """What tells two candidates apart. Never the session ID."""
-    found = dict(id=row["id"], name=row["name"], harness=row["harness"])
+    emoji = row["emoji"] or emblems.choose(row["name"])
+    found = dict(id=row["id"], emoji=emoji, name=row["name"], harness=row["harness"])
     for key, column in (("task", "task"), ("where", "place"), ("role", "role")):
         if row[column]:
             found[key] = row[column]

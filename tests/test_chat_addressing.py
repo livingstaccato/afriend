@@ -162,7 +162,7 @@ def test_every_part_of_a_display_name_selects_its_peer(tmp_path, selector):
     peer = call(
         "join", room="r", name="lark", harness="codex", role="author", task="Fix the resume path"
     )
-    assert peer["display"] == "lark · codex · Fix the resume path"
+    assert peer["display"] == "🎶 lark · codex · Fix the resume path"
     assert call("send", sender, to=[selector], body="x")["recipients"] == [peer["id"]]
 
 
@@ -238,7 +238,7 @@ def test_every_operation_reports_unread_mail(tmp_path, operation):
     chat(tmp_path, "send", "--session", writer, "--to", "reader", "hello")
     told = chat(tmp_path, *operation, "--session", reader["session"], whole=True)
     assert told["ambient"]["unread"] == 1
-    assert told["ambient"]["unread_from"][0]["display"] == "writer · codex"
+    assert told["ambient"]["unread_from"][0]["display"].endswith(" writer · codex")
     assert [peer["name"] for peer in told["ambient"]["joined"]] == ["writer"]
     again = chat(tmp_path, *operation, "--session", reader["session"], whole=True)
     assert again["ambient"]["unread"] == 1 and again["ambient"]["joined"] == []

@@ -25,13 +25,24 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
+def _badge(emoji: object) -> str:
+    """A peer's emoji and a space, where this terminal can show one."""
+    try:
+        str(emoji or "").encode(sys.stdout.encoding or "utf-8")
+    except UnicodeEncodeError:
+        return ""
+    return f"{_safe(emoji)} " if emoji else ""
+
+
 def _voice(peer: Fields) -> str:
     name = _safe(peer["name"])
-    return f"{_safe(peer['nickname'])} · {name}" if peer.get("nickname") else name
+    if peer.get("nickname"):
+        name = f"{_safe(peer['nickname'])} · {name}"
+    return _badge(peer.get("emoji")) + name
 
 
 def _name(peer: Fields) -> str:
-    """Always compound: `lark · codex · <task>`, then what the peer declared."""
+    """Always compound: `🎶 lark · codex · <task>`, then what the peer declared."""
     parts = [_voice(peer)]
     if peer.get("harness_mismatch") or peer.get("harness") not in (None, "unknown", peer["name"]):
         harness = _safe(peer["harness"])
@@ -195,6 +206,16 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
                 # More than the message just sent: earlier mail is waiting too.
                 screen.note(f"{peer['display']}: {peer['mail_status']}")
         _ids(screen, data)
+    elif op in ("claim", "claims", "release"):
+        _claims(screen, op, data)
+    elif op == "updates":
+        every = data["every"]
+        screen.title("Updates", f"every {every} min" if every else "off")
+        screen.note(
+            "This session is reminded between steps, while it is working."
+            if every
+            else "Use --every MIN to be reminded to post one while you work."
+        )
     elif op == "ack":
         screen.title("Receipt acknowledged")
         screen.field("Message", data["message"])
@@ -244,6 +265,28 @@ def display_ambient(op: str, ambient: Fields) -> None:
         )
 
 
+def _claims(screen: _Screen, op: str, data: Fields) -> None:
+    if op == "release":
+        screen.title("Work finished" if data["state"] == "done" else "Work released")
+        screen.field("Claim", data["claim"])
+        return
+    if op == "claim":
+        screen.title("Yours", data["work"])
+        screen.field("Claim", data["claim"])
+        if data["others"]:
+            screen.note("Others are working on this. Check that yours does not overlap:")
+    else:
+        screen.title("Work taken on", _count(len(data["claims"]), "claim"))
+    for item in data["others"] if op == "claim" else data["claims"]:
+        state = "finished" if item["state"] == "done" else f"active {item['seen']}"
+        who = item["by"] + ("  (you)" if item["yours"] else "")
+        screen.note(f"{who}: {item['work']}  ·  {state}")
+        if item["paths"]:
+            screen.note("  " + ", ".join(item["paths"]))
+        if item["yours"]:
+            screen.field("Claim", item["claim"])
+
+
 def _roster(screen: _Screen, data: Fields) -> None:
     members = data["members"]
     screen.title(_count(len(members), "member"), data["scope"])
@@ -278,7 +321,7 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
         width = max(4, max(len(_name(p)) for p in peers))
         compact = width + 60 <= screen.width
         if compact:
-            screen.line(screen.paint("2", f"  {'Peer':<{width}}  Status     Seen     ID"))
+            screen.line(screen.paint("2", f"  {'Peer':<{width + 1}}  Status     Seen     ID"))
         for peer in peers:
             age = _age(now - peer["seen"])
             status = _safe(peer["availability"])
@@ -340,7 +383,8 @@ def _messages(screen: _Screen, op: str, data: Fields) -> None:
     for item in items:
         screen.line()
         audience = ", ".join(item["recipient_names"])
-        screen.line("  " + screen.paint("1", _safe(item["sender_name"])) + " → " + _safe(audience))
+        sender = _badge(item.get("sender_emoji")) + _safe(item["sender_name"])
+        screen.line("  " + screen.paint("1", sender) + " → " + _safe(audience))
         screen.note(f"{item['kind']}  ·  {_time(item['created'])}")
         if item.get("visibility") == "room":
             screen.note("Room watchers can see this message and its replies.")

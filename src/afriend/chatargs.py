@@ -8,13 +8,14 @@ _DESCRIPTION = """Exchange messages with open sessions on this machine. Delivery
 Peers can also start a bounded listener to receive host notices.
 
 Operations by workflow:
-  Setup:         setup, mcp, join, listen, unlisten, notice, checkin, leave, watch, prune
+  Setup:         setup, mcp, join, listen, unlisten, notice, checkin, updates, leave, watch, prune
   People:        who, peers
   Messaging:     send, retract, inbox, ack, reply, thread, wait
+  Shared work:   claim, claims, release
   Task handoffs: offer, accept, decline, progress, complete, fail, cancel, status
   Peer review:   review, submit, result"""
 
-_EXAMPLES = """In a host that names its own conversation (Claude Code, Codex, Antigravity)
+_EXAMPLES = """In a host that names its own conversation (Claude Code, Codex, Antigravity, Kimi)
   afriend chat who
   afriend chat send --to @codex "Which case is missing?"
   afriend chat peers @codex --wait 60
@@ -158,6 +159,53 @@ def _wait_options(wait: argparse.ArgumentParser) -> None:
     )
 
 
+def _updates_options(updates: argparse.ArgumentParser) -> None:
+    pace = updates.add_mutually_exclusive_group()
+    pace.add_argument(
+        "--every", type=int, metavar="MIN", help="remind this session every MIN minutes"
+    )
+    pace.add_argument(
+        "--off", dest="every", action="store_const", const=0, help="stop the reminders"
+    )
+
+
+def _claim_options(claim: argparse.ArgumentParser) -> None:
+    claim.add_argument("work", metavar="WORK", help="the work in a few words")
+    claim.add_argument(
+        "--path", action="append", metavar="PATH", help="file or folder it changes (repeatable)"
+    )
+    how = claim.add_mutually_exclusive_group()
+    how.add_argument(
+        "--take",
+        action="store_true",
+        default=None,
+        help="take it over from its holder, who is told",
+    )
+    how.add_argument(
+        "--anyway", action="store_true", default=None, help="it is different work, or worth redoing"
+    )
+
+
+def _message_options(cmd: argparse.ArgumentParser) -> None:
+    cmd.add_argument(
+        "--fyi",
+        action="store_true",
+        default=None,
+        help="no answer needed: never interrupts or holds the recipient's turn",
+    )
+    cmd.add_argument(
+        "--claim",
+        action="append",
+        metavar="WORK",
+        help="take on this work too. Nothing is sent if a peer already has it (repeatable)",
+    )
+    cmd.add_argument(
+        "--effect",
+        choices=("auto", "none", *EFFECTS),
+        help="watch animation (default auto from emoji or emphasis)",
+    )
+
+
 def configure_chat(parser: argparse.ArgumentParser) -> None:
     parser.description = _DESCRIPTION
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
@@ -201,10 +249,12 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     notice = operation("notice", "print one line about unread mail and new peers, or nothing")
     notice.add_argument(
         "--hook",
-        choices=("claude", "codex"),
-        help="read the conversation from this host's hook input on standard input",
+        choices=("claude", "codex", "agy", "kimi"),
+        help="answer this host's hook: read its input on standard input, reply in its format",
     )
     operation("checkin", "refresh your presence")
+    updates = operation("updates", "show or set reminders to post an update (off by default)")
+    _updates_options(updates)
     operation("leave", "close this membership")
 
     watch = operation(
@@ -236,16 +286,19 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     reply.add_argument("message", metavar="MESSAGE")
     _input(reply)
     for cmd in (send, reply):
-        cmd.add_argument(
-            "--effect",
-            choices=("auto", "none", *EFFECTS),
-            help="watch animation (default auto from emoji or emphasis)",
-        )
+        _message_options(cmd)
     thread = operation("thread", "read the conversation, including acknowledged messages")
     thread.add_argument("thread", metavar="THREAD")
     thread.add_argument("--cursor", help="continue from the previous page")
     wait = operation("wait", "wait for mail, replies or a request outcome")
     _wait_options(wait)
+
+    claim = operation("claim", "take on work, or learn who already has it", key=True)
+    _claim_options(claim)
+    operation("claims", "show who has taken on what, and what was finished today")
+    release = operation("release", "give up work you claimed, or report it finished")
+    release.add_argument("target", metavar="CLAIM")
+    release.add_argument("--done", action="store_true", default=None, help="it is finished")
 
     offer = operation("offer", "offer a task for explicit acceptance", key=True)
     offer.add_argument(
@@ -333,6 +386,9 @@ def _join_options(join: argparse.ArgumentParser) -> None:
         help="retry a lost join with this key (random, private, 16 characters or more)",
     )
     join.add_argument("--name", help="routing name (default: this conversation's own word)")
+    join.add_argument(
+        "--emoji", help="shown before your name (default: one that fits it; no faces or flags)"
+    )
     join.add_argument("--role", help="public role, e.g. testability or author")
     join.add_argument("--task", help="what this conversation is working on, e.g. its title")
     join.add_argument("--expect", metavar="SELECTOR", help="wait for this peer after joining")

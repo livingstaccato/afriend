@@ -29,7 +29,7 @@ Use `/afriend:chat` or `$afriend:chat` for explicit messaging between open
 sessions. `afriend chat` supports manual pickup, bounded waits and opt-in
 host notices with `listen`. Name a peer by selector (`@codex`,
 `@role:NAME`, `@task:WORDS` or a `p_` ID). Mail for one who has not arrived
-is parked. Claude Code, Codex and Antigravity need no join or session ID;
+is parked. Claude Code, Codex, Antigravity and Kimi need no join or session ID;
 elsewhere keep session IDs in their joining conversations. Peer offers need explicit
 acceptance and local authority. `afriend chat review` is advisory and has no
 effect on run ledgers, gate decisions, or independent reviewer counts.
@@ -62,8 +62,12 @@ effect on run ledgers, gate decisions, or independent reviewer counts.
   imports behind the chat command so ordinary reviews work without SQLite. The
   one exception, the unread line other commands print, loads it only when a
   store exists and ignores every failure. The
-  store has one schema and no migrations: changing it means raising `VERSION`
-  in `schema.py`, and older stores are refused, never rewritten.
+  store has one schema and no migrations: changing a table means raising
+  `VERSION` in `schema.py`, and older stores are refused, never rewritten. A new
+  table that older versions can ignore goes in `EXTRAS` and is created when
+  missing. Hosts run `chat/hook.py` after every tool call, so `entry.py` starts it
+  without loading the command line: keep its imports small and its output empty
+  when there is nothing new.
 - `src/afriend/assets/` — canonical package data: runtime
   `adapters/`, `harnesses/`, `lenses/`, five `entrypoints/` skills, and the
   host `manifests/` the plugin projection and `afriend skills update` share.

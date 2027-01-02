@@ -3,9 +3,10 @@
 import json
 from sqlite3 import Row
 
-from . import parked, selectors
+from . import claims, emblems, parked, selectors
 from .common import PAGE, RETENTION, ChatError, Context, Fields, new_id
 from .rooms import mark_read, named
+from .schema import PEOPLE
 
 
 def _unavailable() -> ChatError:
@@ -34,16 +35,17 @@ def emit(
     parent: str | None = None,
     room_post: bool = False,
     waiting: tuple[str, ...] = (),
+    claimed: list[Fields] | None = None,
 ) -> Fields:
     if (not recipients and not room_post and not waiting) or len(recipients) > PAGE:
         raise ChatError("invalid_target", f"Choose between 1 and {PAGE} recipients.")
     ids = [ctx.session, *recipients]
     marks = ",".join("?" for _ in ids)
-    names = dict(
-        ctx.db.execute(
-            f"SELECT id,name FROM members WHERE room=? AND id IN ({marks})", (ctx.room, *ids)
-        )
-    )
+    people = ctx.db.execute(
+        f"SELECT id,name,emoji FROM {PEOPLE} WHERE room=? AND id IN ({marks})", (ctx.room, *ids)
+    ).fetchall()
+    names = {row["id"]: row["name"] for row in people}
+    emoji = {row["id"]: row["emoji"] for row in people}
     if len(names) != len(ids):
         raise _unavailable()
     message = new_id("m")
@@ -58,6 +60,7 @@ def emit(
         kind=kind,
         sender=ctx.session,
         sender_name=names[ctx.session],
+        sender_emoji=emoji[ctx.session] or emblems.choose(names[ctx.session]),
         recipients=recipients,
         recipient_names=[names[r] for r in recipients],
         created=ctx.now,
@@ -65,6 +68,8 @@ def emit(
         body=body,
         visibility="room" if room_post else "participants",
         effect=ctx.fields.get("effect", "auto"),
+        fyi=ctx.fields.get("fyi", False),
+        claims=claimed or [],
         # Queued reached an inbox or the room. Parked has no recipient yet.
         delivery="queued" if recipients or room_post else "parked",
         parked=[dict(selector=selector, state="parked") for selector in waiting],
@@ -129,6 +134,7 @@ def _send(ctx: Context) -> Fields:
         ctx.fields["body"],
         room_post=ctx.fields.get("broadcast", False),
         waiting=tuple(waiting),
+        claimed=claims.announced(ctx),
     )
 
 
@@ -154,6 +160,7 @@ def _reply(ctx: Context) -> Fields:
         parent=msg["message"],
         thread=msg["thread"],
         room_post=bool(row["room_post"]),
+        claimed=claims.announced(ctx),
     )
 
 
@@ -184,7 +191,7 @@ def _page(ctx: Context) -> Fields:
             (ctx.session, last, ctx.room, ctx.now, PAGE + 1),
         ).fetchall()
     items = [json.loads(r[0]) for r in rows[:PAGE]]
-    mark_read(ctx)
+    mark_read(ctx, items)
     return {"items": items, "next_cursor": items[-1]["message"] if len(rows) > PAGE else None}
 
 

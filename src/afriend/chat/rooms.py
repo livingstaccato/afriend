@@ -7,8 +7,9 @@ import sqlite3
 
 from .. import gitproc
 from ..errors import AfError
-from . import names, selectors
+from . import emblems, names, selectors
 from .common import NOTICE_HOSTS, RETENTION, ChatError, Context, Fields, new_id, span
+from .schema import PEOPLE
 
 
 def scope(cwd: Path, fields: Fields) -> str:
@@ -60,7 +61,8 @@ def place(cwd: Path) -> str | None:
 
 
 def identity(row: sqlite3.Row) -> Fields:
-    info = dict(name=row["name"], harness=row["harness"])
+    emoji = row["emoji"] or emblems.choose(row["name"])
+    info = dict(name=row["name"], emoji=emoji, harness=row["harness"])
     for key in ("nickname", "role", "model", "task"):
         if row[key]:
             info[key] = row[key]
@@ -68,8 +70,9 @@ def identity(row: sqlite3.Row) -> Fields:
 
 
 def display_name(info: Fields) -> str:
-    """How a peer is always shown: `lark · codex · <task>`. Any part selects it."""
-    parts = [str(info["name"])]
+    """How a peer is always shown: `🎶 lark · codex · <task>`. Any word selects it."""
+    name = str(info["name"])
+    parts = [f"{info.get('emoji') or emblems.choose(name)} {name}"]
     if info.get("harness") not in (None, "unknown", info["name"]):
         parts.append(str(info["harness"]))
     if info.get("task"):
@@ -143,9 +146,29 @@ def _check_delivery(delivery: str, harness: str) -> None:
         )
 
 
+def _wear(ctx: Context, sid: str, room: str, name: str) -> None:
+    """Keep the emoji this member chose, or give it one that fits its name."""
+    chosen = ctx.fields.get("emoji")
+    held = ctx.db.execute("SELECT chosen FROM emblems WHERE member=?", (sid,)).fetchone()
+    if chosen is None and held is not None and held["chosen"]:
+        return
+    worn = {
+        str(row["emoji"] or emblems.choose(row["name"]))
+        for row in ctx.db.execute(
+            f"""SELECT name,emoji FROM {PEOPLE}
+                WHERE room=? AND closed IS NULL AND seen>? AND id<>?""",
+            (room, ctx.now - RETENTION, sid),
+        )
+    }
+    ctx.db.execute(
+        "INSERT OR REPLACE INTO emblems VALUES(?,?,?)",
+        (sid, chosen or emblems.choose(name, worn), chosen is not None),
+    )
+
+
 def _restate(ctx: Context, sid: str) -> None:
     """Apply what an explicit join chose to the membership this conversation has."""
-    row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
+    row = ctx.db.execute(f"SELECT * FROM {PEOPLE} WHERE id=?", (sid,)).fetchone()
     harness, source = (row["harness"], row["harness_source"])
     if "harness" in ctx.fields:
         harness, source = _harness(ctx)
@@ -171,6 +194,8 @@ def _restate(ctx: Context, sid: str) -> None:
             sid,
         ),
     )
+    if name != row["name"] or "emoji" in ctx.fields or not row["emoji"]:
+        _wear(ctx, sid, row["room"], name)
 
 
 def join(ctx: Context, key: str) -> Fields:
@@ -222,12 +247,13 @@ def join(ctx: Context, key: str) -> Fields:
             ctx.binding,
         ),
     )
+    _wear(ctx, sid, room, name)
     return member(ctx, sid, key)
 
 
 def member(ctx: Context, sid: str, key: str) -> Fields:
     """A member as it sees itself, with the session ID it acts with."""
-    row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
+    row = ctx.db.execute(f"SELECT * FROM {PEOPLE} WHERE id=?", (sid,)).fetchone()
     return dict(session=row["handle"], **_view(row, key, ctx.now))
 
 
@@ -247,7 +273,7 @@ def check_session(db: sqlite3.Connection, handle: str, now: int) -> tuple[str, s
 
 def _open(ctx: Context, *, with_self: bool) -> list[sqlite3.Row]:
     rows: list[sqlite3.Row] = ctx.db.execute(
-        """SELECT * FROM members WHERE room=? AND closed IS NULL AND seen>?
+        f"""SELECT * FROM {PEOPLE} WHERE room=? AND closed IS NULL AND seen>?
            ORDER BY name,id""",
         (ctx.room, ctx.now - RETENTION),
     ).fetchall()
@@ -273,11 +299,16 @@ def _mail(ctx: Context, row: sqlite3.Row) -> Fields:
     return dict(unread=unread, oldest_unread=oldest, last_read=last, mail_status=", ".join(parts))
 
 
-def mark_read(ctx: Context) -> None:
-    """Record that this member was shown its messages."""
+def mark_read(ctx: Context, items: list[Fields]) -> None:
+    """Record that this member was shown its messages, and which."""
     ctx.db.execute(
         "UPDATE members SET last_read=? WHERE id=? AND COALESCE(last_read,0)<?",
         (ctx.now, ctx.session, ctx.now),
+    )
+    ctx.db.executemany(
+        """INSERT OR IGNORE INTO marks SELECT i.recipient,i.event,'read',?
+           FROM inbox i JOIN events e ON e.seq=i.event WHERE i.recipient=? AND e.id=?""",
+        [(ctx.now, ctx.session, item["message"]) for item in items],
     )
 
 
@@ -285,7 +316,7 @@ def standing(ctx: Context, recipients: list[str]) -> list[Fields]:
     """How each recipient's inbox stands, in the order given."""
     found = []
     for sid in recipients:
-        row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
+        row = ctx.db.execute(f"SELECT * FROM {PEOPLE} WHERE id=?", (sid,)).fetchone()
         if row is not None:
             found.append(dict(id=sid, display=display_name(identity(row)), **_mail(ctx, row)))
     return found

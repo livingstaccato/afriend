@@ -431,7 +431,9 @@ def test_setup_works_through_a_linked_config_directory(no_hosts, tmp_path, monke
     assert (dotfiles / "pi/agent/extensions/afriend.ts").is_file()
     code, rows = run("--uninstall", *hosts)
     assert code == 0 and set(rows.values()) == {"removed"}
-    assert not [path for path in dotfiles.rglob("*") if path.is_file()]
+    (left,) = [path for path in dotfiles.rglob("*") if path.is_file()]
+    # The hook file may be the user's own, so it is emptied and never deleted.
+    assert left.name == "hooks.json" and json.loads(left.read_text()) == {}
 
 
 @pytest.mark.posix_only(reason="unprivileged symlinks are not portable on Windows")

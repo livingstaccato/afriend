@@ -2,6 +2,7 @@
 
 import re
 
+from . import emblems
 from .common import (
     EFFECTS,
     MAX_ARTIFACT,
@@ -19,16 +20,20 @@ MIN_JOIN_KEY = 16
 
 # Required fields, optional fields. A sender is always taken from the binding.
 _RULES = {
-    "join": ("", "name room delivery harness key role model task expect timeout"),
+    "join": ("", "name room delivery harness key role model task emoji expect timeout"),
     "peers": ("", "match wait"),
     "who": ("", ""),
-    "notice": ("", ""),
+    "notice": ("", "event"),
     "retract": ("message", ""),
     "leave": ("", ""),
     "checkin": ("", ""),
+    "updates": ("", "every"),
+    "claim": ("work", "path take anyway key"),
+    "claims": ("", ""),
+    "release": ("target", "done"),
     "unlisten": ("", ""),
-    "send": ("body", "to broadcast key effect"),
-    "reply": ("message body", "key effect"),
+    "send": ("body", "to broadcast key effect fyi claim"),
+    "reply": ("message body", "key effect fyi claim"),
     "inbox": ("", "cursor"),
     "ack": ("message", ""),
     "thread": ("thread", "cursor"),
@@ -51,6 +56,8 @@ RANGES = {
     "wait": (0, 120),
     "replies": (1, PAGE),
     "older_than": (0, 365000),
+    # Minutes between reminders to post an update. Zero turns them off.
+    "every": (0, 1440),
 }
 
 
@@ -64,18 +71,36 @@ def _check(name: str, value: object, op: str) -> bool:
         if type(value) is not int or not low <= value <= high:
             raise ChatError("invalid_field", f"Choose {name} between {low} and {high}.")
         return True
-    if name in ("broadcast", "confirm", "include_artifact"):
+    if name in ("broadcast", "confirm", "include_artifact", "fyi", "take", "anyway", "done"):
         return type(value) is bool
     if (op == "watch" and name == "peer") or name in ("match", "expect", "task"):
         return _text(value, 128) and str(value).isprintable()
+    if name == "work":
+        return _text(value, 200) and str(value).isprintable()
+    if name in ("claim", "path"):
+        return (
+            isinstance(value, list)
+            and 1 <= len(value) <= PAGE
+            and all(_text(v, 200) and v.isprintable() for v in value)
+        )
     if name in ("to", "peer"):
         return (
             isinstance(value, list)
             and 1 <= len(value) <= PAGE
             and all(_text(v, 128) for v in value)
         )
+    if name == "emoji":
+        if not emblems.allowed(value):
+            raise ChatError(
+                "invalid_field",
+                "Choose one emoji of a thing, a plant or an animal. Faces, hands, people, "
+                "hearts and flags are not allowed.",
+            )
+        return True
     if name == "effect":
         return value in ("auto", "none", *EFFECTS)
+    if name == "event":
+        return value in ("prompt", "step", "stop")
     if name == "kind":
         return value in ("message", "offer", "review")
     if name == "body":
@@ -141,6 +166,8 @@ def validate(
         raise ChatError("unsupported_delivery", "Choose manual or live delivery.")
     if "timeout" in fields and op == "join" and "expect" not in fields:
         raise ChatError("invalid_fields", "Use --timeout with --expect.")
+    if fields.get("take") and fields.get("anyway"):
+        raise ChatError("invalid_fields", "Use --take or --anyway, not both.")
     if op == "send" and bool(fields.get("to")) == bool(fields.get("broadcast")):
         raise ChatError("invalid_target", "Choose recipients or a room broadcast.")
     if {"sender_filter", "kind"} & fields.keys() and {"request", "thread"} & fields.keys():

@@ -468,13 +468,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     chat_info: dict[str, object] = {"sqlite_detected": chat_sqlite, "hosts_on_path": chat_hosts}
     if getattr(args, "chat", False):
         from ..chat.diagnostics import display, inspect
-        from .chat import _state_home
+        from .chat import state_home
 
         # Chat does not depend on what reviews may use, so look for every host,
         # including the ones the survey skipped. This finds files, runs none.
         chat_hosts = [name for name in NOTICE_HOSTS if execresolve.safe_which(name)]
         chat_info["hosts_on_path"] = chat_hosts
-        receivers = inspect(_state_home(), chat_hosts)
+        receivers = inspect(state_home(), chat_hosts)
         chat_info["receivers"] = receivers
 
     probed: dict[str, Any] | None = None

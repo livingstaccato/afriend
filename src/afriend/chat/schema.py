@@ -56,6 +56,39 @@ MESSAGES = (
         sender TEXT, retry_key TEXT, signature TEXT, response TEXT, expires INTEGER,
         PRIMARY KEY(sender,retry_key))""",
 )
+# What hooks remember, each member's emoji and the work it took on. An older afriend ignores these tables and never fails on
+# them, so they are added to a store that lacks them and need no new version.
+# `kind` is read, held (a turn was kept open for it) or overdue (its sender was
+# told nobody answered).
+EXTRAS = (
+    """CREATE TABLE IF NOT EXISTS marks(
+        member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        event INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE,
+        kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(member,event,kind))""",
+    "CREATE INDEX IF NOT EXISTS event_marks ON marks(event,kind)",
+    """CREATE TABLE IF NOT EXISTS pace(
+        member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+        every INTEGER NOT NULL, due INTEGER NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS emblems(
+        member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+        emoji TEXT NOT NULL, chosen INTEGER NOT NULL)""",
+    # Work a member took on. `state` is open, done, released or taken.
+    """CREATE TABLE IF NOT EXISTS claims(
+        id TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        work TEXT NOT NULL, paths TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)""",
+)
+# Members with the emoji each is shown with. Reads like the table itself.
+PEOPLE = "(SELECT p.*,(SELECT emoji FROM emblems WHERE member=p.id) AS emoji FROM members p)"
+
+
+def stand_in(db: sqlite3.Connection) -> None:
+    """Let a read-only connection read a store no newer afriend has written to."""
+    found = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+    if {"marks", "pace", "emblems", "claims"} <= found or "members" not in found:
+        return
+    for statement in EXTRAS:
+        if statement.startswith("CREATE TABLE"):
+            db.execute(statement.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
 
 
 def ensure(db: sqlite3.Connection) -> None:
@@ -63,6 +96,8 @@ def ensure(db: sqlite3.Connection) -> None:
 
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version == VERSION:
+        for statement in EXTRAS:
+            db.execute(statement)
         return
     if version != 0:
         raise ChatError(
@@ -70,6 +105,6 @@ def ensure(db: sqlite3.Connection) -> None:
             "This chat store was written by a different version of afriend. "
             "Remove the afriend/chat directory in your state home to start a new one.",
         )
-    for statement in (*ROOMS, *MESSAGES, *tasks.SCHEMA, *reviews.SCHEMA):
+    for statement in (*ROOMS, *MESSAGES, *EXTRAS, *tasks.SCHEMA, *reviews.SCHEMA):
         db.execute(statement)
     db.execute(f"PRAGMA user_version={VERSION}")

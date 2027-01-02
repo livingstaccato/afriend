@@ -42,7 +42,7 @@ dependencies = []
 telemetry = ["provide-telemetry[otel]>=0.12.0"]
 
 [project.scripts]
-afriend = "afriend.cli:main"
+afriend = "afriend.entry:main"
 
 [project.urls]
 Repository = "https://github.com/livingstaccato/afriend"

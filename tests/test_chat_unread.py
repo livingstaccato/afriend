@@ -27,7 +27,7 @@ def test_mail_piling_up_is_visible_to_both_sides(tmp_path):
     for minute in (0, 5, 10):
         sent = peer("send", to=["@claude"], body="urgent", now=1000 + minute * MINUTE)
     (status,) = sent["recipient_status"]
-    assert status["display"] == "asker · claude"
+    assert status["display"].endswith(" asker · claude")
     assert (status["unread"], status["oldest_unread"], status["last_read"]) == (3, 1000, None)
     assert status["mail_status"] == "3 unread, oldest 10 min, never read"
 
@@ -36,7 +36,7 @@ def test_mail_piling_up_is_visible_to_both_sides(tmp_path):
     assert (told["unread"], told["oldest"]) == (3, 1000)
     assert told["unread_from"][0]["oldest"] == 1000
     line = me("notice", now=now)["line"]
-    assert line == "afriend: 3 unread from lark · codex, oldest 41 min"
+    assert line == "afriend: 3 unread from 🎶 lark · codex, oldest 41 min"
 
     # Listing peers is not reading. Opening the inbox is.
     (seen,) = peer("peers", now=now)["peers"]
@@ -110,7 +110,7 @@ def test_a_command_outside_chat_says_so_on_stderr_and_changes_nothing(mailed):
     told = _run(mailed, *PROFILES)
     assert quiet.returncode == told.returncode == 0
     assert told.stdout == quiet.stdout and quiet.stderr == ""
-    assert told.stderr == "afriend: 1 unread from lark · codex\n"
+    assert told.stderr == "afriend: 1 unread from 🎶 lark · codex\n"
     assert store.read_bytes() == before
     # A command that is refused still says it, and keeps its own exit code.
     refused = _run(mailed, "-m", "afriend", "status", "no-such-run")
