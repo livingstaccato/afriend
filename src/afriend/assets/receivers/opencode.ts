@@ -26,6 +26,19 @@ export default {
         return { content }
       },
     }))
+    // OpenCode calls these two experimental. If a version drops one, only the
+    // notices go: the listening tool above is already registered.
+    const label = "afriend chat"
+    try {
+      await ctx.session.hook("experimental.step", async (event: any) => {
+        const text = await unread("opencode", event.sessionID, event.first ? "prompt" : "step")
+        if (text) event.messages.push({ text, description: label })
+      })
+      await ctx.session.hook("experimental.idle", async ({ sessionID }: any) => {
+        const text = await unread("opencode", sessionID, "stop")
+        if (text) await ctx.session.synthetic({ sessionID, text, description: label })
+      })
+    } catch {}
     return () => {
       for (const child of active) child.kill()
       active.clear()

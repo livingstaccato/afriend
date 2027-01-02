@@ -223,7 +223,10 @@ def test_a_notice_the_host_rejects_is_sent_again_by_the_real_extension(tmp_path)
     exe = tmp_path / "afriend"
     exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m afriend "$@"\n')
     exe.chmod(0o755)
-    source = (setup._ASSETS / "receivers/receiver.ts").read_text(encoding="utf-8")
+    source = "\n".join(
+        (setup._ASSETS / f"receivers/{name}.ts").read_text(encoding="utf-8")
+        for name in ("notice", "receiver")
+    )
     script = tmp_path / "extension.ts"
     script.write_text(
         source.replace("__AFRIEND_EXECUTABLE__", json.dumps(str(exe)))

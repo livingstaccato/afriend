@@ -1,8 +1,8 @@
 {
   "chat-delivery": {
-    "png_sha256": "90b5b43a11634596550cfeb69026b6f8e330afe4430242a6a51602f8a5b7474d",
-    "puml_sha256": "f86eb3bb598ec627f3af2a61df728c41c14ad4beb0f47e26868a0d26ef68b657",
-    "svg_sha256": "73a47180ac4e80e3edbc56b565e861d85e6c8a805e9756546b71225e9afd3af0"
+    "png_sha256": "379cba3da8202a9e95b0a8ba0edca582b2081976ade23b856188cec460827dc4",
+    "puml_sha256": "554f915971d2da9fdbc913eb525121eb851e7cef8c0d280c5f5b8f54744f0391",
+    "svg_sha256": "3bdbb88a59ab3802fe36300746c2ceb4c997d5f958df1d1c938886ce9df47e95"
   },
   "claim-lifecycle": {
     "png_sha256": "8220a5c50ea692df76073a98ada24221206d94682bf285b9c0ae2dda9efaed0e",

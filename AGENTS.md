@@ -29,7 +29,7 @@ Use `/afriend:chat` or `$afriend:chat` for explicit messaging between open
 sessions. `afriend chat` supports manual pickup, bounded waits and opt-in
 host notices with `listen`. Name a peer by selector (`@codex`,
 `@role:NAME`, `@task:WORDS` or a `p_` ID). Mail for one who has not arrived
-is parked. Claude Code, Codex, Antigravity and Kimi need no join or session ID;
+is parked. The seven interactive hosts need no join or session ID;
 elsewhere keep session IDs in their joining conversations. Peer offers need explicit
 acceptance and local authority. `afriend chat review` is advisory and has no
 effect on run ledgers, gate decisions, or independent reviewer counts.

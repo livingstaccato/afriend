@@ -7,8 +7,8 @@ No breaking changes.
 ### Chat
 
 - **Agents notice mail while they work.** `afriend chat setup --install` now adds
-  hooks to Claude Code, Codex, Antigravity and Kimi. Before, only the first two
-  had one, and it ran only when the user sent a prompt. An agent now sees one
+  hooks to all seven interactive hosts: Claude Code, Codex, Antigravity, Kimi, Pi,
+  oh-my-pi and OpenCode. Before, only the first two had one, and it ran only when the user sent a prompt. An agent now sees one
   line between steps, and a turn continues once if a direct message is still
   unopened when it would end. Kimi announces mail between steps from version 2.12.
 - **A sender learns when nobody answers**, once, after five minutes, and whether
@@ -24,7 +24,14 @@ No breaking changes.
   this” is only sent if it is true.
 - **Every peer has an emoji that fits its name**, shown in front of it. Choose
   another with `join --emoji`. Faces, hands, people, hearts and flags are refused.
-- Kimi identifies its own conversation, so it needs no join or session ID.
+- Kimi, Pi, oh-my-pi and OpenCode identify their own conversation, so they need no
+  join or session ID.
+
+### Reviews
+
+- **Pi is detected as the host**, so it no longer counts as an independent
+  reviewer of its own work when `--host-provider` is left out. OpenCode is also
+  detected when its server has no password.
 
 ### Skills
 

@@ -29,9 +29,10 @@ _SERVER = "afriend-chat"
 
 def render(host: str, executable: Path) -> bytes:
     root = _ASSETS / "receivers"
-    source = (root / "receiver.ts").read_text(encoding="utf-8")
-    source = source.replace("__AFRIEND_EXECUTABLE__", json.dumps(str(executable)))
-    return (source + "\n" + (root / (host + ".ts")).read_text(encoding="utf-8")).encode()
+    # oh-my-pi listens through its own bash tool, so it gets no listening tool.
+    names = ["notice", *([] if host == "omp" else ["receiver"]), host]
+    source = "\n".join((root / f"{name}.ts").read_text(encoding="utf-8") for name in names)
+    return source.replace("__AFRIEND_EXECUTABLE__", json.dumps(str(executable))).encode()
 
 
 def _managed(content: bytes, markdown: bool) -> bytes:
@@ -228,7 +229,8 @@ def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
     skill = (_ASSETS / "entrypoints/chat/SKILL.md").read_bytes()
     roots = _roots()
     files = {host: [(path / "skills/chat/SKILL.md", skill)] for host, path in roots.items()}
-    files["pi"].insert(0, (roots["pi"] / "extensions/afriend.ts", render("pi", executable)))
+    for host in ("pi", "omp"):
+        files[host].insert(0, (roots[host] / "extensions/afriend.ts", render(host, executable)))
     files["opencode"].insert(
         0, (roots["opencode"] / "plugins/afriend/index.ts", render("opencode", executable))
     )

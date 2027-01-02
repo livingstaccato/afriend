@@ -28,8 +28,10 @@ from .workspaceassets import validate_workspace_assets
 # Antigravity (agy 1.6.1, measured 2026-12-20 by having its agent run `env`)
 # exports ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_TRAJECTORY_ID into every
 # command its agent runs; both name an agent conversation, so neither is set
-# in a plain IDE terminal. They come last: a harness started *from* an agy
-# agent's shell is the nearer host and keeps its own marker. Kimi Code (2.5.0)
+# in a plain IDE terminal. They come late: a harness started *from* an agy
+# agent's shell is the nearer host and keeps its own marker. Pi (1.11) sets
+# PI_CODING_AGENT for its whole process, so it comes last for the same reason;
+# oh-my-pi does not set it. OpenCode (2.6) gives each command its session ID. Kimi Code (2.5.0)
 # exports nothing of its own to child commands -- only HOME, PATH, SHELL and
 # the like -- so it has no marker; detect_host finds it among the process's
 # ancestors instead (hostprocess), after every marker.
@@ -42,8 +44,10 @@ HOST_ENV_MARKERS: dict[str, str] = {
     "CODEX_SANDBOX": "codex",
     "CODEX_COMPANION_SESSION_ID": "codex",
     "OPENCODE_SERVER_PASSWORD": "opencode",
+    "OPENCODE_SESSION_ID": "opencode",
     "ANTIGRAVITY_CONVERSATION_ID": "agy",
     "ANTIGRAVITY_TRAJECTORY_ID": "agy",
+    "PI_CODING_AGENT": "pi",
 }
 NO_HTTP_DISCOVERY_ENV = "AF_NO_HTTP_DISCOVERY"
 # Only a CLI that hangs waits this long. OMP needs 1.3-7s to print its help on

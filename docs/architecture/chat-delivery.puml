@@ -58,7 +58,7 @@ end note
 alt Any afriend command
   B -> DB : Run a chat command, a review or a status check
   DB --> B : Unread count, senders and oldest age
-else Hooks, in Claude Code, Codex, Antigravity and Kimi
+else Hooks, in every interactive host
   B -> DB : At a prompt and between steps
   DB --> B : One line naming the sender, once
   B -> DB : Before finishing

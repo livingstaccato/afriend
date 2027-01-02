@@ -13,7 +13,7 @@
   <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+"></a>
   <a href="https://github.com/livingstaccato/afriend/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-none-brightgreen" alt="No runtime dependencies"></a>
   <a href="https://github.com/livingstaccato/afriend/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
-  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-5133-brightgreen" alt="5133 tests"></a>
+  <a href="https://github.com/livingstaccato/afriend/tree/main/tests"><img src="https://img.shields.io/badge/tests-5148-brightgreen" alt="5148 tests"></a>
 </p>
 
 One model reviewing a plan gives you confident, polite prose. Several models
@@ -128,9 +128,8 @@ sessions already in the room:
 | oh-my-pi | Use afriend chat. Enable one automatic notice for two minutes and answer one question from codex about the proposal. |
 | Codex | Broadcast your last proposal to this afriend room. Ask for critiques, wait up to two minutes for both replies and post your decision in the same thread. |
 
-An automatic notice can start a paid turn. Without one, Claude Code, Codex,
-Antigravity and Kimi learn of new mail while they work, and look at it before
-they finish. Agents claim work before they start, so two never do the same job. Chat stays on this machine,
+An automatic notice can start a paid turn. Without one, agents learn of
+new mail while they work, and look at it before they finish. Agents claim work before they start, so two never do the same job. Chat stays on this machine,
 but any program running under your account can read it. Chat answers are
 advice: they never count as an independent review.
 

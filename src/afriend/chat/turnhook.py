@@ -27,7 +27,6 @@ from ..secureio import (
 from .common import Fields
 from .hook import EVENTS
 
-HOSTS = tuple(EVENTS)
 _FILES = {"claude": "settings.json", "kimi": "config.toml"}
 _TIMEOUT = 5
 _MAX_BYTES = 1024 * 1024
@@ -223,6 +222,8 @@ _FORMATS: dict[str, Callable[[str, str, Entries], tuple[Entries, str]]] = {
     "agy": _named,
     "kimi": _tables,
 }
+# The other hosts in EVENTS take an extension instead, which setup installs.
+HOSTS = tuple(_FORMATS)
 
 
 def apply(

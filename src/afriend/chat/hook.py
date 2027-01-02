@@ -12,12 +12,16 @@ import time
 
 from .common import ChatError, Fields
 
+# afriend's own extension for these hosts names the moment itself and passes the
+# line on, so nothing here depends on the host's format.
+_EXTENSIONS = ("pi", "omp", "opencode")
 # host -> its own event name -> the moment it stands for.
 EVENTS: dict[str, dict[str, str]] = {
     "claude": {"UserPromptSubmit": "prompt", "PostToolUse": "step", "Stop": "stop"},
     "codex": {"UserPromptSubmit": "prompt", "PostToolUse": "step", "Stop": "stop"},
     "kimi": {"UserPromptSubmit": "prompt", "PostToolBatch": "step", "Stop": "stop"},
     "agy": {"PreInvocation": "step", "Stop": "stop"},
+    **{host: {name: name for name in ("prompt", "step", "stop")} for host in _EXTENSIONS},
 }
 # A hook's input carries the tool's whole result.
 _MAX_BYTES = 32 * 1024 * 1024
@@ -43,6 +47,8 @@ def _moment(host: str, payload: Fields) -> tuple[str, str]:
 
 
 def _shape(host: str, name: str, moment: str, line: str) -> Fields:
+    if host in _EXTENSIONS:
+        return {"notice": line}
     if host == "agy":
         if moment == "stop":
             return {"decision": "continue", "reason": line}

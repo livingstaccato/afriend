@@ -6,6 +6,25 @@ export default function (pi: any) {
     for (const child of active) child.kill()
     active.clear()
   })
+  const note = (content: string) => ({ customType: "afriend", content, display: true })
+  const look = (ctx: any, moment: "prompt" | "step" | "stop") =>
+    unread("pi", ctx.sessionManager.getSessionId(), moment)
+  pi.on("before_agent_start", async (_event: any, ctx: any) => {
+    const line = await look(ctx, "prompt")
+    if (line) return { message: note(line) }
+  })
+  pi.on("turn_end", async (event: any, ctx: any) => {
+    // Without tool results the run is ending, which is the next handler's.
+    if (event.outcome !== "completed" || !event.toolResults.length) return
+    const line = await look(ctx, "step")
+    if (line) return { entries: [...event.entries, { type: "custom_message", ...note(line) }] }
+  })
+  pi.on("agent_before_settle", async (event: any, ctx: any) => {
+    const line = await look(ctx, "stop")
+    if (line) {
+      return { entries: [...event.entries, { type: "custom_message", ...note(line) }], continue: true }
+    }
+  })
   pi.registerTool({
     name: toolName,
     label: "afriend · Listen",

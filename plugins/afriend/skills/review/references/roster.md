@@ -41,10 +41,10 @@ your obligation as the host, not something the CLI enforces. `afriend run
 caller can dispatch without any confirmation ever being sought. Do not
 describe that confirmation as a guarantee the tool provides.
 
-Claude Code, Codex, OpenCode, oh-my-pi (`OMPCODE`) and an Antigravity agent
-(`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected from the environment. Kimi
+Claude Code, Codex, OpenCode, oh-my-pi (`OMPCODE`), pi (`PI_CODING_AGENT`) and
+an Antigravity agent (`ANTIGRAVITY_CONVERSATION_ID`) are auto-detected from the environment. Kimi
 Code exports no marker, so afriend finds it among its parent processes when no
-marker matched (Linux and macOS). Any other host, including pi and Kimi Code on
+marker matched (Linux and macOS). Any other host, including Kimi Code on
 Windows, passes `--host-provider NAME` on every `afriend run`, or its own CLI
 counts as independent. `--host-provider` always wins over detection. `--include-self` and `--exclude-self` are mutually exclusive
 per-run overrides. An explicit `--friend` roster remains a deliberate

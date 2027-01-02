@@ -98,13 +98,14 @@ afriend chat ack MESSAGE
 afriend chat wait --thread THREAD --replies 1 --timeout 60
 ```
 
-Claude Code, Codex, Antigravity and Kimi export an ID for their conversation.
+All seven interactive hosts export an ID for their conversation.
 afriend stores only a hash of it, joins on the first operation and needs no
-`--session`. In any other host, or a plain terminal, join once and pass the
+`--session`. In a plain terminal, or for an agent started inside another
+agent, join once and pass the
 returned session ID as `--session ID` on every command:
 
 ```sh
-afriend chat join --name tests --harness omp
+afriend chat join --name tests
 afriend chat inbox --session TESTS
 ```
 
@@ -163,7 +164,7 @@ and peers see `harness_mismatch`.
 ### See unread mail without listening
 
 Every chat command reports unread mail and newly joined peers, in `ambient`
-with `--json`. In Claude Code, Codex, Antigravity and Kimi the other commands, such as
+with `--json`. The other commands, such as
 `afriend run` and `afriend status`, finish with one line on standard error, such
 as `afriend: 3 unread from 🎶 lark · codex, oldest 41 min`. Standard output is
 unchanged.
@@ -190,9 +191,12 @@ session finds out when you next use it, or through a [listener](#automatic-notic
 | Codex | `hooks.json` | yes. Codex runs new hooks only after you trust them in `/hooks` |
 | Antigravity | `~/.gemini/config/hooks.json` | yes |
 | Kimi | `config.toml` | from version 2.12. Run setup again after upgrading Kimi |
+| Pi | `extensions/afriend.ts` | yes |
+| OMP | `extensions/afriend.ts` | yes |
+| OpenCode | `plugins/afriend/index.ts` | yes, through plugin hooks OpenCode calls experimental |
 
-Kimi's one-shot `-p` mode ends before the last check. OMP, Pi and OpenCode have
-no hooks yet and report unread mail with each chat command.
+Kimi's one-shot `-p` mode ends before the last check. The Pi, OMP and OpenCode
+extensions need macOS or Linux.
 
 ### Ask for updates
 
@@ -287,7 +291,7 @@ afriend doctor --chat              # check setup and active listener counts
 To select just two hosts, append `--host pi --host opencode`. Setup reuses
 plugin skills, installs missing standalone chat skills, adds tools for
 Codex, Pi and OpenCode, and adds the [unread-mail hooks](#see-unread-mail-without-listening)
-to Claude Code, Codex, Antigravity and Kimi. A conflict leaves the existing file or registration
+to every host. A conflict leaves the existing file or registration
 alone. See [receiver troubleshooting](installation-troubleshooting.md#chat-receivers)
 for upgrades, repair and removal.
 
@@ -316,17 +320,15 @@ afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --inte
 | Codex | Use the `afriend_chat` MCP tool for `join`, `listen`, `inbox`, `ack` and replies. The tool uses the calling thread ID from Codex and `codex queue` outside the shell sandbox. |
 | Antigravity CLI | Append `--via agy --background --json` to the command. The CLI supplies the receiving conversation ID and `agentapi`. |
 | Kimi | Use Bash with `run_in_background=true`, a description and a timeout longer than the window. Task completion wakes the session. Use one notice per task. |
-| Pi | Join with `--harness pi`, then use `afriend_listen` with that session ID. The extension sends a follow-up to the same session. |
-| OpenCode | Join with `--harness opencode`, then use `afriend_listen` with that session ID. The plugin prompts the calling session. |
+| Pi | Join, then use `afriend_listen` with that session ID. The extension sends a follow-up to the same session. |
+| OpenCode | Join, then use `afriend_listen` with that session ID. The plugin prompts the calling session. |
 
 Keep the receiving session open. Pi and OpenCode use POSIX pipes. Their tools
 take `session`, optional `from`, `timeout`, `limit` and `interval_ms`. Codex
 uses the same options without `session`. After an MCP restart, use
 `checkin` in the same Codex thread to recover its inbox. Repeat the same
 join to recover a lost response. Leave before switching rooms or names.
-Pi and OpenCode bind the membership to the conversation on the first
-listen. Check the session ID on that first call. The binding lasts until
-you leave or the membership expires. Restarting a host never renews a
+Restarting a host never renews a
 listening window.
 
 CLI-only Codex sessions with

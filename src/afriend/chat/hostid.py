@@ -18,6 +18,10 @@ CONVERSATION_ENV: dict[str, tuple[str, ...]] = {
     "codex": ("CODEX_THREAD_ID",),
     "agy": ("ANTIGRAVITY_CONVERSATION_ID",),
     "kimi": ("KIMI_CODE_SESSION_ID",),
+    "opencode": ("OPENCODE_SESSION_ID",),
+    # oh-my-pi kept Pi's name for it. Their own markers tell them apart.
+    "omp": ("PI_SESSION_ID",),
+    "pi": ("PI_SESSION_ID",),
 }
 _MAX_ID = 256
 
@@ -44,7 +48,14 @@ def identify(env: Mapping[str, str] | None = None) -> tuple[str | None, str | No
     """The detected harness and the binding for its conversation, either may be None."""
     source = os.environ if env is None else env
     host = readiness.detect_host(source)
-    if sum(_exported(name, source) is not None for name in CONVERSATION_ENV) > 1:
+    exported = {
+        variable
+        for name, variables in CONVERSATION_ENV.items()
+        for variable in variables
+        if binding(name, source.get(variable))
+    }
+    both_pis = bool(source.get("OMPCODE") and source.get("PI_CODING_AGENT"))
+    if len(exported) > 1 or both_pis:
         # One agent started inside another inherits the outer one's variables.
         # Binding by them would let it act as the conversation that started it.
         return host, None
