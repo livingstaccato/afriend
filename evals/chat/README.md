@@ -62,8 +62,8 @@ an individual failure and exits nonzero if any requested host fails or is
 missing. Run one host by name to diagnose it. The original
 `python3 evals/chat/codex_notice.py --live` still selects just Codex.
 
-Each host uses the [delivery method in the chat guide](../../docs/README.md#automatic-notices).
-[Install the receivers](../../docs/README.md#prepare-a-receiver) first.
+Each host uses the [delivery method in the chat guide](../../docs/chat.md#automatic-notices).
+[Install the receivers](../../docs/chat.md#prepare-a-receiver) first.
 The test opens a fresh session and sends one initial prompt. It waits for the
 first turn to end with a connected listener before sending a random code
 through afriend. The host integration delivers the notice. The test runner
@@ -89,4 +89,4 @@ The receipt contains no messages, session IDs or credentials. Harnesses may
 retain their own history.
 
 For ordinary conversations and real cross-exams see the
-[watch commands](../../docs/README.md#watch-a-conversation).
+[watch commands](../../docs/chat.md#watch-a-conversation).

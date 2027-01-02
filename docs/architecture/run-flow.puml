@@ -5,13 +5,10 @@
 ' run.json and report.md.
 
 ' Theme: colours sampled from docs/images/brand/afriend-logo-512.png.
-' Avenir Next and SF Mono ship with macOS and are absent from the CI runner,
-' which only checks that a source renders -- the committed PNG and SVG pair
-' is produced by `make diagrams` on a machine that has them.
 
 skinparam backgroundColor #FFFFFF
-skinparam defaultFontName "Avenir Next"
-skinparam defaultMonospacedFontName "SF Mono"
+skinparam defaultFontName "SansSerif"
+skinparam defaultMonospacedFontName "Monospaced"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam ArrowColor #6E8288

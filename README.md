@@ -135,9 +135,10 @@ any program running under your account can read it. Chat answers are advice: the
 never count as an independent review.
 
 To reach one session, call it by its tool: “ask codex which test covers this”.
-That message waits if Codex has not arrived yet.
+That message waits if Codex has not arrived yet, and a new Codex session in this
+project hears of it when you send it a prompt.
 
-The [chat guide](docs/README.md#local-chat) covers private messages, separate
+The [chat guide](docs/chat.md) covers private messages, separate
 clones, direct commands and cleanup. To see a saved conversation without calling
 a model, run `python3 evals/chat/replay.py` in a checkout.
 

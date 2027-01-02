@@ -116,7 +116,7 @@ for generated files left behind by removed hosts.
 
 The default listener sends at most one notice over two minutes. Each notice
 may start a paid turn. An open session with no listener still receives mail
-in its inbox. See [the delivery guide](README.md#automatic-notices).
+in its inbox. See [the delivery guide](chat.md#automatic-notices).
 
 ## Keeping host skills on the CLI's version
 

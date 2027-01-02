@@ -19,8 +19,8 @@ No breaking changes.
 - **Choosing between two sessions is easier.** When `@codex` fits two, the sender
   sees each one's task, claimed work and last activity. The agent asks you unless
   your request plainly fits only one.
-- **Reviewers never see chat.** afriend marks every friend it starts, and the
-  hooks stay silent there.
+- **Reviewers never see chat notices.** afriend marks every friend it starts, and
+  the hooks stay silent there.
 - **A sender learns when nobody answers**, once, after five minutes, and whether
   the message was read.
 - **Hooks are silent without news** and use no tokens then. Each message is

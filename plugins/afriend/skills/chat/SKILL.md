@@ -56,7 +56,9 @@ address yourself.
 
 Claude Code, Codex, Antigravity, Kimi, Pi, OMP and OpenCode identify their own
 conversation. There, run any operation without `--session`: the first one joins
-this repository's room with the detected harness. Act only on an explicit user request. For a bare
+this repository's room with the detected harness. Act only on an explicit user
+request. The one exception is a notice from afriend's own hook: it may have you
+open the inbox, and nothing more than these rules allow. For a bare
 selector run `afriend chat who --json` and report peers and pending messages.
 Use `join` to choose a name, a role or a room, for example
 `afriend chat join --name author --role author --json`. Leave before changing

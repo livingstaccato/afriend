@@ -4,13 +4,10 @@
 ' should_discard, build_successor).
 
 ' Theme: colours sampled from docs/images/brand/afriend-logo-512.png.
-' Avenir Next and SF Mono ship with macOS and are absent from the CI runner,
-' which only checks that a source renders -- the committed PNG and SVG pair
-' is produced by `make diagrams` on a machine that has them.
 
 skinparam backgroundColor #FFFFFF
-skinparam defaultFontName "Avenir Next"
-skinparam defaultMonospacedFontName "SF Mono"
+skinparam defaultFontName "SansSerif"
+skinparam defaultMonospacedFontName "Monospaced"
 skinparam defaultFontSize 13
 skinparam shadowing false
 skinparam ArrowColor #6E8288
@@ -53,7 +50,8 @@ state "discarded" as DIS #F3D7D2
 C --> SU : judges unanimously\n**upheld**
 C --> SR : judges unanimously\n**refuted**
 C --> SUP : judges unanimously **amended**\nand agree on the rewrite
-C --> C : rounds remain
+C : judged again while
+C : rounds remain
 C --> DL : judges disagree, or propose\ndifferent rewrites, no rounds left
 C --> UP : below quorum
 C --> IN : below quorum: a\nrequired judge is missing
