@@ -65,6 +65,10 @@ def test_simultaneous_wait_and_retries(tmp_path):
             time.sleep(0.05)
         args = ("send", "--session", a, "--key", "repeat", "--to", "b", "hello")
         first, second = [f.result() for f in [pool.submit(chat, tmp_path, *args) for _ in range(2)]]
+        # The waiting recipient may read the message between the two calls, so
+        # only the receipt itself is the same.
+        for receipt in (first, second):
+            del receipt["recipient_status"]
         assert first == second
         assert [x["message"] for x in waiting.result()["items"]] == [first["message"]]
     assert len(call("inbox", b, now=int(time.time()))["items"]) == 1

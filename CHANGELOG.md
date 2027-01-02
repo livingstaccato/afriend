@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 
 **Breaking: chat starts a new store.** Chat refuses a store written by an
 earlier version and leaves it alone. Update every installed copy, then delete
