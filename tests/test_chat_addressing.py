@@ -10,6 +10,7 @@ import pytest
 
 from afriend.chat import hostid, names, parked, rooms, watch
 from afriend.chat.common import RETENTION, ChatError, Context
+from afriend.chat.service import LocalChat
 from afriend.chat.store import transaction
 
 CLAUDE = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "claude-conversation-one"}
@@ -253,8 +254,8 @@ def test_a_wait_for_peers_ends_when_one_joins(tmp_path, selector):
         waiting = pool.submit(call, "peers", me, now=None, **fields)
         time.sleep(0.6)
         assert not waiting.done()
-        joined = time.monotonic()
         call("join", room="r", name="lark", harness="codex", now=now)
+        joined = time.monotonic()
         roster = waiting.result(timeout=10)
     assert time.monotonic() - joined < 1
     assert roster["wait_state"] == "ready" and roster["peers"][0]["name"] == "lark"
@@ -286,6 +287,34 @@ def test_the_first_operation_joins_with_the_detected_identity(tmp_path, repo):
     assert members["codex"]["where"] == "orchard@trunk"
     assert members["codex"]["unread"] == 1
     assert members["codex"]["harness_source"] == "detected"
+
+
+def test_git_never_runs_while_the_store_is_locked(tmp_path, repo, monkeypatch):
+    """A slow git must not stop every other session from reading its mail."""
+    from afriend import gitproc
+
+    run, calls = gitproc.run_git, []
+
+    def unlocked(*args, **kwargs):
+        with transaction(tmp_path / "state", nonblocking=True):
+            calls.append(args)
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(gitproc, "run_git", unlocked)
+    service = LocalChat(tmp_path / "state")
+    for op, binding, fields in (
+        ("join", None, {}),
+        ("join", "one", {}),
+        ("join", "one", {"role": "author"}),
+        ("join", None, {"key": "k" * 16}),
+        ("who", "two", {}),
+        ("checkin", "two", {}),
+    ):
+        calls.clear()
+        service.call(
+            op, session=None, fields=fields, cwd=repo, now=1000, binding=binding, host="codex"
+        )
+        assert calls, op
 
 
 def test_a_host_that_names_no_conversation_must_join_explicitly(tmp_path):

@@ -150,6 +150,7 @@ class LocalChat:
         elif operation == "peers" and "wait" in fields:
             result = self._await_peers(session or "", fields.get("match"), fields["wait"], cwd, now)
         else:
+            place = rooms.place(cwd) if operation == "checkin" else None
             with transaction(self.state_home) as db:
                 # Measure deadlines after acquiring the write lock. Tests supply
                 # explicit integer seconds, CLI requests use the current clock.
@@ -169,6 +170,7 @@ class LocalChat:
                     fields.get("key") or new_id("key"),
                     binding,
                     host,
+                    place,
                 )
                 result = _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
                 if room and operation != "leave":
@@ -193,12 +195,17 @@ class LocalChat:
     def _join(
         self, fields: Fields, cwd: Path, now: int | None, binding: str | None, host: str | None
     ) -> Fields:
+        # Git runs before the store is locked. However slow it is, it must
+        # not keep other sessions from their mail.
+        bound = self._bound(binding, now) is not None
+        # A conversation that is already here restates its membership
+        # wherever it is, unless it names a room.
+        scope = "" if bound and "room" not in fields else rooms.scope(cwd, fields)
+        place = rooms.place(cwd)
         with transaction(self.state_home) as db:
             current = int(time.time()) if now is None else now
-            bound = bool(binding and rooms.bound_session(db, binding, current))
-            # A conversation that is already here restates its membership
-            # wherever it is, unless it names a room.
-            scope = "" if bound and "room" not in fields else rooms.scope(cwd, fields)
+            if not scope and not (binding and rooms.bound_session(db, binding, current)):
+                raise ChatError("busy", "This membership just closed. Join again.", retryable=True)
             ctx = Context(
                 db,
                 "",
@@ -210,10 +217,18 @@ class LocalChat:
                 fields.get("key") or new_id("key"),
                 binding,
                 host,
+                place,
             )
             if bound or "key" not in fields:
                 return rooms.join(ctx, scope)
             return _once(ctx)
+
+    def _bound(self, binding: str | None, now: int | None) -> str | None:
+        """The session a host's conversation already acts with, if any."""
+        if binding is None:
+            return None
+        with transaction(self.state_home) as db:
+            return rooms.bound_session(db, binding, int(time.time()) if now is None else now)
 
     def _enter(
         self, operation: str, cwd: Path, now: int | None, binding: str | None, host: str | None
@@ -221,15 +236,18 @@ class LocalChat:
         """The session this conversation acts with, joining when it has none."""
         if binding is None:
             raise ChatError("join_required", "Join first and pass the session ID with --session.")
+        existing = self._bound(binding, now)
+        if existing:
+            return existing, False
+        if operation in ("leave", "unlisten"):
+            raise ChatError("unavailable", "This conversation is not in a room.")
+        scope, place = rooms.scope(cwd, {}), rooms.place(cwd)
         with transaction(self.state_home) as db:
             current = int(time.time()) if now is None else now
-            existing = rooms.bound_session(db, binding, current)
-            if existing:
-                return existing, False
-            if operation in ("leave", "unlisten"):
-                raise ChatError("unavailable", "This conversation is not in a room.")
-            scope = rooms.scope(cwd, {})
-            ctx = Context(db, "", scope, "join", {}, current, cwd, new_id("key"), binding, host)
+            # Joining again finds the membership if another command made it first.
+            ctx = Context(
+                db, "", scope, "join", {}, current, cwd, new_id("key"), binding, host, place
+            )
             return str(rooms.join(ctx, scope)["session"]), True
 
     def _notice(self, binding: str | None, now: int | None) -> Fields:

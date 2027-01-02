@@ -167,7 +167,7 @@ def _restate(ctx: Context, sid: str) -> None:
             ctx.fields.get("model", row["model"]),
             ctx.fields.get("task", row["task"]),
             ctx.fields.get("delivery", row["delivery"]),
-            place(ctx.cwd) or row["place"],
+            ctx.place or row["place"],
             sid,
         ),
     )
@@ -215,7 +215,7 @@ def join(ctx: Context, key: str) -> Fields:
             ctx.fields.get("role"),
             ctx.fields.get("model"),
             ctx.fields.get("task"),
-            place(ctx.cwd),
+            ctx.place,
             delivery,
             ctx.now,
             ctx.now,
@@ -291,7 +291,7 @@ def handle(ctx: Context) -> Fields:
         }
     if ctx.op == "checkin":
         ctx.db.execute(
-            "UPDATE members SET place=COALESCE(?,place) WHERE id=?", (place(ctx.cwd), ctx.session)
+            "UPDATE members SET place=COALESCE(?,place) WHERE id=?", (ctx.place, ctx.session)
         )
     if ctx.op in {"unlisten", "leave"}:
         ctx.db.execute(

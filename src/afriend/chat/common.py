@@ -54,3 +54,5 @@ class Context:
     # both taken from the process environment and never from a peer.
     binding: str | None = None
     host: str | None = None
+    # The caller's worktree and branch, read before the store is locked.
+    place: str | None = None
