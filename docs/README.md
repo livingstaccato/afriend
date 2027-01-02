@@ -204,7 +204,7 @@ When you send it a prompt, it hears who is active in this repository's chat and 
 any message left for its harness, each only once:
 
 ```text
-afriend: 1 waiting for a codex session from 🎶 lark · claude. …
+afriend: 1 waiting for any codex session from 🎶 lark · claude. …
 ```
 
 It joins only when it opens that message or uses chat. Nobody there and nothing

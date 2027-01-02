@@ -166,7 +166,7 @@ def test_a_new_session_hears_of_its_own_project_and_a_subagent_does_not(host, mo
         assert moment("prompt", "child", where=(str(repo), "parent")) == []
     assert moment("prompt", "new") == []
     line = _text(host, "prompt", moment("prompt", "new", where=(str(repo),)))
-    assert line.startswith(f"afriend: 1 waiting for a {host} session from ")
+    assert line.startswith(f"afriend: 1 waiting for any {host} session from ")
     assert "private" not in line and moment("prompt", "new", where=(str(repo),)) == []
 
 

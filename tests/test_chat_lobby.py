@@ -57,9 +57,10 @@ def test_waiting_mail_is_told_once_and_reaches_whoever_opens_it(repo, lark):
     _prompt(new)
     lark("send", to=["@codex"], body="secret text?")
     line = _prompt(new)
-    assert line.startswith("afriend: 1 waiting for a codex session from 🎶 lark · claude")
+    assert line.startswith("afriend: 1 waiting for any codex session from 🎶 lark · claude")
     assert "secret" not in line and "afriend chat inbox" in line
     assert _prompt(new) == "" and "waiting" not in _prompt(other)
+    assert ". In this repo's chat: 🎶 lark" in _prompt(local(repo, "third", "codex"))
     lark("send", to=["@codex"], body="and this?")
     assert _prompt(new).startswith("afriend: 1 waiting")
     assert [item["body"] for item in new("inbox")["items"]] == ["secret text?", "and this?"]
@@ -124,7 +125,7 @@ def test_the_hook_looks_in_the_conversations_folder_and_never_in_a_reviewer(repo
     reviewer = {childenv.FRIEND_MARK: "1"}
     assert _hook(repo, "codex", repo, env=reviewer, **payload) is None
     found = _hook(repo, "codex", elsewhere, cwd=str(repo), **payload)
-    assert "1 waiting for a codex" in found["hookSpecificOutput"]["additionalContext"]
+    assert "1 waiting for any codex" in found["hookSpecificOutput"]["additionalContext"]
 
 
 def test_an_antigravity_subagent_is_not_greeted(repo):
