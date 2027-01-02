@@ -1,6 +1,6 @@
 {
   "name": "afriend",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "description": "Chat with open sessions and cross-examine artifacts with agent CLIs. Peer feedback and host self-review are advisory. On Windows, pass --host-provider kimi.",
   "author": {
     "name": "Tim Perkins",
