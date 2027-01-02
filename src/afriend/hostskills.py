@@ -165,6 +165,11 @@ class Host(Protocol):
     name: str
     label: str
 
+    def homes(self, environ: Mapping[str, str]) -> list[Path]:
+        """The folders this host's state lives in, which tell one user home
+        (or config directory) from another."""
+        ...
+
     def probe(self, ctx: Context) -> HostStatus: ...
 
     def plan(self, status: HostStatus, ctx: Context, migrate: bool) -> HostPlan: ...

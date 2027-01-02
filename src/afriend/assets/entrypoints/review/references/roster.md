@@ -94,7 +94,8 @@ named provider: for this run only (`--allow-port N`), or kept (the
 the provider's configured ports). Say the
 port came from the friend's own error, which the artifact can steer, and that
 `--allow-port` opens it to every sandboxed friend in the run, not only the one
-that failed; port 80
+that failed, on any address including this machine and the local network (and
+for UDP too on macOS); port 80
 re-admits cloud metadata (169.254.169.254). On a yes, start a **new run** with
 the same roster: a changed flag set is not a `--resume`. See
 [blocked ports](troubleshooting.md#a-friend-fails-because-a-port-was-blocked).

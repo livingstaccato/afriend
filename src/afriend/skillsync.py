@@ -20,6 +20,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import asdict, replace
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -116,9 +117,11 @@ def behind_line(found: Sequence[dict[str, Any]], cli: str = __version__) -> str 
         )
     )
     line = f"skills: {hosts} behind afriend {cli}; run `afriend skills update`"
-    # Antigravity's link or checkout is the user's to remove; --migrate skips it.
-    if any(item["kind"] not in ("managed", "copy") and item["host"] != "agy" for item in found):
+    foreign = {item["host"] for item in found if item["kind"] not in ("managed", "copy")}
+    if foreign - {"agy"}:
         line += " (add --migrate for hosts loading from a checkout)"
+    if "agy" in foreign:  # the update skips it, with or without --migrate
+        line += " (move Antigravity's link or checkout away first)"
     return line
 
 
@@ -200,15 +203,21 @@ def _versions(status: HostStatus) -> list[str]:
 # alone; the record says it had afriend, so the next update reinstalls it.
 
 
-def _pending_file(payload: pluginpayload.Payload, host: str) -> Path:
-    return payload.root / "pending" / f"{host}.json"
+# Homes can share a data root, so the record is kept per home: another
+# home's update must neither repair this one nor clear its record.
 
 
-def _load_pending(payload: pluginpayload.Payload, hosts: Sequence[Host]) -> dict[str, Any]:
+def _pending_file(ctx: Context, host: Host) -> Path:
+    homes = "\0".join(str(path.resolve()) for path in host.homes(ctx.environ))
+    key = hashlib.sha256(homes.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    return ctx.payload.root / "pending" / f"{host.name}-{key}.json"
+
+
+def _load_pending(ctx: Context, hosts: Sequence[Host]) -> dict[str, Any]:
     found = {}
     for host in hosts:
         try:
-            record = json.loads(_pending_file(payload, host.name).read_text(encoding="utf-8"))
+            record = json.loads(_pending_file(ctx, host).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if isinstance(record, dict):
@@ -219,7 +228,7 @@ def _load_pending(payload: pluginpayload.Payload, hosts: Sequence[Host]) -> dict
 def _mark_pending(ctx: Context, host: Host, status: HostStatus) -> None:
     if host.name in ctx.extra.get("pending", {}):
         return  # the first record names what the host had before any of it
-    path = _pending_file(ctx.payload, host.name)
+    path = _pending_file(ctx, host)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "host": host.name,
@@ -233,7 +242,7 @@ def _mark_pending(ctx: Context, host: Host, status: HostStatus) -> None:
 
 def _clear_pending(ctx: Context, host: Host) -> None:
     with contextlib.suppress(FileNotFoundError):
-        _pending_file(ctx.payload, host.name).unlink()
+        _pending_file(ctx, host).unlink()
 
 
 def _plan(
@@ -339,7 +348,7 @@ def update(
     ctx = _context(environ)
     payload = ctx.payload
     with _update_lock(payload, dry_run):
-        ctx.extra["pending"] = _load_pending(payload, hosts)
+        ctx.extra["pending"] = _load_pending(ctx, hosts)
         statuses = probe_all(hosts, ctx)
         state = _payload_state(payload, dry_run)
         results = [

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+No breaking changes.
+
+### Skills
+
+- **An interrupted `afriend skills update` is repaired only where it began.**
+  The record is kept per host and home folder. Before, an update from another
+  home that shares the data root could clear it, or install afriend there.
+- **Antigravity's plugin folder is replaced only when it is afriend's.** A
+  repair no longer overwrites a folder it cannot identify, and a link or
+  checkout of another plugin no longer counts as an afriend install.
+- The notice about outdated skills says to move an Antigravity link or checkout
+  away first, since the update skips it.
+- The review skill says an approved port is open on any address, including this
+  machine and the local network.
+
 ## 0.20.1
 
 No breaking changes.

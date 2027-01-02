@@ -632,7 +632,13 @@ def test_a_failed_marketplace_swap_is_rolled_back(hosts, monkeypatch):
     assert [s["status"] for s in codex["steps"]] == ["done", "failed", "not run", "undone"]
     assert hosts.read()["codex"]["marketplaces"]["afriend"]["source"] == old_source
     assert codex["after"] == [__version__], "still installed, on the version it had"
-    assert not (_payload().root / "pending" / "codex.json").exists()
+    assert not (_pending("codex")).exists()
+
+
+def _pending(name) -> Path:
+    """Where an interrupted update of this host, in this home, is recorded."""
+    host = next(h for h in skillsync.HOSTS if h.name == name)
+    return skillsync._pending_file(skillsync._context(_env()), host)
 
 
 def test_an_update_cut_off_part_way_is_repaired_by_the_next_one(hosts, monkeypatch):
@@ -652,7 +658,7 @@ def test_an_update_cut_off_part_way_is_repaired_by_the_next_one(hosts, monkeypat
     codex = _by_host(skillsync.update(_env(), dry_run=False, migrate=False))["codex"]
     assert codex["outcome"] == "failed"
     assert codex["after"] == [], "afriend's marketplace is gone"
-    assert (_payload().root / "pending" / "codex.json").exists()
+    assert (_pending("codex")).exists()
 
     data = hosts.read()
     data["codex"]["fail"] = []
@@ -661,7 +667,7 @@ def test_an_update_cut_off_part_way_is_repaired_by_the_next_one(hosts, monkeypat
     assert codex["outcome"] == "updated", codex
     assert codex["after"] == [__version__]
     assert codex["notes"][0].startswith("an earlier `afriend skills update` stopped part way")
-    assert not (_payload().root / "pending" / "codex.json").exists()
+    assert not (_pending("codex")).exists()
 
 
 def test_a_host_never_installed_is_not_installed_into(hosts):
@@ -677,7 +683,7 @@ def test_skill_folders_removed_by_a_cut_off_update_are_put_back(hosts):
     pi_dir = Path.home() / ".pi" / "agent" / "skills"
     _link_skills(pi_dir, fake_hosts.checkout(hosts.root / "repo", "0.13.0"))
     skillsync.update(_env(), dry_run=False, migrate=True)
-    pending = _payload().root / "pending" / "pi.json"
+    pending = _pending("pi")
     record = {
         "host": "pi",
         "installs": [
@@ -818,6 +824,7 @@ def test_a_linked_antigravity_plugin_is_the_users_to_change(hosts):
     _, statuses = skillsync.survey(_env())
     line = skillsync.behind_line(skillsync.behind(statuses))
     assert "agy 0.13.0" in line and "--migrate" not in line, "--migrate cannot move this one"
+    assert "move Antigravity's" in line
     agy = _agy(migrate=True)
     assert agy["outcome"] == "skipped" and "links to" in agy["message"]
     assert hosts.mutations() == []
@@ -830,23 +837,78 @@ def test_an_antigravity_plugin_without_its_cli_is_reported(hosts):
     assert agy["outcome"] == "skipped" and "agy plugin install" in agy["message"]
 
 
-def test_a_cut_off_antigravity_update_is_repaired_only_in_the_home_it_began_in(hosts, monkeypatch):
+def _cut_off_agy_update(hosts) -> Path:
+    """An update killed after agy removed the old copy."""
     root = _agy_install(hosts)
-    hosts.set("agy", {"fail_once": ["plugin install"]})
-    assert _agy()["outcome"] == "failed"
-    # The update is over but afriend is gone, as after a crash part way.
-    pending = _payload().root / "pending" / "agy.json"
-    pending.parent.mkdir(exist_ok=True)
+    pending = _pending("agy")
+    pending.parent.mkdir(parents=True, exist_ok=True)
     pending.write_text(json.dumps({"host": "agy", "installs": [{"ident": str(root)}]}))
     shutil.rmtree(root)
+    return pending
 
-    home = os.environ["HOME"]
-    other = hosts.root / "other-home"
+
+@pytest.mark.parametrize("other_has_afriend", [True, False])
+def test_a_cut_off_update_belongs_to_the_home_it_began_in(hosts, monkeypatch, other_has_afriend):
+    pending = _cut_off_agy_update(hosts)
+    home, other = os.environ["HOME"], hosts.root / "other-home"
     other.mkdir()
     monkeypatch.setenv("HOME", str(other))
-    assert _agy()["outcome"] == "skipped" and not _agy_root().exists()
+    if other_has_afriend:
+        _agy_install(hosts, "0.12.0")
+    assert _agy()["outcome"] == ("updated" if other_has_afriend else "not installed")
+    assert _agy_root().exists() is other_has_afriend and pending.exists()
     monkeypatch.setenv("HOME", home)
     assert _agy()["outcome"] == "updated" and _agy_root().is_dir()
+    assert not pending.exists()
+
+
+@pytest.mark.posix_only(reason="symlinked home")
+def test_a_home_link_pointed_elsewhere_is_another_home(hosts, monkeypatch):
+    first, second, link = (hosts.root / n for n in ("first", "second", "link"))
+    first.mkdir()
+    second.mkdir()
+    link.symlink_to(first)
+    monkeypatch.setenv("HOME", str(link))
+    _cut_off_agy_update(hosts)
+    link.unlink()
+    link.symlink_to(second)
+    assert _agy()["outcome"] == "not installed" and not _agy_root().exists()
+
+
+@pytest.mark.parametrize(
+    "host, variable", [("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME")]
+)
+def test_each_config_home_has_its_own_record(hosts, monkeypatch, host, variable):
+    default = _pending(host)
+    monkeypatch.setenv(variable, str(hosts.root / "elsewhere"))
+    assert _pending(host) != default
+
+
+@pytest.mark.parametrize("manifest", [None, "{broken", '{"name": 7}', '{"name": "other"}'])
+def test_a_repair_never_replaces_a_folder_it_cannot_identify(hosts, manifest):
+    _cut_off_agy_update(hosts)
+    _agy_root().mkdir()
+    (_agy_root() / "mine").write_text("keep")
+    if manifest is not None:
+        (_agy_root() / "plugin.json").write_text(manifest)
+    agy = _agy()
+    assert agy["outcome"] == "skipped" and "move it away" in agy["message"]
+    assert (_agy_root() / "mine").read_text() == "keep" and hosts.mutations() == []
+
+
+def test_a_checkout_of_another_plugin_is_not_an_afriend_install(hosts):
+    from afriend.chat import setup
+
+    (_agy_root() / ".git").mkdir(parents=True)
+    (_agy_root() / "plugin.json").write_text('{"name": "other", "version": "1.0.0"}')
+    assert setup._plugins(["agy"]) == {}
+
+
+def test_a_version_that_is_not_text_reads_as_unknown(hosts):
+    _agy_root().mkdir(parents=True)
+    (_agy_root() / "plugin.json").write_text('{"name": "afriend", "version": 1}')
+    _, statuses = skillsync.survey(_env())
+    assert [(f["host"], f["version"]) for f in skillsync.behind(statuses)] == [("agy", None)]
 
 
 def test_chat_setup_does_not_count_a_disabled_antigravity_plugin(hosts):

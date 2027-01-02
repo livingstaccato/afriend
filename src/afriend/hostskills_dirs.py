@@ -154,6 +154,9 @@ class KimiHost:
     name = "kimi"
     label = "Kimi Code"
 
+    def homes(self, environ: Mapping[str, str]) -> list[Path]:
+        return [kimi_home(dict(environ))]
+
     def _registry(self, ctx: Context) -> Path:
         return kimi_home(dict(ctx.environ)) / "plugins" / "installed.json"
 
@@ -303,6 +306,9 @@ class SkillDirHost:
         self.label = label
         self._dirs = dirs
         self._restart = restart
+
+    def homes(self, environ: Mapping[str, str]) -> list[Path]:
+        return self._dirs(environ)
 
     def _install(self, entry: Path, name: str, ctx: Context) -> Install:
         if entry.is_symlink():

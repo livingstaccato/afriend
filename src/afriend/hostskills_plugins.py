@@ -36,13 +36,13 @@ with the reason. Every removal or repoint carries its undo, run if a later
 step fails.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import functools
 from pathlib import Path
 import shlex
 from typing import Any
 
-from .cli_homes import agy_source_home
+from .cli_homes import agy_source_home, codex_source_home
 from .execresolve import safe_which
 from .hostskills import (
     Context,
@@ -100,6 +100,10 @@ _CLAUDE_REMOVE = " (Claude Code's `marketplace remove` also uninstalls them and 
 class ClaudeHost:
     name = "claude"
     label = "Claude Code"
+
+    def homes(self, environ: Mapping[str, str]) -> list[Path]:
+        raw = environ.get("CLAUDE_CONFIG_DIR")
+        return [Path(raw).expanduser() if raw else Path.home() / ".claude"]
 
     def _source(self, marketplace: dict[str, Any], ctx: Context) -> tuple[str | None, str]:
         source = str(marketplace.get("source") or "")
@@ -281,6 +285,9 @@ class CodexHost:
     name = "codex"
     label = "Codex"
 
+    def homes(self, environ: Mapping[str, str]) -> list[Path]:
+        return [codex_source_home(environ)]
+
     def _markets(self, executable: str, ctx: Context) -> dict[str, Any]:
         listing = run_json([executable, "plugin", "marketplace", "list", "--json"])
         raw = listing.get("marketplaces") if isinstance(listing, dict) else None
@@ -414,12 +421,23 @@ class AgyHost:
     label = "Antigravity"
     _restart = "start a new Antigravity session to load it"
 
+    def homes(self, environ: Mapping[str, str]) -> list[Path]:
+        return [agy_source_home(environ) / "config"]
+
     def probe(self, ctx: Context) -> HostStatus:
-        config = agy_source_home(ctx.environ) / "config"
+        [config] = self.homes(ctx.environ)
         root = config / "plugins" / PLUGIN_NAME
         executable = safe_which("agy")
         if not root.is_dir():
             return HostStatus(self.name, self.label, note=f"no {root}", executable=executable)
+        if _agy_plugin_name(root) != PLUGIN_NAME:
+            return HostStatus(
+                self.name,
+                self.label,
+                note=f"{root} is not afriend's",
+                executable=executable,
+                facts={"occupied": any(root.iterdir())},
+            )
         linked, source = root.is_symlink(), str(root.resolve())
         if linked:
             kind = classify(source, ctx.payload)
@@ -427,18 +445,10 @@ class AgyHost:
             # Only the folder's own `.git`: a copy below a dotfiles repository
             # is still a copy.
             kind = "checkout"
-        elif _agy_plugin_name(root) == PLUGIN_NAME:
-            kind, source = "copy", str(root)
         else:
-            return HostStatus(
-                self.name,
-                self.label,
-                note=f"{root} is not afriend's",
-                executable=executable,
-                facts={"foreign": _agy_plugin_name(root) is not None},
-            )
+            kind, source = "copy", str(root)
         install = Install(
-            version=manifest_version(root) or _agy_manifest(root).get("version"),
+            version=manifest_version(root) or _text(_agy_manifest(root).get("version")),
             kind=kind,
             source=source,
             ident=str(root),
@@ -477,13 +487,11 @@ class AgyHost:
 
     def repair(self, status: HostStatus, ctx: Context, record: dict[str, Any]) -> HostPlan:
         """Reinstall afriend after an update that was cut off left none."""
-        root = str(agy_source_home(ctx.environ) / "config" / "plugins" / PLUGIN_NAME)
-        began = [i.get("ident") for i in record.get("installs", []) if isinstance(i, dict)]
-        if root not in began:
-            # The data root can be shared by homes; this one never had afriend.
-            return HostPlan(skip=f"that update was for {', '.join(map(str, began))}, not {root}")
-        if status.facts.get("foreign"):
-            return HostPlan(skip=f"{root} now holds another plugin")
+        if status.facts.get("occupied"):
+            return HostPlan(
+                skip=f"{status.note}; move it away, then run "
+                f"`agy plugin install {ctx.payload.plugin_dir}`"
+            )
         return self._reinstall(status, ctx)
 
 
@@ -493,12 +501,15 @@ def _agy_manifest(root: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 def _agy_plugin_name(root: Path) -> str | None:
     source = read_json_file(root / ".claude-plugin" / "plugin.json")
-    name = _agy_manifest(root).get("name") or (
-        source.get("name") if isinstance(source, dict) else None
+    return _text(_agy_manifest(root).get("name")) or (
+        _text(source.get("name")) if isinstance(source, dict) else None
     )
-    return name if isinstance(name, str) else None
 
 
 def _agy_disabled(config: Path) -> bool:
