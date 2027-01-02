@@ -80,6 +80,7 @@ class Watch:
         self.peer = fields.get("peer")
         self.tail = fields.get("tail", 20)
         self.cursor: int | None = None
+        self.reached: set[int] = set()
         self.room_id: str | None = None
 
     def _empty(self, *, missing_store: bool = False) -> Batch:
@@ -98,18 +99,16 @@ class Watch:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 return self._empty(missing_store=True)
-            if version not in (4, 5, 6, 8, VERSION):
+            if version != VERSION:
                 raise ChatError(
                     "unsupported_schema", "This chat store requires a different version of afriend."
                 )
             if now is None:
                 now = int(time.time())
             if self.session:
-                # Before version 9 the session ID was also the member's ID.
-                column = "handle" if version >= 9 else "id"
                 room = db.execute(
-                    f"""SELECT r.id,r.scope,m.id AS member FROM rooms r JOIN members m
-                           ON r.id=m.room WHERE m.{column}=? AND m.closed IS NULL AND m.seen>?""",
+                    """SELECT r.id,r.scope,m.id AS member FROM rooms r JOIN members m
+                           ON r.id=m.room WHERE m.handle=? AND m.closed IS NULL AND m.seen>?""",
                     (self.session, now - RETENTION),
                 ).fetchone()
             else:
@@ -135,22 +134,38 @@ class Watch:
                     (rid, now - RETENTION),
                 )
             ]
-            items, more = self._events(db, rid, now, version)
+            items, more = self._events(db, rid, now)
             return Batch(rooms.label(room["scope"]), peers, items, more)
 
-    def _events(
-        self, db: sqlite3.Connection, rid: str, now: int, version: int
-    ) -> tuple[list[Fields], bool]:
+    def _late(self, db: sqlite3.Connection) -> list[int]:
+        """Parked messages that reached this session since the last poll.
+
+        They were sent before the cursor passed them, so it would skip them.
+        """
+        if not self.session:
+            return []
+        reached = {
+            int(row[0])
+            for row in db.execute(
+                "SELECT event FROM parked WHERE peer=? AND state='bound'", (self.member,)
+            )
+        }
+        fresh = [] if self.cursor is None else sorted(reached - self.reached)
+        self.reached = reached
+        return [seq for seq in fresh if seq <= (self.cursor or 0)]
+
+    def _events(self, db: sqlite3.Connection, rid: str, now: int) -> tuple[list[Fields], bool]:
         initial = self.cursor is None
         high = db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
-        if (
-            high == self.cursor
-            or (initial and self.tail == 0)
-            or (version == 4 and not self.session)
-        ):
+        late = self._late(db)
+        if (high == self.cursor and not late) or (initial and self.tail == 0):
             self.cursor = high
             return [], False
-        clauses = ["e.room=:room", "e.expires>:now", "e.seq>:cursor"]
+        # Sequence numbers are ours, so they are safe to place in the query.
+        after = (
+            f"(e.seq>:cursor OR e.seq IN ({','.join(map(str, late))}))" if late else "e.seq>:cursor"
+        )
+        clauses = ["e.room=:room", "e.expires>:now", after]
         if self.session:
             clauses.append("""(e.sender=:sid OR EXISTS(
                 SELECT 1 FROM inbox WHERE recipient=:sid AND event=e.seq))""")

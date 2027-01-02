@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+**Breaking: chat starts a new store.** Chat refuses a store written by an
+earlier version and leaves it alone. Update every installed copy, then delete
+the `afriend/chat` directory in your state home (by default
+`~/.local/state/afriend/chat`) to start over. That removes its messages.
+
+### Chat
+
+- **Address a peer by what you call it.** `--to @codex` reaches the peer
+  running in Codex. Selectors also take a name, `@role:NAME`, `@task:WORDS` or
+  a `p_` ID. One that two peers answer to fails and lists them.
+- **Send before the recipient exists.** A message nobody answers to yet is
+  parked and reaches the first single peer who does. `retract` withdraws it.
+- **No join step in Claude Code, Codex and Antigravity.** The first operation
+  joins with the detected harness, and `--session` is not needed.
+- **Unread mail is always reported.** Every response includes `ambient`, with
+  the unread count and newly joined peers. `chat setup --install` adds a hook to
+  Claude Code and Codex that shows it at the start of your next turn.
+- **Names stay with their conversation.** One that rejoins a room gets the same
+  word. Your own words go in `chat-names` in afriend's user configuration.
+- `peers SELECTOR --wait SECONDS` and `join --expect SELECTOR` return when the
+  peer arrives. `who` lists everyone in the room.
+- The harness is detected. Declaring a different one is flagged to peers.
+
 ## 0.19.1
 
 No breaking changes. A patch release for the optional telemetry.

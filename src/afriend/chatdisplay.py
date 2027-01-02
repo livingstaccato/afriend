@@ -31,11 +31,17 @@ def _voice(peer: Fields) -> str:
 
 
 def _name(peer: Fields) -> str:
+    """Always compound: `lark · codex · <task>`, then what the peer declared."""
     parts = [_voice(peer)]
+    if peer.get("harness_mismatch") or peer.get("harness") not in (None, "unknown", peer["name"]):
+        harness = _safe(peer["harness"])
+        if peer.get("harness_mismatch"):
+            harness += f" (declared, detected {_safe(peer['detected_harness'])})"
+        parts.append(harness)
+    if peer.get("task"):
+        parts.append(_safe(peer["task"]))
     if peer.get("role"):
-        parts.insert(0, _safe(peer["role"]))
-    if peer.get("harness") not in (None, "unknown", peer["name"]):
-        parts.append(_safe(peer["harness"]))
+        parts.append(_safe(peer["role"]))
     if peer.get("model"):
         parts.append(_safe(peer["model"]))
     return " · ".join(parts)
@@ -162,13 +168,28 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
             screen.note("Receivers are up to date. Listening starts only on request.")
     elif op in ("join", "checkin", "leave", "peers", "unlisten"):
         _presence(screen, op, data)
+    elif op == "who":
+        _roster(screen, data)
+    elif op == "retract":
+        screen.title("Parked message withdrawn")
+        screen.field("Message", data["message"])
+        for selector in data["retracted"]:
+            screen.field("Was for", selector)
     elif op in ("send", "reply"):
         title = "Message queued" if op == "send" else "Reply queued"
-        screen.title(title if data["recipients"] else "Room post · no inbox recipients")
+        if data.get("delivery") == "parked":
+            title = "Message parked · no recipient yet"
+        elif not data["recipients"]:
+            title = "Room post · no inbox recipients"
+        screen.title(title)
         if data.get("visibility") == "room":
             screen.note("Room watchers can see this message and its replies.")
         for name, recipient in zip(data["recipient_names"], data["recipients"], strict=True):
             screen.field("To", f"{name}  ·  {recipient}")
+        for hold in data.get("parked", ()):
+            screen.field("Parked for", hold["selector"])
+        if data.get("parked"):
+            screen.note("It reaches the first single peer who answers to that selector.")
         _ids(screen, data)
     elif op == "ack":
         screen.title("Receipt acknowledged")
@@ -200,11 +221,50 @@ def display(op: str, data: Fields, *, confirmed: bool = False) -> None:
     screen.field("Retry key", data.get("key"))
 
 
+def display_ambient(op: str, ambient: Fields) -> None:
+    """Say what arrived, after whatever the operation itself printed."""
+    screen = _Screen(sys.stdout)
+    if ambient.get("auto_joined"):
+        screen.note("Joined this room as " + _name(ambient["you"]))
+    if ambient["unread"] and op != "inbox":
+        who = ", ".join(_name(sender) for sender in ambient["unread_from"])
+        screen.note(f"{ambient['unread']} unread from {who}")
+    if ambient["joined"] and op not in ("peers", "who"):
+        screen.note(", ".join(_name(peer) for peer in ambient["joined"]) + " joined")
+    for hold in ambient.get("held", ()):
+        screen.note(
+            f"A message from {_safe(hold['sender_name'])} for {_safe(hold['selector'])} is held: "
+            "more than one peer answers to it."
+        )
+
+
+def _roster(screen: _Screen, data: Fields) -> None:
+    members = data["members"]
+    screen.title(_count(len(members), "member"), data["scope"])
+    now = int(time.time())
+    for member in members:
+        name = _name(member) + ("  (you)" if member["you"] else "")
+        screen.line("  " + screen.paint("1", name))
+        facts = [
+            _safe(member["harness_source"]) + " harness",
+            _safe(member.get("where", "no worktree")),
+            "seen " + _age(now - member["seen"]),
+            f"{member['unread']} unread",
+            _safe(member["effective_delivery"]) + " delivery",
+        ]
+        screen.note("  ·  ".join(facts))
+        screen.note(member["id"])
+
+
 def _presence(screen: _Screen, op: str, data: Fields) -> None:
     scope = data["scope"]
     if op == "peers":
         peers = data["peers"]
         screen.title(_count(len(peers), "peer"), scope)
+        if "wait_state" in data:
+            wanted = _safe(data.get("match", "a new peer"))
+            arrived = data["wait_state"] == "ready"
+            screen.note(f"{wanted}: " + ("here" if arrived else "not here yet"))
         if not peers:
             screen.note("You're the only session here. Join this room from another terminal.")
             return
@@ -242,6 +302,10 @@ def _presence(screen: _Screen, op: str, data: Fields) -> None:
             screen.note(
                 f"Delivery · {data['delivery_reason']}. Check your inbox before listening again."
             )
+        if "expected" in data:
+            expected = data["expected"]
+            arrived = ", ".join(_name(peer) for peer in expected["matched"])
+            screen.field(_safe(expected["match"]), arrived or "not here yet")
         screen.line()
         screen.note(f"afriend chat peers --session {data['session']}")
 

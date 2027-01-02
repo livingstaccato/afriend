@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 CLI = Path(__file__).resolve().parents[2] / ".venv/bin/afriend"
+_CONVERSATIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")
 HOSTS = {
     "claude": "Monitor",
     "omp": "bash notify",
@@ -103,7 +104,9 @@ class Case:
             XDG_STATE_HOME=str(self.state),
             PATH=f"{CLI.parent}{os.pathsep}{os.environ['PATH']}",
         )
-        self.env.pop("CODEX_THREAD_ID", None)
+        # Each member here is its own session, whoever runs this script.
+        for name in _CONVERSATIONS:
+            self.env.pop(name, None)
         self.source = self.chat("join", "--room", "notice", "--name", "source")["session"]
         self.target = (
             ""

@@ -62,7 +62,9 @@ def test_repository_scope_follows_linked_worktrees_only(tmp_path):
     git("clone", repo, clone)
     a, b, c = [chat(tmp_path, "join", "--name", "same", cwd=wd) for wd in (repo, linked, clone)]
     assert a["room"] == b["room"] != c["room"]
-    chat(tmp_path, "send", "--session", a["session"], "--to", "same", "hello", error="ambiguous")
+    # A sender is never one of its own recipients, so its namesake is unambiguous.
+    sent = chat(tmp_path, "send", "--session", a["session"], "--to", "same", "hello")
+    assert sent["recipients"] == [b["id"]]
     chat(
         tmp_path,
         "send",
@@ -98,7 +100,7 @@ def test_no_implicit_fallback_or_identity_spoofing(tmp_path):
         call("checkin", a, now=1000 + RETENTION)
 
 
-def test_failed_migration_rolls_back(tmp_path, monkeypatch):
+def test_failed_store_creation_rolls_back(tmp_path, monkeypatch):
     import sqlite3
 
     from chat_support import local

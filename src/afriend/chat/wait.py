@@ -5,7 +5,7 @@ from dataclasses import replace
 import json
 import time
 
-from . import messages, rooms, tasks
+from . import messages, parked, rooms, tasks
 from .common import ChatError, Context, Fields
 
 # How long a finished wait keeps trying to clear its own presence.
@@ -20,10 +20,13 @@ def read(ctx: Context) -> Fields:
         # Select before limiting. A previous group reply must not block a
         # listener expecting a new proposal, even beyond the first inbox page.
         sender = ctx.fields.get("sender_filter")
+        peer = sender
         if sender is not None:
-            # A display name is self-chosen. Two peers sharing it must not
-            # both satisfy the filter; a sender who has left still matches.
-            rooms.named(ctx, sender)
+            # A selector two open peers answer to must not let both satisfy
+            # the filter. A sender who has left still matches by name.
+            found = rooms.named(ctx, sender)
+            peer = found[0] if found else sender
+            sender = sender.removeprefix("@")
         kind = ctx.fields.get("kind")
         row = ctx.db.execute(
             """SELECT e.envelope FROM inbox i JOIN events e ON i.event=e.seq
@@ -31,7 +34,7 @@ def read(ctx: Context) -> Fields:
                WHERE i.recipient=? AND i.acked IS NULL AND e.room=? AND e.expires>?
                  AND (? IS NULL OR e.kind=?) AND (? IS NULL OR e.sender=? OR m.name=?)
                ORDER BY i.event LIMIT 1""",
-            (ctx.session, ctx.room, ctx.now, kind, kind, sender, sender, sender),
+            (ctx.session, ctx.room, ctx.now, kind, kind, sender, peer, sender),
         ).fetchone()
         return dict(
             state="ready" if row else "waiting",
@@ -46,7 +49,7 @@ def read(ctx: Context) -> Fields:
     # Replies can arrive out of order. Scope a follow-up to the question the
     # caller most recently sent, even when both questions share a timestamp.
     question = ctx.db.execute(
-        """SELECT id, envelope FROM events WHERE room=? AND thread=? AND sender=?
+        """SELECT seq, id, envelope FROM events WHERE room=? AND thread=? AND sender=?
            AND kind='reply' ORDER BY seq DESC LIMIT 1""",
         (ctx.room, tid, ctx.session),
     ).fetchone()
@@ -56,7 +59,9 @@ def read(ctx: Context) -> Fields:
     expected[msg["sender"]] = msg["sender_name"]
     expected.pop(ctx.session, None)
     required = ctx.fields.get("replies", 1)
-    if required > len(expected):
+    # A parked recipient may still arrive and answer.
+    arriving = parked.waiting(ctx.db, (question or root)["seq"]) if not question else []
+    if required > len(expected) + len(arriving):
         raise ChatError(
             "invalid_target", "Requested more replies than there are peers in this thread."
         )
@@ -76,7 +81,7 @@ def read(ctx: Context) -> Fields:
     return dict(
         state="ready" if len(items) >= required else "waiting",
         items=list(items.values()),
-        pending=[n for sid, n in expected.items() if sid not in items],
+        pending=[n for sid, n in expected.items() if sid not in items] + arriving,
         pending_ids=[sid for sid in expected if sid not in items],
     )
 

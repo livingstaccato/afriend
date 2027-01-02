@@ -46,7 +46,7 @@ def test_page_cursor_and_failed_fanout(tmp_path):
     call = local(tmp_path)
     a, b, c = [call("join", name=n, room="x")["session"] for n in "abc"]
     with pytest.raises(ChatError):
-        call("send", a, to=["b", "absent"], body="no")
+        call("send", a, to=["b", "p_" + "0" * 32], body="no")
     with pytest.raises(ChatError):
         call("send", a, to=["b"], body="λ" * MAX_BODY)
     for i in range(PAGE + 1):

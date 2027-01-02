@@ -3,8 +3,9 @@
 import json
 from sqlite3 import Row
 
+from . import parked, selectors
 from .common import PAGE, RETENTION, ChatError, Context, Fields, new_id
-from .rooms import resolve
+from .rooms import named
 
 
 def _unavailable() -> ChatError:
@@ -32,8 +33,9 @@ def emit(
     thread: str | None = None,
     parent: str | None = None,
     room_post: bool = False,
+    waiting: tuple[str, ...] = (),
 ) -> Fields:
-    if (not recipients and not room_post) or len(recipients) > PAGE:
+    if (not recipients and not room_post and not waiting) or len(recipients) > PAGE:
         raise ChatError("invalid_target", f"Choose between 1 and {PAGE} recipients.")
     ids = [ctx.session, *recipients]
     marks = ",".join("?" for _ in ids)
@@ -63,6 +65,9 @@ def emit(
         body=body,
         visibility="room" if room_post else "participants",
         effect=ctx.fields.get("effect", "auto"),
+        # Queued reached an inbox or the room. Parked has no recipient yet.
+        delivery="queued" if recipients or room_post else "parked",
+        parked=[dict(selector=selector, state="parked") for selector in waiting],
     )
     cur = ctx.db.execute(
         """INSERT INTO events(id,room,sender,thread,parent,
@@ -85,10 +90,13 @@ def emit(
         "INSERT INTO inbox(recipient,event) VALUES(?,?)",
         [(sid, cur.lastrowid) for sid in recipients],
     )
+    if waiting and cur.lastrowid is not None:
+        parked.park(ctx, cur.lastrowid, list(waiting))
     return event
 
 
 def _send(ctx: Context) -> Fields:
+    waiting: list[str] = []
     if ctx.fields.get("broadcast"):
         ids = [
             r[0]
@@ -99,9 +107,28 @@ def _send(ctx: Context) -> Fields:
             )
         ]
     else:
-        ids = list(dict.fromkeys(resolve(ctx, n) for n in ctx.fields["to"]))
+        ids = []
+        for selector in dict.fromkeys(ctx.fields["to"]):
+            found = named(ctx, selector)
+            if found:
+                ids.append(found[0])
+            elif selectors.is_address(selector):
+                # An ID names one membership for good. Nobody can arrive as it.
+                if selector == ctx.session:
+                    raise ChatError("self_target", "Choose a peer other than the sending session.")
+                raise ChatError(
+                    "unavailable", "Peer unavailable in this room. Check the peer list."
+                )
+            else:
+                waiting.append(selector)
+        ids = list(dict.fromkeys(ids))
     return emit(
-        ctx, ids, "message", ctx.fields["body"], room_post=ctx.fields.get("broadcast", False)
+        ctx,
+        ids,
+        "message",
+        ctx.fields["body"],
+        room_post=ctx.fields.get("broadcast", False),
+        waiting=tuple(waiting),
     )
 
 
@@ -165,6 +192,8 @@ def handle(ctx: Context) -> Fields:
         return _send(ctx)
     if ctx.op == "reply":
         return _reply(ctx)
+    if ctx.op == "retract":
+        return parked.retract(ctx)
     if ctx.op == "ack":
         row = _event(ctx, ctx.fields["message"])
         if not ctx.db.execute(

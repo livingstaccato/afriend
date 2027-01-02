@@ -30,7 +30,7 @@ def _critics(ctx: Context) -> dict[str, str]:
     available = prompt.available_lenses()
     critics: dict[str, str] = {}
     for pair in peers:
-        name, _, lens = pair.partition(":")
+        name, _, lens = pair.rpartition(":")
         if not name or lens not in available:
             raise ChatError("invalid_lens", "Specify a peer and a known lens as NAME:LENS.")
         reviewer = resolve(ctx, name)

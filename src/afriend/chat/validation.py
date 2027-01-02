@@ -6,7 +6,6 @@ from .common import (
     EFFECTS,
     MAX_ARTIFACT,
     MAX_BODY,
-    NOTICE_HOSTS,
     PAGE,
     RETENTION,
     ChatError,
@@ -20,8 +19,11 @@ MIN_JOIN_KEY = 16
 
 # Required fields, optional fields. A sender is always taken from the binding.
 _RULES = {
-    "join": ("", "name room delivery harness key role model"),
-    "peers": ("", ""),
+    "join": ("", "name room delivery harness key role model task expect timeout"),
+    "peers": ("", "match wait"),
+    "who": ("", ""),
+    "notice": ("", ""),
+    "retract": ("message", ""),
     "leave": ("", ""),
     "checkin": ("", ""),
     "unlisten": ("", ""),
@@ -46,6 +48,7 @@ RANGES = {
     "tail": (0, PAGE),
     "deadline": (1, RETENTION),
     "timeout": (0, 120),
+    "wait": (0, 120),
     "replies": (1, PAGE),
     "older_than": (0, 365000),
 }
@@ -63,7 +66,7 @@ def _check(name: str, value: object, op: str) -> bool:
         return True
     if name in ("broadcast", "confirm", "include_artifact"):
         return type(value) is bool
-    if op == "watch" and name == "peer":
+    if (op == "watch" and name == "peer") or name in ("match", "expect", "task"):
         return _text(value, 128) and str(value).isprintable()
     if name in ("to", "peer"):
         return (
@@ -99,14 +102,28 @@ def _check(name: str, value: object, op: str) -> bool:
     return True
 
 
-def validate(op: str, session: str | None, fields: Fields, *, observer: bool = False) -> None:
+def validate(
+    op: str,
+    session: str | None,
+    fields: Fields,
+    *,
+    observer: bool = False,
+    bound: bool = False,
+) -> None:
+    """Check one operation. `bound` says the host named this conversation itself."""
     if op not in _RULES or (op == "watch") != observer:
         raise ChatError("invalid_operation", "Unknown chat operation.")
-    if op in ("join", "prune"):
+    if op in ("join", "prune", "notice"):
         if session is not None:
             raise ChatError("invalid_session", "This operation does not take a session.")
-    elif op == "watch" and session is None:
+    elif session is None and (op == "watch" or bound):
         pass
+    elif session is None:
+        raise ChatError(
+            "join_required",
+            "This host does not say which conversation is calling. Run afriend chat join "
+            "and pass the session ID it returns with --session.",
+        )
     elif not isinstance(session, str) or not re.fullmatch(r"s_[a-f0-9]{32}", session):
         raise ChatError("unavailable", "Supply a session ID from chat join.")
     required, optional = _RULES[op]
@@ -120,13 +137,10 @@ def validate(op: str, session: str | None, fields: Fields, *, observer: bool = F
                 raise ChatError("invalid_field", f"Invalid or empty {name}.")
         except UnicodeError as exc:
             raise ChatError("invalid_utf8", "Chat input must be UTF-8.") from exc
-    if fields.get("delivery", "manual") != "manual" and not (
-        fields["delivery"] == "live" and fields.get("harness") in NOTICE_HOSTS
-    ):
-        raise ChatError(
-            "unsupported_delivery",
-            "Live delivery requires a supported chat host and a listener. Otherwise use manual.",
-        )
+    if fields.get("delivery", "manual") not in ("manual", "live"):
+        raise ChatError("unsupported_delivery", "Choose manual or live delivery.")
+    if "timeout" in fields and op == "join" and "expect" not in fields:
+        raise ChatError("invalid_fields", "Use --timeout with --expect.")
     if op == "send" and bool(fields.get("to")) == bool(fields.get("broadcast")):
         raise ChatError("invalid_target", "Choose recipients or a room broadcast.")
     if {"sender_filter", "kind"} & fields.keys() and {"request", "thread"} & fields.keys():

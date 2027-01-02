@@ -17,7 +17,7 @@ def test_chat_help_shows_how_to_start(capsys):
     out = capsys.readouterr().out
     assert exc.value.code == 0
     assert "afriend chat join --name" in out
-    assert "afriend chat send --session" in out
+    assert "afriend chat send --to @codex" in out
     assert "manual" in out
 
 

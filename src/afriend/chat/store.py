@@ -15,7 +15,7 @@ from ..secureio import (
     secure_validate_directory,
 )
 from .common import ChatError
-from .schema import migrate
+from .schema import ensure
 
 # A separate close() of the database descriptor can drop POSIX process locks.
 # Serialize file validation with database use in this process.
@@ -117,7 +117,7 @@ def transaction(home: Path, *, nonblocking: bool = False) -> Iterator[sqlite3.Co
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
-            migrate(db)
+            ensure(db)
             yield db
             db.commit()
 

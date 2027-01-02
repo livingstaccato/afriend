@@ -12,7 +12,7 @@ from typing import Any
 from ..secureio import secure_read_bytes
 
 _SCHEMA = "afriend.chat/1"
-_CLI_FIELDS = {"command", "home_json", "chat_command", "json", "session", "file", "stdin"}
+_CLI_FIELDS = {"command", "home_json", "chat_command", "json", "session", "file", "stdin", "hook"}
 
 
 def _state_home() -> Path:
@@ -89,6 +89,28 @@ def _read_body(filename: str | None, limit: int) -> str:
         raise ChatError("unreadable_file", "Choose a readable regular file without links.") from exc
 
 
+# A hook's input is a small JSON object. Anything larger is not one.
+_HOOK_BYTES = 64 * 1024
+
+
+def _caller(args: argparse.Namespace) -> tuple[str | None, str | None]:
+    """The detected harness and this conversation's binding, from the environment.
+
+    A host's hook runs outside the conversation's own shell, so it names the
+    conversation in the JSON it writes to standard input instead.
+    """
+    from ..chat import hostid
+
+    hook = getattr(args, "hook", None)
+    if not hook:
+        return hostid.identify()
+    try:
+        payload = json.loads(sys.stdin.buffer.read(_HOOK_BYTES))
+        return hook, hostid.binding(hook, payload["session_id"])
+    except (ValueError, KeyError, TypeError, OSError):
+        return hook, None
+
+
 def _call(args: argparse.Namespace) -> dict[str, Any] | None:
     from ..chat.common import MAX_ARTIFACT, MAX_BODY, ChatError
 
@@ -108,6 +130,18 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
 
         if args.chat_command == "listen":
             from ..chat.delivery import listen
+
+            if args.session is None:
+                host, binding = _caller(args)
+                args.session = LocalChat(_state_home()).call(
+                    "checkin",
+                    session=None,
+                    fields={},
+                    cwd=Path.cwd(),
+                    now=None,
+                    binding=binding,
+                    host=host,
+                )["session"]
 
             listen(args, _state_home(), _SCHEMA)
             return None
@@ -134,26 +168,39 @@ def _call(args: argparse.Namespace) -> dict[str, Any] | None:
     if getattr(args, "stdin", False) or filename is not None:
         limit = MAX_ARTIFACT if op in ("review", "submit") else MAX_BODY
         fields["body"] = _read_body(filename, limit)
+    host, binding = _caller(args)
     return LocalChat(_state_home()).call(
         op,
         session=getattr(args, "session", None),
         fields=fields,
         cwd=Path.cwd(),
         now=None,
+        binding=binding,
+        host=host,
     )
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
     from ..chat.common import ChatError
-    from ..chatdisplay import display, display_error
+    from ..chatdisplay import display, display_ambient, display_error
 
+    quiet = args.chat_command == "notice"
     try:
         data = _call(args)
         if data is None:
             return 0
     except ChatError as exc:
+        if quiet and not args.json:
+            # A host shows this output to its agent on every turn. A store
+            # that cannot be read is not news for the conversation.
+            return 0
         if args.json:
-            error = {"code": exc.code, "message": str(exc), "retryable": exc.retryable}
+            error = {
+                "code": exc.code,
+                "message": str(exc),
+                "retryable": exc.retryable,
+                **exc.details,
+            }
             print(json.dumps({"schema": _SCHEMA, "ok": False, "error": error}))
         else:
             display_error(exc.code, str(exc))
@@ -169,8 +216,12 @@ def cmd_chat(args: argparse.Namespace) -> int:
             for row in data["receivers"]
         )
     )
+    # What the calling membership should know whatever it asked for.
+    ambient = data.pop("ambient", None)
     if args.json:
         envelope = {"schema": _SCHEMA, "ok": not failed, "data": data}
+        if ambient is not None:
+            envelope["ambient"] = ambient
         if failed:
             envelope["error"] = {
                 "code": "setup_failed",
@@ -178,6 +229,11 @@ def cmd_chat(args: argparse.Namespace) -> int:
                 "retryable": False,
             }
         print(json.dumps(envelope))
+    elif quiet:
+        if data["line"]:
+            print(data["line"])
     else:
         display(args.chat_command, data, confirmed=getattr(args, "confirm", False))
+        if ambient is not None:
+            display_ambient(args.chat_command, ambient)
     return int(failed)

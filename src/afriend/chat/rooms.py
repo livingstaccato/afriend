@@ -3,13 +3,12 @@
 import hashlib
 import os
 from pathlib import Path
-import re
-import secrets
 import sqlite3
 
 from .. import gitproc
 from ..errors import AfError
-from .common import RETENTION, ChatError, Context, Fields, new_id
+from . import names, selectors
+from .common import NOTICE_HOSTS, RETENTION, ChatError, Context, Fields, new_id
 
 
 def scope(cwd: Path, fields: Fields) -> str:
@@ -45,70 +44,66 @@ def availability(row: sqlite3.Row, now: int) -> str:
     return "away" if row["seen"] <= now - 86400 else "manual"
 
 
+def place(cwd: Path) -> str | None:
+    """The worktree and branch a conversation works in, as `worktree@branch`."""
+    try:
+        top = gitproc.run_git(cwd, "rev-parse", "--show-toplevel")
+        if top.returncode != 0 or not top.stdout.strip():
+            return None
+        worktree = Path(top.stdout.rstrip("\r\n")).name
+        branch = gitproc.run_git(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+    except (OSError, AfError):
+        return None
+    name = branch.stdout.strip() if branch.returncode == 0 else ""
+    text = f"{worktree}@{name}" if name else worktree
+    return text[:128] if text.isprintable() else None
+
+
 def identity(row: sqlite3.Row) -> Fields:
     info = dict(name=row["name"], harness=row["harness"])
-    columns = row.keys()
-    for key in ("nickname", "role", "model"):
-        if key in columns and row[key]:
+    for key in ("nickname", "role", "model", "task"):
+        if row[key]:
             info[key] = row[key]
     return info
 
 
+def display_name(info: Fields) -> str:
+    """How a peer is always shown: `lark · codex · <task>`. Any part selects it."""
+    parts = [str(info["name"])]
+    if info.get("harness") not in (None, "unknown", info["name"]):
+        parts.append(str(info["harness"]))
+    if info.get("task"):
+        parts.append(str(info["task"]))
+    return " · ".join(parts)
+
+
 def _view(row: sqlite3.Row, key: str, now: int) -> Fields:
     """A member as its peers may see it. Never add the session ID here."""
-    return dict(
+    info = identity(row)
+    view = dict(
         id=row["id"],
         room=row["room"],
         scope=label(key),
-        **identity(row),
+        **info,
+        display=display_name(info),
+        harness_source=row["harness_source"],
         requested_delivery=row["delivery"],
         effective_delivery="live" if connected(row, now) else "manual",
         connected=connected(row, now),
-        delivery_reason=dict(row).get("delivery_error")
+        delivery_reason=row["delivery_error"]
         or ("listener offline" if row["delivery"] == "live" and not connected(row, now) else None),
+        joined=row["joined"],
         seen=row["seen"],
         availability="left" if row["closed"] is not None else availability(row, now),
         capabilities=["message", "task", "review"],
     )
-
-
-_NAMES = (
-    "Aster",
-    "Birch",
-    "Cedar",
-    "Clover",
-    "Dune",
-    "Ember",
-    "Fern",
-    "Finch",
-    "Hazel",
-    "Iris",
-    "Jade",
-    "Juniper",
-    "Kite",
-    "Lark",
-    "Maple",
-    "Moss",
-    "Olive",
-    "Otter",
-    "Pearl",
-    "Pip",
-    "Robin",
-    "Sage",
-    "Willow",
-    "Wren",
-)
-
-
-def _unused(taken: set[str]) -> str:
-    available = [name for name in _NAMES if name not in taken]
-    if available:
-        return secrets.choice(available)
-    base = secrets.choice(_NAMES)
-    index = 2
-    while f"{base}-{index}" in taken:
-        index += 1
-    return f"{base}-{index}"
+    if row["place"]:
+        view["where"] = row["place"]
+    if row["detected"] and row["detected"] != row["harness"]:
+        # The conversation said one host and its environment showed another.
+        view["harness_mismatch"] = True
+        view["detected_harness"] = row["detected"]
+    return view
 
 
 def host_key(host: str, conversation: str) -> str:
@@ -124,42 +119,107 @@ def bound_session(db: sqlite3.Connection, binding: str, now: int) -> str | None:
     return str(row[0]) if row else None
 
 
-def join(ctx: Context, key: str, binding: str | None = None) -> Fields:
-    if binding:
-        existing = bound_session(ctx.db, binding, ctx.now)
+def _taken(db: sqlite3.Connection, room: str, now: int, apart_from: str = "") -> set[str]:
+    rows = db.execute(
+        """SELECT name,nickname FROM members
+           WHERE room=? AND closed IS NULL AND seen>? AND id<>?""",
+        (room, now - RETENTION, apart_from),
+    )
+    return {str(value).casefold() for row in rows for value in row if value}
+
+
+def _harness(ctx: Context) -> tuple[str, str]:
+    declared, detected = ctx.fields.get("harness"), ctx.host
+    if declared and declared != detected:
+        return declared, "declared"
+    return (detected, "detected") if detected else ("unknown", "unknown")
+
+
+def _check_delivery(delivery: str, harness: str) -> None:
+    if delivery == "live" and harness not in NOTICE_HOSTS:
+        raise ChatError(
+            "unsupported_delivery",
+            "Live delivery requires a supported chat host and a listener. Otherwise use manual.",
+        )
+
+
+def _restate(ctx: Context, sid: str) -> None:
+    """Apply what an explicit join chose to the membership this conversation has."""
+    row = ctx.db.execute("SELECT * FROM members WHERE id=?", (sid,)).fetchone()
+    harness, source = (row["harness"], row["harness_source"])
+    if "harness" in ctx.fields:
+        harness, source = _harness(ctx)
+    _check_delivery(ctx.fields.get("delivery", row["delivery"]), harness)
+    name, nickname = row["name"], row["nickname"]
+    if "name" in ctx.fields and ctx.fields["name"] != name:
+        name = ctx.fields["name"]
+        taken = _taken(ctx.db, row["room"], ctx.now, sid)
+        nickname = names.pick(names.pool(), taken, None) if name.casefold() in taken else None
+    ctx.db.execute(
+        """UPDATE members SET name=?,nickname=?,harness=?,harness_source=?,role=?,model=?,
+           task=?,delivery=?,place=? WHERE id=?""",
+        (
+            name,
+            nickname,
+            harness,
+            source,
+            ctx.fields.get("role", row["role"]),
+            ctx.fields.get("model", row["model"]),
+            ctx.fields.get("task", row["task"]),
+            ctx.fields.get("delivery", row["delivery"]),
+            place(ctx.cwd) or row["place"],
+            sid,
+        ),
+    )
+
+
+def join(ctx: Context, key: str) -> Fields:
+    """Join the room at `key`, or restate the membership this conversation has."""
+    if ctx.binding:
+        existing = bound_session(ctx.db, ctx.binding, ctx.now)
         if existing:
             sid, room = check_session(ctx.db, existing, ctx.now)
-            current = member(ctx, sid, key)
-            if ctx.db.execute("SELECT scope FROM rooms WHERE id=?", (room,)).fetchone()[
-                0
-            ] != key or any(current.get(k) != v for k, v in ctx.fields.items() if k != "room"):
+            held = ctx.db.execute("SELECT scope FROM rooms WHERE id=?", (room,)).fetchone()[0]
+            if "room" in ctx.fields and held != key:
                 raise ChatError(
-                    "already_joined", "Use checkin, or leave before changing rooms or names."
+                    "already_joined",
+                    "Already in another room. Run leave before joining a different one.",
                 )
-            return current
+            _restate(ctx, sid)
+            return member(ctx, sid, held)
     ctx.db.execute("INSERT OR IGNORE INTO rooms VALUES(?,?)", (new_id("room"), key))
     room = ctx.db.execute("SELECT id FROM rooms WHERE scope=?", (key,)).fetchone()[0]
     sid = new_id("p")
-    rows = ctx.db.execute("SELECT name,nickname FROM members WHERE room=?", (room,))
-    taken = {value for row in rows for value in row if value}
-    name = ctx.fields.get("name") or _unused(taken)
-    nickname = _unused(taken) if name in taken else None
+    taken = _taken(ctx.db, room, ctx.now)
+    words = names.pool()
+    # The same conversation draws the same word in the same room every time.
+    seed = f"{ctx.binding}:{room}" if ctx.binding else None
+    name = ctx.fields.get("name") or names.pick(words, taken, seed)
+    nickname = names.pick(words, taken, None) if name.casefold() in taken else None
+    harness, source = _harness(ctx)
+    delivery = ctx.fields.get("delivery", "manual")
+    _check_delivery(delivery, harness)
     ctx.db.execute(
-        """INSERT INTO members(id,handle,room,name,harness,delivery,joined,seen,role,model,nickname,binding)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO members(id,handle,room,name,nickname,harness,harness_source,detected,
+                               role,model,task,place,delivery,joined,seen,binding)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             sid,
             new_id("s"),
             room,
             name,
-            ctx.fields.get("harness", "unknown"),
-            ctx.fields.get("delivery", "manual"),
-            ctx.now,
-            ctx.now,
+            nickname,
+            harness,
+            source,
+            ctx.host,
             ctx.fields.get("role"),
             ctx.fields.get("model"),
-            nickname,
-            binding,
+            ctx.fields.get("task"),
+            place(ctx.cwd),
+            delivery,
+            ctx.now,
+            ctx.now,
+            ctx.binding,
         ),
     )
     return member(ctx, sid, key)
@@ -185,19 +245,54 @@ def check_session(db: sqlite3.Connection, handle: str, now: int) -> tuple[str, s
     return str(row["id"]), str(row["room"])
 
 
+def _open(ctx: Context, *, with_self: bool) -> list[sqlite3.Row]:
+    rows: list[sqlite3.Row] = ctx.db.execute(
+        """SELECT * FROM members WHERE room=? AND closed IS NULL AND seen>?
+           ORDER BY name,id""",
+        (ctx.room, ctx.now - RETENTION),
+    ).fetchall()
+    return [row for row in rows if with_self or row["id"] != ctx.session]
+
+
+def _unread(ctx: Context, member_id: str) -> int:
+    (count,) = ctx.db.execute(
+        """SELECT COUNT(*) FROM inbox i JOIN events e ON i.event=e.seq
+           WHERE i.recipient=? AND i.acked IS NULL AND e.expires>?""",
+        (member_id, ctx.now),
+    ).fetchone()
+    return int(count)
+
+
 def handle(ctx: Context) -> Fields:
     key = ctx.db.execute("SELECT scope FROM rooms WHERE id=?", (ctx.room,)).fetchone()[0]
     if ctx.op == "peers":
-        rows = ctx.db.execute(
-            """SELECT * FROM members WHERE room=? AND id<>? AND closed IS NULL
-                             AND seen>? ORDER BY name,id""",
-            (ctx.room, ctx.session, ctx.now - RETENTION),
-        )
+        roster: Fields = {
+            "room": ctx.room,
+            "scope": label(key),
+            "peers": [_view(row, key, ctx.now) for row in _open(ctx, with_self=False)],
+        }
+        if "match" in ctx.fields:
+            found = selectors.matching(ctx.db, ctx.room, ctx.now, ctx.fields["match"], ctx.session)
+            roster["match"] = ctx.fields["match"]
+            roster["matched"] = [_view(row, key, ctx.now) for row in found]
+        return roster
+    if ctx.op == "who":
         return {
             "room": ctx.room,
             "scope": label(key),
-            "peers": [_view(row, key, ctx.now) for row in rows],
+            "members": [
+                dict(
+                    _view(row, key, ctx.now),
+                    you=row["id"] == ctx.session,
+                    unread=_unread(ctx, row["id"]),
+                )
+                for row in _open(ctx, with_self=True)
+            ],
         }
+    if ctx.op == "checkin":
+        ctx.db.execute(
+            "UPDATE members SET place=COALESCE(?,place) WHERE id=?", (place(ctx.cwd), ctx.session)
+        )
     if ctx.op in {"unlisten", "leave"}:
         ctx.db.execute(
             "UPDATE members SET listener=NULL,lease=0,delivery='manual',delivery_error=NULL WHERE id=?",
@@ -210,29 +305,19 @@ def handle(ctx: Context) -> Fields:
     return member(ctx, ctx.session, key)
 
 
-def named(ctx: Context, name: str) -> list[str]:
-    """Open peers answering to a name or ID. Refuses a name two of them share."""
-    if re.fullmatch(r"s_[a-f0-9]{32}", name):
-        raise ChatError(
-            "private_id",
-            "A session ID is private to its own conversation. Use the peer's name or its p_ ID from chat peers.",
-        )
-    rows = ctx.db.execute(
-        """SELECT id FROM members WHERE room=? AND closed IS NULL AND seen>?
-                           AND (name=? OR id=?) LIMIT 2""",
-        (ctx.room, ctx.now - RETENTION, name, name),
-    ).fetchall()
+def named(ctx: Context, selector: str) -> list[str]:
+    """Open peers answering to a selector. Refuses one that two of them share."""
+    rows = selectors.matching(ctx.db, ctx.room, ctx.now, selector, ctx.session)
     if len(rows) > 1:
-        raise ChatError(
-            "ambiguous", "More than one peer has that name. Use its ID from chat peers."
-        )
-    return [str(row[0]) for row in rows]
+        raise selectors.ambiguous(selector, rows)
+    return [str(row["id"]) for row in rows]
 
 
-def resolve(ctx: Context, name: str) -> str:
-    rows = named(ctx, name)
+def resolve(ctx: Context, selector: str) -> str:
+    """The one open peer a selector names. Never the sender, never a guess."""
+    rows = named(ctx, selector)
     if not rows:
+        if selectors.names_self(ctx.db, ctx.session, selector):
+            raise ChatError("self_target", "Choose a peer other than the sending session.")
         raise ChatError("unavailable", "Peer unavailable in this room. Check the peer list.")
-    if rows[0] == ctx.session:
-        raise ChatError("self_target", "Choose a peer other than the sending session.")
     return rows[0]

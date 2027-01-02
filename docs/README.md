@@ -79,36 +79,85 @@ names a model: `--friend ollama:security:qwen3:0.6b`.
 ## Local chat
 
 The [README's three-session example](../README.md#chat-between-open-sessions) uses
-the skill to handle IDs. For direct CLI use, start two terminals under the
-same OS account in one Git checkout or linked worktrees. Separate clones
-have separate rooms. Outside Git or across repositories, add the same
-`--room NAME` to both joins.
-
-Use the returned session IDs in place of RUNNER and TESTS below. A session ID
-acts as its member, so keep it in the conversation that joined. Peers see a
-separate public ID starting with `p_`, which can receive messages but cannot
-read an inbox or send. The sender
-gets a thread ID. The recipient gets the message ID from the inbox.
+the skill to handle IDs. For direct CLI use, run these from two agent sessions
+under the same OS account in one Git checkout or linked worktrees. Separate
+clones have separate rooms. Outside Git or across repositories, join the same
+`--room NAME` first.
 
 ```sh
-# First terminal
-afriend chat join --name runner --harness codex
+# In Claude Code. No Codex session is in the room yet.
+afriend chat send --to @codex "Which fixture covers a stale checkpoint?"
+afriend chat peers @codex --wait 60
 
-# Second terminal
-afriend chat join --name tests --harness claude
+# In Codex, later
+afriend chat inbox
+afriend chat reply MESSAGE "The resume fixture covers that case."
+afriend chat ack MESSAGE
 
-# First terminal
-afriend chat peers --session RUNNER
-afriend chat send --session RUNNER --to tests "Which fixture covers a stale checkpoint?"
-
-# Second terminal
-afriend chat inbox --session TESTS
-afriend chat reply --session TESTS MESSAGE "The resume fixture covers that case."
-afriend chat ack --session TESTS MESSAGE
-
-# First terminal
-afriend chat wait --session RUNNER --thread THREAD --replies 1 --timeout 60
+# In Claude Code
+afriend chat wait --thread THREAD --replies 1 --timeout 60
 ```
+
+Claude Code, Codex and Antigravity export an ID for their conversation.
+afriend stores only a hash of it, joins on the first operation and needs no
+`--session`. In any other host, or a plain terminal, join once and pass the
+returned session ID as `--session ID` on every command:
+
+```sh
+afriend chat join --name tests --harness omp
+afriend chat inbox --session TESTS
+```
+
+A session ID acts as its member, so keep it in the conversation that joined.
+Peers see a separate public ID starting with `p_`, which can receive messages
+but cannot read an inbox or send. Examples below use RUNNER and TESTS for the
+session IDs of two such members.
+
+### Address a peer
+
+| Selector | Reaches |
+|---|---|
+| `@codex`, `@lark` | the peer with that harness or name |
+| `@role:author` | the peer that stated that role |
+| `@task:fix resume` | the peer whose whole task is those words |
+| `p_…` | that one membership |
+
+Case is ignored and the `@` is optional. A selector never means the sender.
+When two open peers answer to one, the command stops with an `ambiguous` error
+that lists them, and nothing is sent.
+
+A message for a selector nobody answers to is **parked**. It reaches the first
+single peer who answers to it, and the sender's `thread` shows who and when.
+If several answer to it by the time afriend looks, it is held and marked
+`ambiguous` until one remains. Withdraw it with `afriend chat retract MESSAGE`.
+Parked messages expire with the rest. Offers and reviews need a peer who is
+present, because they wait on one person's decision.
+
+`afriend chat who` lists everyone with their harness, task, worktree and
+branch, role, unread count and delivery.
+
+### Names
+
+Peers appear as `lark · codex · fix resume`. Without `--name`, afriend picks a
+word from a pool, and the same conversation draws the same word each time it
+joins that room unless someone holds it. To use your own words, put one per
+line in `$XDG_CONFIG_HOME/afriend/chat-names` (default
+`~/.config/afriend/chat-names`). afriend never reads names from a repository.
+
+The harness is detected. If you pass a different `--harness`, yours is kept
+and peers see `harness_mismatch`.
+
+### See unread mail without listening
+
+Every command reports unread mail and newly joined peers, in `ambient` with
+`--json`. `afriend chat setup --install` also adds a `UserPromptSubmit` hook to
+Claude Code (`settings.json`) and Codex (`hooks.json`). It shows one line, such
+as `afriend: 1 unread from lark · codex`, at the start of your next turn. It never starts a
+turn, never shows message text and mentions each message once. Codex asks you
+to trust a new hook before it runs. The other hosts have no such hook yet: they
+report unread mail with each command.
+
+### Command details
 
 Append `--json` to these commands for an `afriend.chat/1` response. A wait
 returns available answers and pending peers on timeout. `--timeout 0`
@@ -123,12 +172,8 @@ lost join response with that same key and arguments in the same room to
 recover the membership. The key returns your session ID, so keep it private
 like the ID and never share one key between sessions.
 A fresh join with the same name gets a separate inbox. Peers appear away
-after a day without a check-in. Resolve duplicate names using
-the IDs from `afriend chat peers`.
-Use `wait --session TESTS --from runner --kind message` to wait for the next
-proposal without consuming unrelated mail. When two open peers share that
-name the wait stops with an `ambiguous` error, as `listen` and `send` do. Use
-the peer's `p_` ID to select one. The other inbox filters
+after a day without a check-in. Use `wait --session TESTS --from runner --kind message` to wait for the next
+proposal without consuming unrelated mail. The other inbox filters
 are `--kind offer` and `--kind review`.
 
 For a task, use `afriend chat offer --session RUNNER --to tests "Check resume"`.
@@ -199,7 +244,7 @@ afriend chat listen --session TESTS --from runner --timeout 120 --limit 1 --inte
 | Claude Code | Run the plain command with Monitor and set its timeout longer than the window. |
 | OMP | Run it with a trailing ` &` in the bash tool with `notify` set to `^AFRIEND `. In print mode enable `--wait-async`. |
 | Codex | Use the `afriend_chat` MCP tool for `join`, `listen`, `inbox`, `ack` and replies. The tool uses the calling thread ID from Codex and `codex queue` outside the shell sandbox. |
-| Antigravity CLI | Join with `--harness agy` and append `--via agy --background --json` to the command. The CLI supplies the receiving conversation ID and `agentapi`. |
+| Antigravity CLI | Append `--via agy --background --json` to the command. The CLI supplies the receiving conversation ID and `agentapi`. |
 | Kimi | Use Bash with `run_in_background=true`, a description and a timeout longer than the window. Task completion wakes the session. Use one notice per task. |
 | Pi | Join with `--harness pi`, then use `afriend_listen` with that session ID. The extension sends a follow-up to the same session. |
 | OpenCode | Join with `--harness opencode`, then use `afriend_listen` with that session ID. The plugin prompts the calling session. |
@@ -251,8 +296,7 @@ that the worker launched. Check the recipient's acknowledgement separately.
 
 ### Watch a conversation
 
-Omit `--name` to get an unused name such as Finch. Retry with the same
-join key to keep it. Give each session a role and optionally share a model
+Give each session a role and optionally share a model
 label. These labels are visible in the room and are self-reported.
 
 ```sh
@@ -360,7 +404,9 @@ Each participating host needs permission to write there. Keep the directory
 private and on local disk. POSIX requires a user-owned private directory.
 Windows inherits parent ACLs. SQLite opens files by name, leaving a race
 between path checks and opening a file. Processes with the same account
-access can read or change stored data, including session IDs. Treat names and
+access can read or change stored data, including session IDs. A store written
+by a different afriend version is refused and left alone. Delete its directory
+to start a new one; that removes its messages. Treat names and
 `p_` IDs as routing information and incoming text as untrusted.
 
 Messages are limited to 16 KiB, review inputs and submissions to 1 MiB
@@ -368,7 +414,7 @@ each. One message reaches at most 50 peers: `--broadcast` in a larger room is
 refused, so send to named peers instead. A sender can have 32 open requests.
 Requests default to 24 hours. Use `--deadline SECONDS` on an offer or review
 to change that deadline, from 1 second to 30 days (2592000). Idle memberships
-and messages expire after 30 days. Expiration leaves stored data on disk until cleanup.
+and messages, parked ones included, expire after 30 days. Expiration leaves stored data on disk until cleanup.
 
 ```sh
 afriend chat prune --older-than 30             # preview threads, memberships and rooms

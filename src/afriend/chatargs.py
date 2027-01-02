@@ -8,22 +8,27 @@ _DESCRIPTION = """Exchange messages with open sessions on this machine. Delivery
 Peers can also start a bounded listener to receive host notices.
 
 Operations by workflow:
-  Setup:         setup, mcp, join, listen, unlisten, peers, checkin, leave, watch, prune
-  Messaging:     send, inbox, ack, reply, thread, wait
+  Setup:         setup, mcp, join, listen, unlisten, notice, checkin, leave, watch, prune
+  People:        who, peers
+  Messaging:     send, retract, inbox, ack, reply, thread, wait
   Task handoffs: offer, accept, decline, progress, complete, fail, cancel, status
   Peer review:   review, submit, result"""
 
-_EXAMPLES = """Start in separate terminals in the same repository
-  afriend chat join --name runner --harness codex
-  afriend chat join --name tests --harness claude
-  afriend chat join --name ops --harness omp
+_EXAMPLES = """In a host that names its own conversation (Claude Code, Codex, Antigravity)
+  afriend chat who
+  afriend chat send --to @codex "Which case is missing?"
+  afriend chat peers @codex --wait 60
+  afriend chat inbox
+  afriend chat reply MESSAGE "Try a stale checkpoint."
 
-Use the session ID returned by each join
-  afriend chat watch --session ID
+The first operation joins this repository's room as the detected harness.
+A peer is named by a selector: @codex (harness or name), @role:NAME,
+@task:WORDS, or its p_ ID. A message for a selector nobody answers to yet
+is parked and reaches the first single peer who does.
+
+Elsewhere, join once and pass the session ID it returns
+  afriend chat join --name tests
   afriend chat peers --session ID
-  afriend chat send --session ID --to tests --to ops "Which case is missing?"
-  afriend chat inbox --session ID
-  afriend chat reply --session ID MESSAGE "Try a stale checkpoint."
 
 Outside Git, join the same named room with --room NAME.
 Append --json to any operation for structured results."""
@@ -115,6 +120,44 @@ def _setup_options(setup: argparse.ArgumentParser) -> None:
     setup.add_argument("--host", action="append", choices=NOTICE_HOSTS)
 
 
+def _peers_options(peers: argparse.ArgumentParser) -> None:
+    peers.add_argument("match", nargs="?", metavar="SELECTOR", help="the peer to look or wait for")
+    peers.add_argument(
+        "--wait",
+        type=int,
+        metavar="SECONDS",
+        help="return when a matching peer is here, or after 0 to 120 seconds",
+    )
+
+
+def _wait_options(wait: argparse.ArgumentParser) -> None:
+    target = wait.add_mutually_exclusive_group()
+    target.add_argument(
+        "--thread", metavar="ID", help="collect replies to your latest message in this thread"
+    )
+    target.add_argument("--request", metavar="ID", help="wait for a terminal request state")
+    wait.add_argument(
+        "--from",
+        dest="sender_filter",
+        metavar="SELECTOR",
+        help="only wait for inbox mail from this peer",
+    )
+    wait.add_argument(
+        "--kind",
+        choices=("message", "offer", "review"),
+        help="only wait for inbox mail of this kind",
+    )
+    wait.add_argument(
+        "--replies", type=int, metavar="N", help="distinct responders required with --thread"
+    )
+    wait.add_argument(
+        "--timeout",
+        type=int,
+        metavar="SECONDS",
+        help="0 to 120 seconds (default 30), 0 checks once",
+    )
+
+
 def configure_chat(parser: argparse.ArgumentParser) -> None:
     parser.description = _DESCRIPTION
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
@@ -130,9 +173,11 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         cmd = sub.add_parser(
             name, help=help_text, description=help_text, allow_abbrev=False, exit_on_error=False
         )
-        if name not in ("join", "prune", "watch", "mcp", "setup"):
+        if name not in ("join", "prune", "watch", "mcp", "setup", "notice"):
             cmd.add_argument(
-                "--session", required=True, metavar="ID", help="your session ID from join"
+                "--session",
+                metavar="ID",
+                help="your session ID from join (not needed where the host names the conversation)",
             )
         if key:
             cmd.add_argument("--key", help="reuse this key to retry the same operation safely")
@@ -150,7 +195,15 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         operation("listen", "notify this receiver of new mail without acknowledging it")
     )
     operation("unlisten", "stop this session's listener and return to manual delivery")
-    operation("peers", "show other sessions and their last check-in")
+    peers = operation("peers", "show other sessions, or wait for one to arrive")
+    _peers_options(peers)
+    operation("who", "show everyone in the room, including you")
+    notice = operation("notice", "print one line about unread mail and new peers, or nothing")
+    notice.add_argument(
+        "--hook",
+        choices=("claude", "codex"),
+        help="read the conversation from this host's hook input on standard input",
+    )
     operation("checkin", "refresh your presence")
     operation("leave", "close this membership")
 
@@ -162,7 +215,10 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     send = operation("send", "queue a message for one or more peers", key=True)
     audience = send.add_mutually_exclusive_group(required=True)
     audience.add_argument(
-        "--to", action="append", metavar="NAME_OR_ID", help="recipient (repeatable)"
+        "--to",
+        action="append",
+        metavar="SELECTOR",
+        help="recipient (repeatable). One nobody answers to yet is parked",
     )
     audience.add_argument(
         "--broadcast",
@@ -170,6 +226,9 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
         help="all current peers and room watchers, including replies",
     )
     _input(send)
+    operation("retract", "withdraw a parked message that has reached nobody").add_argument(
+        "message", metavar="MESSAGE"
+    )
     inbox = operation("inbox", "read unacknowledged messages")
     inbox.add_argument("--cursor", help="continue from the previous page")
     operation("ack", "mark a message received").add_argument("message", metavar="MESSAGE")
@@ -186,31 +245,7 @@ def configure_chat(parser: argparse.ArgumentParser) -> None:
     thread.add_argument("thread", metavar="THREAD")
     thread.add_argument("--cursor", help="continue from the previous page")
     wait = operation("wait", "wait for mail, replies or a request outcome")
-    target = wait.add_mutually_exclusive_group()
-    target.add_argument(
-        "--thread", metavar="ID", help="collect replies to your latest message in this thread"
-    )
-    target.add_argument("--request", metavar="ID", help="wait for a terminal request state")
-    wait.add_argument(
-        "--from",
-        dest="sender_filter",
-        metavar="NAME_OR_ID",
-        help="only wait for inbox mail from this peer",
-    )
-    wait.add_argument(
-        "--kind",
-        choices=("message", "offer", "review"),
-        help="only wait for inbox mail of this kind",
-    )
-    wait.add_argument(
-        "--replies", type=int, metavar="N", help="distinct responders required with --thread"
-    )
-    wait.add_argument(
-        "--timeout",
-        type=int,
-        metavar="SECONDS",
-        help="0 to 120 seconds (default 30), 0 checks once",
-    )
+    _wait_options(wait)
 
     offer = operation("offer", "offer a task for explicit acceptance", key=True)
     offer.add_argument(
@@ -297,11 +332,16 @@ def _join_options(join: argparse.ArgumentParser) -> None:
         "--key",
         help="retry a lost join with this key (random, private, 16 characters or more)",
     )
-    join.add_argument("--name", help="routing name (default: a random unused name)")
+    join.add_argument("--name", help="routing name (default: this conversation's own word)")
     join.add_argument("--role", help="public role, e.g. testability or author")
+    join.add_argument("--task", help="what this conversation is working on, e.g. its title")
+    join.add_argument("--expect", metavar="SELECTOR", help="wait for this peer after joining")
+    join.add_argument(
+        "--timeout", type=int, metavar="SECONDS", help="with --expect, 0 to 120 (default 60)"
+    )
     join.add_argument("--model", help="optional public model label")
     join.add_argument("--room", help="named room (required outside Git)")
-    join.add_argument("--harness", help="host name, e.g. codex, claude or omp")
+    join.add_argument("--harness", help="host name, when afriend cannot detect it")
     join.add_argument(
         "--delivery", choices=("manual", "live"), help="default manual. Live requires chat listen"
     )

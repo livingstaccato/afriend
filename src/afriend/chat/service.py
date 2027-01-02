@@ -9,7 +9,7 @@ from time import monotonic as _monotonic
 from typing import Protocol
 
 from .. import telemetry
-from . import messages, rooms, wait
+from . import ambient, messages, parked, rooms, wait
 from .common import RETENTION, ChatError, Context, Fields, new_id
 from .store import transaction
 from .validation import MUTATIONS, validate
@@ -24,9 +24,9 @@ class ChatService(Protocol):
 def _dispatch(ctx: Context) -> Fields:
     if ctx.op == "join":
         return rooms.join(ctx, ctx.room)
-    if ctx.op in {"peers", "leave", "checkin", "unlisten"}:
+    if ctx.op in {"peers", "who", "leave", "checkin", "unlisten"}:
         return rooms.handle(ctx)
-    if ctx.op in {"send", "reply", "ack", "thread", "inbox"}:
+    if ctx.op in {"send", "reply", "retract", "ack", "thread", "inbox"}:
         return messages.handle(ctx)
     if ctx.op == "prune":
         from . import retention
@@ -85,7 +85,15 @@ class LocalChat:
         cwd: Path,
         now: int | None,
         binding: str | None = None,
+        host: str | None = None,
     ) -> Fields:
+        """Run one operation.
+
+        `binding` is the hash of the host's own conversation ID and `host`
+        the harness afriend detected. Both come from the caller's process
+        environment. With a binding a conversation needs no session ID and
+        no join: its first operation joins with the detected identity.
+        """
         started = _monotonic()
         succeeded = False
         try:
@@ -97,6 +105,7 @@ class LocalChat:
                     cwd=cwd,
                     now=now,
                     binding=binding,
+                    host=host,
                 )
                 succeeded = True
                 return result
@@ -115,27 +124,156 @@ class LocalChat:
         fields: Fields,
         cwd: Path,
         now: int | None,
-        binding: str | None = None,
+        binding: str | None,
+        host: str | None,
     ) -> Fields:
-        validate(operation, session, fields)
+        validate(operation, session, fields, bound=binding is not None)
         if not self.state_home.is_absolute():
             raise ChatError("storage", "Chat requires an absolute state directory.")
+        if operation == "notice":
+            return self._notice(binding, now)
+        if operation == "join":
+            result = self._join(fields, cwd, now, binding, host)
+            if "expect" in fields:
+                roster = self._await_peers(
+                    result["session"], fields["expect"], fields.get("timeout", 60), cwd, now
+                )
+                result["expected"] = {
+                    key: roster[key] for key in ("match", "matched", "wait_state")
+                }
+            return self._with_ambient(result, result["session"], now)
+        joined = False
+        if session is None and operation != "prune":
+            session, joined = self._enter(operation, cwd, now, binding, host)
         if operation == "wait":
-            return self._wait(session or "", fields, cwd, now)
-        scope = rooms.scope(cwd, fields) if operation == "join" else ""
+            result = self._wait(session or "", fields, cwd, now)
+        elif operation == "peers" and "wait" in fields:
+            result = self._await_peers(session or "", fields.get("match"), fields["wait"], cwd, now)
+        else:
+            with transaction(self.state_home) as db:
+                # Measure deadlines after acquiring the write lock. Tests supply
+                # explicit integer seconds, CLI requests use the current clock.
+                current = int(time.time()) if now is None else now
+                # The private ID stops here. Operations only see the public one.
+                sid, room = rooms.check_session(db, session, current) if session else ("", "")
+                if room:
+                    parked.settle(db, room, current)
+                ctx = Context(
+                    db,
+                    sid,
+                    room,
+                    operation,
+                    fields,
+                    current,
+                    cwd,
+                    fields.get("key") or new_id("key"),
+                    binding,
+                    host,
+                )
+                result = _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
+                if room and operation != "leave":
+                    result = {**result, "ambient": ambient.report(db, sid, room, current)}
+                return self._mark(result, joined)
+        return self._mark(self._with_ambient(result, session or "", now), joined)
+
+    @staticmethod
+    def _mark(result: Fields, joined: bool) -> Fields:
+        if joined and "ambient" in result:
+            # This operation was the conversation's first, and joined for it.
+            result["ambient"]["auto_joined"] = True
+        return result
+
+    def _with_ambient(self, result: Fields, handle: str, now: int | None) -> Fields:
         with transaction(self.state_home) as db:
-            # Measure deadlines after acquiring the write lock. Tests supply
-            # explicit integer seconds, CLI requests use the current clock.
-            if now is None:
-                now = int(time.time())
-            # The private ID stops here. Operations only see the public one.
-            sid, room = rooms.check_session(db, session, now) if session else ("", scope)
+            current = int(time.time()) if now is None else now
+            sid, room = rooms.check_session(db, handle, current)
+            parked.settle(db, room, current)
+            return {**result, "ambient": ambient.report(db, sid, room, current)}
+
+    def _join(
+        self, fields: Fields, cwd: Path, now: int | None, binding: str | None, host: str | None
+    ) -> Fields:
+        with transaction(self.state_home) as db:
+            current = int(time.time()) if now is None else now
+            bound = bool(binding and rooms.bound_session(db, binding, current))
+            # A conversation that is already here restates its membership
+            # wherever it is, unless it names a room.
+            scope = "" if bound and "room" not in fields else rooms.scope(cwd, fields)
             ctx = Context(
-                db, sid, room, operation, fields, now, cwd, fields.get("key") or new_id("key")
+                db,
+                "",
+                scope,
+                "join",
+                fields,
+                current,
+                cwd,
+                fields.get("key") or new_id("key"),
+                binding,
+                host,
             )
-            if scope and "key" not in fields:
-                return rooms.join(ctx, scope, binding)
-            return _once(ctx) if operation in MUTATIONS else _dispatch(ctx)
+            if bound or "key" not in fields:
+                return rooms.join(ctx, scope)
+            return _once(ctx)
+
+    def _enter(
+        self, operation: str, cwd: Path, now: int | None, binding: str | None, host: str | None
+    ) -> tuple[str, bool]:
+        """The session this conversation acts with, joining when it has none."""
+        if binding is None:
+            raise ChatError("join_required", "Join first and pass the session ID with --session.")
+        with transaction(self.state_home) as db:
+            current = int(time.time()) if now is None else now
+            existing = rooms.bound_session(db, binding, current)
+            if existing:
+                return existing, False
+            if operation in ("leave", "unlisten"):
+                raise ChatError("unavailable", "This conversation is not in a room.")
+            scope = rooms.scope(cwd, {})
+            ctx = Context(db, "", scope, "join", {}, current, cwd, new_id("key"), binding, host)
+            return str(rooms.join(ctx, scope)["session"]), True
+
+    def _notice(self, binding: str | None, now: int | None) -> Fields:
+        """One line for a host to show, and nothing for a conversation that never joined."""
+        if binding is None:
+            return {"line": ""}
+        with transaction(self.state_home) as db:
+            current = int(time.time()) if now is None else now
+            handle = rooms.bound_session(db, binding, current)
+            if not handle:
+                return {"line": ""}
+            sid, room = rooms.check_session(db, handle, current)
+            parked.settle(db, room, current)
+            return {"line": ambient.notice(db, sid, room, current)}
+
+    def _await_peers(
+        self, handle: str, selector: str | None, seconds: int, cwd: Path, now: int | None
+    ) -> Fields:
+        """Return as soon as a matching peer is here, or the roster at the deadline.
+
+        Without a selector, any peer that was not here when the wait began.
+        """
+        fields = {"match": selector} if selector else {}
+        present: set[str] | None = None
+
+        def poll(elapsed: int, close: bool) -> Fields:
+            nonlocal present
+            if close:
+                return {}
+            with transaction(self.state_home, nonblocking=True) as db:
+                current = int(time.time()) if now is None else now + elapsed
+                sid, room = rooms.check_session(db, handle, current)
+                parked.settle(db, room, current)
+                roster = rooms.handle(Context(db, sid, room, "peers", fields, current, cwd, ""))
+            if selector:
+                ready = bool(roster["matched"])
+            else:
+                here = {peer["id"] for peer in roster["peers"]}
+                if present is None:
+                    present = here
+                ready = bool(here - present)
+            return {**roster, "wait_state": "ready" if ready else "waiting"}
+
+        return wait.wait_for(poll, seconds)
 
     def _wait(self, handle: str, fields: Fields, cwd: Path, now: int | None) -> Fields:
         seconds = fields.get("timeout", 30)
@@ -156,6 +294,7 @@ class LocalChat:
                     return {}
                 current = int(time.time()) if now is None else now + elapsed
                 sid, room = rooms.check_session(db, handle, current)
+                parked.settle(db, room, current)
                 if listening:
                     # Renew on each poll so even a crash or a busy store at
                     # cleanup leaves at most two seconds of stale presence.

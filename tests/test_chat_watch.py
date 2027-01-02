@@ -55,7 +55,7 @@ def test_stable_names_and_review_roles(tmp_path, monkeypatch, capsys):
     frame = view.render(120, 25, 0)
     compact = view._header(48)[1]
     for who in (first, other):
-        assert f"author · {who['name']} · codex · studio/model-1" in frame
+        assert f"{who['name']} · codex · author · studio/model-1" in frame
         assert who["name"] in compact
     group = call("review", a, peer=[other["name"] + ":ops"], body="private", now=now)
     call("accept", b, request=group["requests"][0], now=now)
@@ -65,7 +65,7 @@ def test_stable_names_and_review_roles(tmp_path, monkeypatch, capsys):
     assert private[-1]["sender_info"]["model"] == "studio/model-1"
     assert snapshot(capsys, "--room", "demo") == [header, *items]
     assert main(["chat", "watch", "--session", a, "--once"]) == 0
-    assert f"ops · {other['name']} · codex" in capsys.readouterr().out
+    assert f"{other['name']} · codex · ops" in capsys.readouterr().out
 
 
 def test_explicit_duplicate_names_have_stable_distinct_bubbles(tmp_path, monkeypatch, capsys):
@@ -385,51 +385,6 @@ def test_long_press_and_keyboard_are_local(room, capsys):
     before = static.render(80, 24, 0)
     static.key("r", 1)
     assert static.render(80, 24, 1.3) == before
-
-
-def test_legacy_history_never_becomes_public(tmp_path, monkeypatch, capsys):
-    from contextlib import closing
-    import sqlite3
-
-    from afriend.chat import reviews, tasks
-    from afriend.chat.schema import MESSAGES, ROOMS
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    folder = tmp_path / "state/afriend/chat"
-    folder.mkdir(mode=0o700, parents=True)
-    path = folder / "chat.sqlite3"
-    path.touch(mode=0o600)
-    now = int(time.time())
-    me = "s_" + "a" * 32
-    with closing(sqlite3.connect(path)) as db:
-        for stmt in ROOMS + MESSAGES + tasks.SCHEMA + reviews.SCHEMA:
-            db.execute(stmt)
-        db.execute("PRAGMA user_version=4")
-        db.execute("INSERT INTO rooms VALUES ('r','named:orchard')")
-        db.execute(
-            "INSERT INTO members(id,room,name,harness,delivery,joined,seen,listening,closed) VALUES (?, 'r','codex','codex','manual',?,?,0,NULL)",
-            (me, now, now),
-        )
-        old = dict(
-            sender_name="codex",
-            recipient_names=["omp"],
-            message="m",
-            thread="m",
-            kind="message",
-            body="legacy",
-            created=now,
-        )
-        db.execute(
-            "INSERT INTO events VALUES (1,'m','r',?,'m',NULL,NULL,'message',?,?,?)",
-            (me, json.dumps(old), now, now + 600),
-        )
-        db.commit()
-    before = path.read_bytes()
-    assert len(snapshot(capsys, "--room", "orchard")) == 1
-    assert snapshot(capsys, "--session", me)[1]["body"] == "legacy"
-    assert path.read_bytes() == before
-    local(tmp_path)("checkin", me, now=now)
-    assert len(snapshot(capsys, "--room", "orchard")) == 1
 
 
 @pytest.mark.posix_only(reason="Uses a real pseudo-terminal and POSIX termios")

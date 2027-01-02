@@ -4,12 +4,11 @@ from contextlib import closing
 import json
 import re
 import sqlite3
-import time
 
 from chat_support import address, local
 import pytest
 
-from afriend.chat import reviews, rooms, schema, service, tasks
+from afriend.chat import schema
 from afriend.chat.common import ChatError
 from afriend.chatdisplay import display
 from afriend.cli import main
@@ -106,89 +105,23 @@ def test_addresses_select_peers_and_session_ids_do_not(tmp_path, room):
             call("join", room="r", name=name)
 
 
-def _version_8(path, members, now):
-    """A store as 0.16 wrote it: one ID both names a member and acts as it."""
-    a, b = members
-    path.parent.mkdir(mode=0o700, parents=True)
-    path.touch(mode=0o600)
-    envelope = dict(
-        message="m_1", thread="m_1", kind="offer", body=f"ask {b}", sender=a, sender_name="a",
-        recipients=[b], recipient_names=["b"], created=now, visibility="participants",
-    )  # fmt: skip
-    receipt = dict(request="req_1", sender=a, recipient=b, state="pending", key="k")
-    joined = dict(session=a, name="a", key="j")
-    with closing(sqlite3.connect(path)) as db:
-        for statements in (
-            schema.ROOMS, schema.MESSAGES, tasks.SCHEMA, reviews.SCHEMA,
-            schema.WATCH, schema.IDENTITY, schema.DELIVERY, schema.BINDINGS,
-        ):  # fmt: skip
-            for statement in statements:
-                db.execute(statement)
-        db.execute("PRAGMA user_version=8")
-        db.execute("INSERT INTO rooms VALUES('room_1','named:r')")
-        for sid, name in ((a, "a"), (b, "b")):
-            db.execute(
-                """INSERT INTO members(id,room,name,harness,delivery,joined,seen,binding)
-                   VALUES(?,'room_1',?,'codex','manual',?,?,?)""",
-                (sid, name, now, now, rooms.host_key("codex", name)),
-            )
-        db.execute(
-            """INSERT INTO events(id,room,sender,thread,request_id,kind,envelope,created,expires)
-               VALUES('m_1','room_1',?,'m_1','req_1','offer',?,?,?)""",
-            (a, json.dumps(envelope), now, now + 1000),
-        )
-        db.execute("INSERT INTO inbox(recipient,event) VALUES(?,1)", (b,))
-        db.execute(
-            """INSERT INTO requests(id,room,sender,recipient,kind,thread,state,deadline,version)
-               VALUES('req_1','room_1',?,?,'review','m_1','pending',?,1)""",
-            (a, b, now + 1000),
-        )
-        db.execute("INSERT INTO review_groups VALUES('grp_1',?,?,'sha256:x',?)", (a, b"x", now))
-        db.execute(
-            "INSERT INTO reviews VALUES('req_1','grp_1',?,'ops','text',NULL,NULL,NULL)", (b,)
-        )
-        for sender, key, value in ((a, "k", receipt), ("join:named:r", "j", joined)):
-            db.execute(
-                "INSERT INTO retries VALUES(?,?,'signature',?,?)",
-                (sender, key, json.dumps(value), now + 1000),
-            )
-        db.commit()
-
-
-def test_upgrade_keeps_open_sessions_and_hides_them_in_stored_mail(tmp_path, monkeypatch, capsys):
-    a, b = "s_" + "a" * 32, "s_" + "b" * 32
-    path = tmp_path / "state/afriend/chat/chat.sqlite3"
-    now = int(time.time())
-    _version_8(path, (a, b), now)
+@pytest.mark.parametrize("version", [9, schema.VERSION + 1])
+def test_a_store_from_another_version_is_refused_and_left_alone(
+    tmp_path, monkeypatch, capsys, version
+):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    # An observer never migrates, and must keep reading the older store.
-    before = path.read_bytes()
-    assert main(["chat", "watch", "--session", b, "--once", "--json"]) == 0
-    assert '"kind": "offer"' in capsys.readouterr().out and path.read_bytes() == before
-
     call = local(tmp_path)
-    (item,) = call("inbox", b, now=now)["items"]
-    assert item["sender"] == address(tmp_path, a) and item["recipients"] == [address(tmp_path, b)]
-    assert item["body"] == f"ask {b}"  # What a peer wrote is not rewritten.
-    assert call("status", a, request="req_1", now=now)["recipient"] == address(tmp_path, b)
-    assert call("accept", b, request="req_1", now=now)["state"] == "active"
-    assert call("result", a, group="grp_1", now=now)["reviews"][0]["reviewer"] == address(
-        tmp_path, b
-    )
+    member = call("join", room="r", name="a")["session"]
+    path = tmp_path / "state/afriend/chat/chat.sqlite3"
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == schema.VERSION
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        receipts = dict(db.execute("SELECT retry_key,response FROM retries"))
-        owners = {row[0] for row in db.execute("SELECT sender FROM retries")}
-    assert not HANDLE.search(receipts["k"]) and json.loads(receipts["j"])["session"] == a
-    assert address(tmp_path, a) in owners
-    # A conversation bound before the upgrade is still the same member.
-    bound = service.LocalChat(tmp_path / "state").call(
-        "join", session=None, fields={"room": "r", "name": "b", "harness": "codex"},
-        cwd=tmp_path, now=now, binding=rooms.host_key("codex", "b"),
-    )  # fmt: skip
-    assert bound["session"] == b
-    assert main(["chat", "watch", "--session", b, "--once", "--json"]) == 0
+        db.execute(f"PRAGMA user_version={version}")
+    before = path.read_bytes()
+    with pytest.raises(ChatError, match="different version") as refused:
+        call("inbox", member)
+    assert refused.value.code == "unsupported_schema"
+    assert main(["chat", "watch", "--session", member, "--once", "--json"]) == 1
+    assert "unsupported_schema" in capsys.readouterr().out
+    assert path.read_bytes() == before
 
 
 JOIN_KEY = "k" * 16

@@ -71,8 +71,8 @@ def test_mcp_binds_each_thread_and_queues_only_metadata(tmp_path, monkeypatch):
 
     try:
         a = call(first, "join", room="test", name="first")["session"]
-        with pytest.raises(ChatError, match="Join"):
-            call(second, "inbox")
+        with pytest.raises(ChatError, match="not in a room"):
+            call(second, "leave")
         b = call(second, "join", room="test", name="second")["session"]
         for bad in [
             {"session": b},

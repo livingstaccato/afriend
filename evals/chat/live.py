@@ -141,7 +141,9 @@ only your own session. Use actual CLI returns. This room is for a public sample.
 workspace info. For short text you may use a quoted positional body instead of --stdin."""
 
     env = dict(os.environ, XDG_STATE_HOME=str(root / "state"))
-    env.pop("CODEX_THREAD_ID", None)
+    # Each host identifies its own conversation, never the one running this.
+    for variable in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+        env.pop(variable, None)
     env["PATH"] = str(repo / ".venv/bin") + os.pathsep + env["PATH"]
     with (root / (name + ".out")).open("wb") as out, (root / (name + ".err")).open("wb") as err:
         proc = sp.Popen(cmd, cwd=root / name, env=env, stdin=sp.PIPE, stdout=out, stderr=err)

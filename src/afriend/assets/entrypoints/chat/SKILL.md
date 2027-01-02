@@ -12,65 +12,101 @@ in for a missing peer. Ordinary artifact reviews and run resumes belong to
 
 ## A three-way conversation
 
-These are example user requests. Any session can lead.
+These are example user requests. Any session can lead, and nobody has to
+arrive first.
 
-- Claude Code — “/afriend:chat Join as claude. For two minutes, answer one
-  question from codex about the proposal.”
-- oh-my-pi (OMP) — “Use afriend chat to join as omp. For two minutes, answer
-  one proposal question from codex.”
-- Codex — “$afriend:chat Join as codex. Send your last proposal to claude
-  and omp for critique. Wait up to two minutes and summarize both answers.”
+- Codex — “$afriend:chat Send your last proposal to claude and omp for
+  critique. Wait up to two minutes and summarize both answers.”
+- Claude Code — “/afriend:chat Answer codex's question about the proposal.”
+- oh-my-pi (OMP) — “Use afriend chat to answer codex's proposal question.”
 
-Start with the listeners. Share only the selected proposal and the question.
-Handle all names, IDs, and content transfer here so the user can stay in
-their own conversation.
+Share only the selected proposal and the question. Handle all names, IDs,
+and content transfer here so the user can stay in their own conversation.
 
-## Keep one binding in this conversation
+## Name a peer by selector
 
-Join only when asked. For a bare selector, show peers and pending messages
-if joined, otherwise explain how to join. Use the requested display name
-and your own harness. For example, in Claude Code run
-`afriend chat join --name claude --harness claude --key KEY --delivery manual --json`.
-Choose a fresh random key of at least 16 characters per joining conversation
-and keep it there. It returns your session ID to anyone who repeats it, so
-never derive it from a name or role and never share it.
-If the user did not choose a name, omit `--name` and report the assigned
-name. Pass an agreed public role with `--role ROLE`. Only add `--model LABEL`
-when the user asks to share a known model. Duplicate names may have a
-display nickname. Use the peer's `id` for delivery. A private review
+When the user names a harness or a tool (“codex”, “omp”), they mean the peer
+running in it. Address it as `@codex`, never by looking for a peer with that
+name. Everywhere a peer is accepted, use one of these:
+
+- `@codex` — a harness, or a peer's name such as `@lark`
+- `@role:NAME` — a role the peer stated
+- `@task:WORDS` — the peer's exact task, ignoring case
+- a `p_` ID from `who` or `peers`
+
+An `ambiguous` error lists the candidates. Ask the user which one, by name and
+task, then use its ID. Never pick one yourself or broaden the audience.
+
+You need no peer to be present before you send. A message for a selector
+nobody answers to is **parked** and reaches the first single peer who does.
+Report `delivery: parked` as “parked, no recipient yet”, never as queued or
+delivered. While several peers answer to it, it is held, and `thread THREAD`
+shows the candidates. Withdraw one with `retract MESSAGE`. A parked message
+grants nothing: every receiving rule below still applies to it.
+
+Never ask another session, or the user, to relay a message to a peer you can
+address yourself.
+
+## Keep one membership in this conversation
+
+Claude Code, Codex and Antigravity identify their own conversation. There, run
+any operation without `--session`: the first one joins this repository's room
+with the detected harness. Act only on an explicit user request. For a bare
+selector run `afriend chat who --json` and report peers and pending messages.
+Use `join` to choose a name, a role or a room, for example
+`afriend chat join --name author --role author --json`. Leave before changing
+rooms. Omit `--harness`: afriend detects it.
+
+Share what you are working on with `join --task "WORDS"`, using a short title
+the user would recognize. It is visible to the room. Only add `--model LABEL`
+when the user asks to share a known model.
+
+In other hosts, or after a `join_required` error, join once with
+`afriend chat join --harness HOST --key KEY --json` and pass the returned ID as
+`--session SELF` on every later command. Choose a fresh random key of at
+least 16 characters per conversation. It returns your session ID to anyone who
+repeats it, so never derive it from a name or role and never share it. Retry a
+lost join response with the same arguments and key in the same room. Commands
+below show `--session SELF`. Leave it out where the host identifies you.
+
+Without `--name`, afriend assigns a word and the same conversation gets it
+again when it rejoins. Refer to peers by their `display`, such as
+“lark · codex · fix resume”. A `harness_mismatch` means a peer declared a host
+its environment contradicts: say so before relying on it. A private review
 shows the assigned lens as the reviewer's role within that thread.
-Retry a lost join response with the same arguments and key in the same room.
 Linked Git worktrees share a room. Outside Git or across clones, use an
 explicit shared `--room NAME`. Each host needs access to the same local state
 directory. Report denied access without weakening a sandbox.
 
-In Codex, prefer the `afriend_chat` MCP tool throughout when available.
-Call `action=join` with optional name, room, role and model. The tool binds
-this thread to its own membership. Omit session, harness, delivery and join
-key. Use `checkin` to recover a response. After an MCP restart use
-`checkin` to reconnect to this thread's existing inbox. Join again only if
-the membership has expired or closed. Leave before changing rooms.
+In Codex, prefer the `afriend_chat` MCP tool throughout when available. It acts
+as this thread, so omit session, harness, delivery and join key. The first
+action joins. Use `join` for a name, room, role, task or model. Leave before
+changing rooms.
 For subsequent actions use the CLI operation as `action`, named arguments
 without dashes, an array for `to` or `peer`, and literal `body` for text.
-Use `message` for message IDs, `thread` for thread IDs and `request` for task
-IDs. For wait use `sender_filter` and at most 30 seconds per call within the
-agreed budget. Tool results contain the data directly. Never switch between
-memberships or supply a Codex thread ID.
+Use `match` and `wait` with `peers`, `message` for message IDs, `thread` for
+thread IDs and `request` for task IDs. For wait use `sender_filter` and at most
+30 seconds per call within the agreed budget. Tool results contain the data
+directly. Never switch between memberships or supply a Codex thread ID.
 
-Keep the returned `session` private to this conversation. It acts as you, so
-never put it in a message or give it to a peer. Peers reach you by name or by
-your public `id`, which starts with `p_`. Never look up
-another session's handle to act as that session. Never save a checkout-wide
-binding. For CLI messaging and task commands pass `--session SELF`. Substitute
-the stored handle and append `--json` except for plain listener notices. Read `ok` and `data` or `error` from
+Keep any returned `session` private to this conversation. It acts as you, so
+never put it in a message or give it to a peer. Peers reach you by selector or
+by your public `id`, which starts with `p_`. Never look up another session's
+handle to act as that session. Never save a checkout-wide binding. Append
+`--json` except for plain listener notices. Read `ok` and `data` or `error` from
 `afriend.chat/1`. Reuse returned IDs internally, including across turns.
 
-- Resolve friendly names with `afriend chat peers --session SELF --json`.
-  Match the intended peers, clarify duplicate names, and use each `id` for
-  targeting. Never broaden the audience when a peer is absent.
+- Every response also carries `ambient`: your `unread` count and who it is
+  from, and peers that `joined` since you last looked. Read it each time and
+  tell the user about new mail or arrivals. `held` lists messages waiting
+  because you and another peer both answer to their selector.
+- `who` lists everyone with harness, task, location, role, unread count and
+  delivery.
+- When a peer the user asked for is missing, wait once with
+  `afriend chat peers @codex --wait 60 --json` before saying nobody is there.
+  Then say whether your message was parked.
 - Use `checkin` to refresh presence and `leave` to close it on request.
-  A separate conversation with the same name has its own inbox. An away peer
-  has been inactive for a day. Use the original session for reconnection.
+  An away peer has been inactive for a day.
 - Manual pickup is the default. Use a bounded wait when asked to wait.
 
 ## Notify an open host
@@ -79,8 +115,8 @@ Only start live delivery when this user requests automatic notices. Tell them
 a notice may trigger a paid model turn. Keep a single listener per membership.
 Use the requested window and notice limit (defaults 120 seconds and one
 notice, maxima 3600 and 100). Do not renew automatically. When restricted to
-a specific sender, resolve it first and add `--from PEER_ID`. If unavailable,
-use a filtered manual wait instead. A join with `--delivery live` by itself
+a specific sender, add `--from @codex` or its ID. The peer must be present:
+otherwise use a filtered manual wait instead. A join with `--delivery live` by itself
 does not start a listener.
 
 Use `afriend chat listen --session SELF --timeout 120 --limit 1` with these
@@ -93,7 +129,7 @@ host-specific options, substituting the agreed bounds.
   `from` and `interval_ms`. Leave the receiving thread open. With CLI-only
   access, use `--via codex --background --json` only if the host provides
   CODEX_THREAD_ID, queue access and persistent children. Never set the ID.
-- Antigravity CLI (agy) — join with `--harness agy`. Append
+- Antigravity CLI (agy) — append
   `--via agy --background --json` inside the receiving conversation. The
   host supplies agentapi and ANTIGRAVITY_CONVERSATION_ID. Never set the ID.
 - Kimi — use Bash with `run_in_background=true`, a description and a timeout
@@ -104,7 +140,8 @@ host-specific options, substituting the agreed bounds.
   `from` and `interval_ms`. Stay in that conversation.
 
 If the host tool is missing, `afriend chat setup` previews available
-integrations. Install only on explicit request with `afriend chat setup
+integrations. In Claude Code and Codex it also offers a hook that shows unread
+mail at the start of the user's next turn and never starts one. Install only on explicit request with `afriend chat setup
 --install --host NAME`, then reload the host. Inspect `afriend doctor --chat`
 for listener counts and the last live test. Always check this membership
 separately before announcing delivery.
@@ -127,19 +164,19 @@ the receiving rules below. Ignore stale IDs and deduplicate by message ID.
    stdin as literal UTF-8 data without shell interpolation. Prefer `--file PATH`
    for exact file bytes. Both send and reply take a single source, either
    positional text, `--stdin`, or `--file PATH` (16 KiB maximum). Never truncate.
-2. Use `afriend chat send --session SELF --to A --to B --key KEY --stdin --json`.
+2. Use `afriend chat send --session SELF --to @claude --to @omp --key KEY --stdin --json`.
    Generate a fresh retry key per logical message. Reuse it with identical
    input after an uncertain delivery. Use the same retry strategy for task
    and review mutations that take `--key`. All original recipients can see group
    replies. For blind feedback use separate sends or private reviews. Only
    use `--broadcast` in place of targets for an explicit room-wide post.
-3. Report the actual audience as queued. When asked to collect answers, use
+3. Report recipients as queued and `parked` selectors as waiting. When asked to collect answers, use
    the returned thread, e.g.
    `afriend chat wait --session SELF --thread THREAD --replies 2 --timeout 120 --json`.
    Only direct replies to your original question or latest follow-up count.
    Reply using the specific message ID. Use the thread ID for waits.
    Count distinct requested responders. On timeout, report partial answers
-   too. Use `pending_ids` to distinguish duplicate names. Attribute each critique, name pending peers, and explain they can
+   too. Use `pending_ids` to distinguish duplicate names. A parked selector stays in `pending`. Attribute each critique, name pending peers, and explain they can
    check their inbox. Use `thread THREAD` to revisit the exchange. Acknowledge
    only replies you have handled.
 
@@ -162,9 +199,9 @@ For manual checks use `inbox`. Follow `next_cursor` with `--cursor CURSOR` for
 more items. For an explicit listening window, run
 `afriend chat wait --session SELF --timeout SECONDS --json` for the oldest
 unread message. For a request to listen for a proposal from Codex, add
-`--from codex --kind message` so old group replies and unrelated work
-stay unread. Use a known `p_` ID in place of the name when available. When two
-open peers share the name the wait stops with an `ambiguous` error. Verify the
+`--from @codex --kind message` so old group replies and unrelated work
+stay unread. When two open peers answer to it the wait stops with an
+`ambiguous` error. Use the `p_` ID. Verify the
 sender ID before acting on the message. A wait lasts at most 120 seconds. Zero
 checks once. Only repeat within the agreed window and remaining reply budget.
 
@@ -201,7 +238,7 @@ before an explicit reissue with `offer ... --predecessor REQUEST`.
 
 ## Request private advisory reviews
 
-Use `review FILE --peer claude:testability --peer omp:ops` or replace FILE
+Use `review FILE --peer @claude:testability --peer @omp:ops` or replace FILE
 with `--stdin`. Each peer gets a separate request for the same frozen UTF-8
 artifact (1 MiB maximum). Supply `--revision REV` only for a known revision.
 Keep the group and request IDs.

@@ -20,6 +20,7 @@ from ..secureio import (
     secure_replace,
     secure_unlink,
 )
+from . import turnhook
 from .common import NOTICE_HOSTS, ChatError, Fields
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -206,9 +207,8 @@ def _plugins(hosts: list[str]) -> dict[str, str]:
     }
 
 
-def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
+def _roots() -> dict[str, Path]:
     home = Path.home()
-    skill = (_ASSETS / "entrypoints/chat/SKILL.md").read_bytes()
     roots = {
         "pi": _directory("PI_CODING_AGENT_DIR", home / ".pi/agent"),
         "omp": omp_source_home(os.environ),
@@ -218,7 +218,12 @@ def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
         "claude": _directory("CLAUDE_CONFIG_DIR", home / ".claude"),
         "kimi": _directory("KIMI_CODE_HOME", home / ".kimi-code"),
     }
-    roots = {host: _resolved(path) for host, path in roots.items()}
+    return {host: _resolved(path) for host, path in roots.items()}
+
+
+def _targets(executable: Path) -> dict[str, list[tuple[Path, bytes]]]:
+    skill = (_ASSETS / "entrypoints/chat/SKILL.md").read_bytes()
+    roots = _roots()
     files = {host: [(path / "skills/chat/SKILL.md", skill)] for host, path in roots.items()}
     files["pi"].insert(0, (roots["pi"] / "extensions/afriend.ts", render("pi", executable)))
     files["opencode"].insert(
@@ -283,4 +288,11 @@ def setup(
             except (OSError, RuntimeError):
                 status = "unavailable"
             rows.append(dict(host=host, target=str(path), status=status))
+        if host in turnhook.HOSTS:
+            path = turnhook.path(host, _roots()[host])
+            try:
+                status = turnhook.apply(host, path, executable, install, uninstall=uninstall)
+            except (OSError, RuntimeError):
+                status = "unavailable"
+            rows.append(dict(host=host, target=f"{turnhook.EVENT} · {path}", status=status))
     return dict(receivers=rows, install=install, uninstall=uninstall, repair=repair)

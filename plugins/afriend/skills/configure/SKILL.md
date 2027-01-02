@@ -131,7 +131,9 @@ Use `afriend chat setup` for a preview. Limit changes to the requested hosts
 with repeated `--host NAME` options. On explicit request use `--install` for
 first use or updates, `--repair` after moving the executable, or
 `--uninstall` to remove generated files and the plain Codex registration.
-Preserve custom files and report conflicts. Reload changed hosts. Check
+Say that installing for Claude Code or Codex also adds one unread-mail hook to
+the user's `settings.json` or `hooks.json`. Preserve custom files and report
+conflicts. Reload changed hosts. Check
 `afriend doctor --chat` and leave listening off unless requested.
 
 ## Review-context policy

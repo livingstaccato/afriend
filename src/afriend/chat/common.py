@@ -20,10 +20,20 @@ EFFECTS = ("slam", "gentle", "heart", "confetti", "spotlight")
 
 
 class ChatError(AfError):
-    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        details: "Fields | None" = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+        # Structured facts about the refusal, such as an ambiguous
+        # selector's candidates. Copied into the JSON error as they are.
+        self.details = details or {}
 
 
 def new_id(prefix: str) -> str:
@@ -40,3 +50,7 @@ class Context:
     now: int
     cwd: Path
     key: str
+    # The hash of the host's conversation ID and the harness afriend detected,
+    # both taken from the process environment and never from a peer.
+    binding: str | None = None
+    host: str | None = None
